@@ -1,0 +1,694 @@
+// OpenGD77 Companion. Copyright (C) 2026 KD7YCX. Under the OpenGD77 licence:
+// see license.txt. No commercial use.
+//
+// What the radio says about itself: the CPS's radio-information read (any
+// OpenGD77 firmware answers it), and the link's INFO message (only firmware
+// with the link sends it).
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+
+namespace OpenGD77Companion.Core
+{
+    // The answer to R, area 9: README section 2.2.
+    public sealed class RadioIdentity
+    {
+        public static readonly byte[] Request = { (byte)'R', 9, 0, 0, 0, 0, 0, 0 };
+
+        public int StructVersion { get; private set; }
+        public int RadioType { get; private set; }
+        public string Commit { get; private set; }
+        public string BuildDate { get; private set; }
+        public uint FlashId { get; private set; }
+        public int Features { get; private set; }
+
+        public bool IsMd9600 { get { return RadioType == 5; } }
+
+        public string TypeName
+        {
+            get
+            {
+                switch (RadioType)
+                {
+                    case 0: return "GD-77";
+                    case 1: return "GD-77S";
+                    case 2: return "DM-1801";
+                    case 3: return "RD-5R";
+                    case 4: return "DM-1801A";
+                    case 5: return "MD-9600";
+                    case 6: return "MD-UV380/UV390";
+                    case 7: return "MD-380";
+                    case 8:
+                    case 10: return "DM-1701";
+                    case 9: return "MD-2017";
+                    default: return "type " + RadioType.ToString(CultureInfo.InvariantCulture);
+                }
+            }
+        }
+
+        public bool IsHandheld { get { return !IsMd9600; } }
+
+        // The radio by its maker's name and its model, as the band shows it
+        // over the callsign: TYT MD-9600. The firmware tells only the model's
+        // family: a Retevis RT90, which is the same radio, also answers 5, and
+        // the UV380 and UV390 both answer 6.
+        public string ModelName
+        {
+            get
+            {
+                switch (RadioType)
+                {
+                    case 0:
+                    case 1: return "Radioddity " + TypeName;
+                    case 2:
+                    case 3:
+                    case 4:
+                    case 8:
+                    case 10: return "Baofeng " + TypeName;
+                    case 5:
+                    case 6:
+                    case 7:
+                    case 9: return "TYT " + TypeName;
+                    default: return "OpenGD77 radio";
+                }
+            }
+        }
+
+        // The build date as the radio's Firmware info page shows it, 2026-12-05 14:30.
+        public string BuildDateText
+        {
+            get
+            {
+                string d = BuildDate ?? "";
+                return (d.Length >= 12) ? (d.Substring(0, 4) + "-" + d.Substring(4, 2) + "-" + d.Substring(6, 2) + " " + d.Substring(8, 2) + ":" + d.Substring(10, 2)) : d;
+            }
+        }
+
+        // Looks for the answer in what has arrived: R, 0, 46 and 46 bytes. Null
+        // until it is all there.
+        public static RadioIdentity Find(IList<byte> stream)
+        {
+            for (int i = 0; i + 49 <= stream.Count; i++)
+            {
+                if (stream[i] == (byte)'R' && stream[i + 1] == 0 && stream[i + 2] == 46)
+                {
+                    byte[] b = new byte[46];
+                    for (int j = 0; j < 46; j++)
+                    {
+                        b[j] = stream[i + 3 + j];
+                    }
+                    return new RadioIdentity
+                    {
+                        StructVersion = (int)BitConverter.ToUInt32(b, 0),
+                        RadioType = (int)BitConverter.ToUInt32(b, 4),
+                        Commit = Text(b, 8, 16),
+                        BuildDate = Text(b, 24, 16),
+                        FlashId = BitConverter.ToUInt32(b, 40),
+                        Features = BitConverter.ToUInt16(b, 44),
+                    };
+                }
+            }
+            return null;
+        }
+
+        private static string Text(byte[] b, int offset, int size)
+        {
+            int n = 0;
+            while (n < size && b[offset + n] != 0)
+            {
+                n++;
+            }
+            return Encoding.ASCII.GetString(b, offset, n);
+        }
+    }
+
+    // INFO v=5 fw=1.2 call=KD7YCX ssid=9 path=WIDE1-1,WIDE2-1 freq=144390000 mode=FM bw=25 heard=41 good=37 lost=0
+    //      zone=0 ch=1 sq=10 lat=33.448400 lon=-112.074000 name=APRS 2M
+    // Version 1 stops after lost. The name goes last because it may have spaces
+    // in it; lat and lon are there only when the radio has a location; bw, an
+    // FM channel's width in kHz, only from link version 4; sq, its squelch as
+    // the radio counts it, only from version 5.
+    public sealed class RadioStatus
+    {
+        public int Version { get; private set; }
+        public string Firmware { get; private set; } = "";
+        public string Call { get; private set; } = "";
+        public int Ssid { get; private set; }
+        public string Path { get; private set; } = "";
+        public long FrequencyHz { get; private set; }
+        public string Mode { get; private set; } = "";
+        public string Width { get; private set; } = "";   // of an FM channel, in kHz: "25", "12.5", or "" when the radio does not say
+        public long Heard { get; private set; }
+        public long Good { get; private set; }
+        public long Lost { get; private set; }
+        public int Zone { get; private set; } = -2;    // -1 in VFO mode; -2 when the radio does not say (version 1)
+        public int Channel { get; private set; }       // the channel's number in the codeplug, 1 to 1024
+        public string ChannelName { get; private set; } = "";
+        public int Squelch { get; private set; }       // 1 (open) to 21 (100%) on FM; 0 on DMR and when the radio does not say
+        public bool HasLocation { get; private set; }
+        public double Latitude { get; private set; }
+        public double Longitude { get; private set; }
+        public string Text { get; private set; } = "";
+
+        // Firmware that lists its zones and channels and changes channel for the PC.
+        public bool KnowsChannels { get { return Version >= 2; } }
+
+        // Firmware that says how its lights and its signal meter stand (STAT).
+        public bool KnowsMeter { get { return Version >= 3; } }
+
+        // Firmware that scans for the PC (SCAN), says whether it is scanning,
+        // and says how wide an FM channel is.
+        public bool KnowsScan { get { return Version >= 4; } }
+
+        // Firmware that sets the mode, the power and the squelch of the
+        // channel it is on for the PC, and tunes its VFO to a frequency.
+        public bool KnowsSettings { get { return Version >= 5; } }
+
+        public bool HasSquelch { get { return Squelch > 0; } }
+        public bool IsVfo { get { return Zone == -1; } }
+
+        // "APRS, 144.390 MHz" or "144.390 MHz" when the radio does not say.
+        public string WhereText
+        {
+            get { return (ChannelName.Length > 0) ? ChannelName + ", " + FrequencyText : FrequencyText; }
+        }
+
+        public bool IsFm { get { return Mode == "FM"; } }
+
+        // The mode as the radio's own screen names it: FM for a channel 25 kHz
+        // wide, FMN for one of 12.5, DMR. Firmware that does not say the
+        // width gives FM for both.
+        public string ModeText { get { return RadioChannel.ModeName(Mode, Width); } }
+
+        public bool HasCall { get { return Call.Length > 0; } }
+
+        public string CallWithSsid { get { return (Ssid == 0) ? Call : Call + "-" + Ssid.ToString(CultureInfo.InvariantCulture); } }
+
+        public Ax25Address Address { get { return HasCall ? new Ax25Address(Call.ToUpperInvariant(), Ssid) : null; } }
+
+        public string FrequencyText
+        {
+            get
+            {
+                return (FrequencyHz / 1000000.0).ToString("0.000", CultureInfo.InvariantCulture) + " MHz";
+            }
+        }
+
+        public static RadioStatus Parse(string text)
+        {
+            if (text == null || !text.StartsWith("INFO", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            var s = new RadioStatus { Text = text };
+            string name;
+            Dictionary<string, string> fields = Fields(text, out name);
+
+            s.Version = (int)Number(fields, "v");
+            s.Firmware = Field(fields, "fw");
+            s.Call = Field(fields, "call");
+            s.Ssid = (int)Number(fields, "ssid");
+            s.Path = Field(fields, "path");
+            s.FrequencyHz = Number(fields, "freq");
+            s.Mode = Field(fields, "mode");
+            s.Width = Field(fields, "bw");
+            s.Heard = Number(fields, "heard");
+            s.Good = Number(fields, "good");
+            s.Lost = Number(fields, "lost");
+            s.ChannelName = name ?? "";
+            long squelch = Number(fields, "sq");
+            s.Squelch = (squelch >= RadioSettings.SquelchMin && squelch <= RadioSettings.SquelchMax) ? (int)squelch : 0;
+            int zone;
+            if (fields.ContainsKey("zone") && int.TryParse(Field(fields, "zone"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out zone))
+            {
+                s.Zone = zone;
+                s.Channel = (int)Number(fields, "ch");
+            }
+            double lat, lon;
+            if (double.TryParse(Field(fields, "lat"), NumberStyles.Float, CultureInfo.InvariantCulture, out lat) &&
+                double.TryParse(Field(fields, "lon"), NumberStyles.Float, CultureInfo.InvariantCulture, out lon) &&
+                Math.Abs(lat) <= 90 && Math.Abs(lon) <= 180)
+            {
+                s.HasLocation = true;
+                s.Latitude = lat;
+                s.Longitude = lon;
+            }
+            return s;
+        }
+
+        // The key=value fields of one of the radio's messages. name= is the last
+        // field and runs to the end, spaces and all.
+        internal static Dictionary<string, string> Fields(string text, out string name)
+        {
+            name = null;
+            int at = text.IndexOf(" name=", StringComparison.Ordinal);
+            if (at >= 0)
+            {
+                name = text.Substring(at + 6);
+                text = text.Substring(0, at);
+            }
+
+            var fields = new Dictionary<string, string>();
+            foreach (string part in text.Split(' '))
+            {
+                int eq = part.IndexOf('=');
+                if (eq > 0)
+                {
+                    fields[part.Substring(0, eq)] = part.Substring(eq + 1);
+                }
+            }
+            return fields;
+        }
+
+        internal static string Field(Dictionary<string, string> fields, string key)
+        {
+            string v;
+            return fields.TryGetValue(key, out v) ? v : "";
+        }
+
+        internal static long Number(Dictionary<string, string> fields, string key)
+        {
+            long n;
+            return long.TryParse(Field(fields, key), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out n) ? n : 0;
+        }
+    }
+
+    // STAT rx=1 tx=0 s=-97 pw=25000 scan=0
+    // The radio's two lights, its signal meter and the power it is set to, sent
+    // unasked several times a second by firmware with link version 3; from
+    // version 4, also whether it is scanning.
+    public sealed class RadioMeter
+    {
+        // The radio's own S-meter: S0 at -129 dBm, 4 dB to a unit, S9 at -93,
+        // then in tens of dB to S9+60 (uiGlobals.h in the firmware).
+        public const int S0Dbm = -129;
+        public const int S9Dbm = -93;
+        public const int DbPerUnit = 4;
+        public const int TopDbm = -33;
+
+        public bool Receiving { get; private set; }      // the green light: the squelch is open
+        public bool Transmitting { get; private set; }   // the red light
+        public int Dbm { get; private set; }             // the strongest reading since the last STAT
+        public int PowerMilliwatts { get; private set; } // what the radio is set to; 0 for its +W- level, which has no number
+        public int Scan { get; private set; }            // 0 not scanning, 1 moving through its channels, 2 stopped on one that has a signal
+        public string Text { get; private set; } = "";
+
+        public bool Scanning { get { return Scan != 0; } }
+
+        // The scan has found a signal and is staying on that channel: the
+        // moment for Nuisance or Continue.
+        public bool ScanStopped { get { return Scan == 2; } }
+
+        public static RadioMeter Parse(string text)
+        {
+            if (text == null || !text.StartsWith("STAT ", StringComparison.Ordinal))
+            {
+                return null;
+            }
+            string name;
+            var f = RadioStatus.Fields(text, out name);
+            if (!f.ContainsKey("rx") || !f.ContainsKey("tx") || !f.ContainsKey("s"))
+            {
+                return null;
+            }
+            return new RadioMeter
+            {
+                Receiving = RadioStatus.Field(f, "rx") == "1",
+                Transmitting = RadioStatus.Field(f, "tx") == "1",
+                Dbm = (int)Math.Max(-200, Math.Min(50, RadioStatus.Number(f, "s"))),
+                PowerMilliwatts = (int)Math.Max(0, Math.Min(1000000, RadioStatus.Number(f, "pw"))),
+                Scan = ScanState(RadioStatus.Number(f, "scan")),
+                Text = text,
+            };
+        }
+
+        // A state past the ones this program knows is still a scan, of a kind
+        // later firmware has: shown as one that moves, which offers nothing
+        // but stopping it.
+        private static int ScanState(long said)
+        {
+            return (said <= 0) ? 0 : (said == 2) ? 2 : 1;
+        }
+
+        // 0 to 9.
+        public static int SUnits(int dbm)
+        {
+            return Math.Max(0, Math.Min(9, (dbm - S0Dbm) / DbPerUnit));
+        }
+
+        // The tens of dB over S9: 0, 10, 20 ... 60.
+        public static int OverS9(int dbm)
+        {
+            return (dbm < S9Dbm) ? 0 : Math.Min(60, (dbm - S9Dbm) / 10 * 10);
+        }
+
+        // "S7", "S9+20": as the radio's own meter counts.
+        public static string SText(int dbm)
+        {
+            int over = OverS9(dbm);
+            return "S" + SUnits(dbm).ToString(CultureInfo.InvariantCulture) + ((over > 0) ? "+" + over.ToString(CultureInfo.InvariantCulture) : "");
+        }
+
+        public bool HasPower { get { return PowerMilliwatts > 0; } }
+
+        // The number and the unit apart, for a display: "25" and "W", "750" and
+        // "mW", "2.5" and "W". Both empty when the radio gives no number.
+        public string PowerNumber
+        {
+            get
+            {
+                if (!HasPower)
+                {
+                    return "";
+                }
+                if (PowerMilliwatts < 1000)
+                {
+                    return PowerMilliwatts.ToString(CultureInfo.InvariantCulture);
+                }
+                return (PowerMilliwatts / 1000.0).ToString("0.#", CultureInfo.InvariantCulture);
+            }
+        }
+
+        public string PowerUnit { get { return !HasPower ? "" : (PowerMilliwatts < 1000) ? "mW" : "W"; } }
+
+        // "25 W", "750 mW"; "" when the radio gives no number.
+        public string PowerText { get { return HasPower ? PowerNumber + " " + PowerUnit : ""; } }
+    }
+
+    // What the PC can set on the channel the radio is on, from link version 5:
+    // the values the radio has for each, and the next one for a control that
+    // goes round them.
+    public static class RadioSettings
+    {
+        // As the radio's screen names them, in the order a click goes round.
+        public static readonly string[] Modes = { "FM", "FMN", "DMR" };
+
+        // The MD-9600's power settings, in milliwatts. It has one more, +W-,
+        // set by hand on the radio and without a number.
+        public static readonly int[] PowerLevels = { 100, 250, 500, 750, 1000, 5000, 10000, 25000, 40000 };
+
+        // The squelch as the radio counts it: 1 is 0% (open), 21 is 100%, 5% a step.
+        public const int SquelchMin = 1;
+        public const int SquelchMax = 21;
+
+        public static bool IsMode(string mode)
+        {
+            return Array.IndexOf(Modes, mode) >= 0;
+        }
+
+        // FM, FMN, DMR and round again. From a mode this program does not
+        // know, FM.
+        public static string NextMode(string now)
+        {
+            int at = Array.IndexOf(Modes, now);
+            return Modes[(at + 1) % Modes.Length];
+        }
+
+        public static bool IsPowerLevel(int milliwatts)
+        {
+            return Array.IndexOf(PowerLevels, milliwatts) >= 0;
+        }
+
+        // The radio's next setting up, and from the highest round to the
+        // lowest. From +W- (0), or a power between two settings, the next
+        // setting above it.
+        public static int NextPower(int milliwattsNow)
+        {
+            foreach (int level in PowerLevels)
+            {
+                if (level > milliwattsNow)
+                {
+                    return level;
+                }
+            }
+            return PowerLevels[0];
+        }
+
+        // "25 W", "750 mW".
+        public static string PowerText(int milliwatts)
+        {
+            return (milliwatts < 1000)
+                ? milliwatts.ToString(CultureInfo.InvariantCulture) + " mW"
+                : (milliwatts / 1000.0).ToString("0.#", CultureInfo.InvariantCulture) + " W";
+        }
+
+        public static int SquelchPercent(int squelch)
+        {
+            return (Math.Max(SquelchMin, Math.Min(SquelchMax, squelch)) - 1) * 5;
+        }
+
+        // "45%", as the radio's own screen says it.
+        public static string SquelchText(int squelch)
+        {
+            return SquelchPercent(squelch).ToString(CultureInfo.InvariantCulture) + "%";
+        }
+
+        // A frequency as somebody types it: 449.545, 449,545, 449.545 MHz,
+        // 449545 (kHz) or 449545000 (Hz). In Hz, to the 10 Hz the radio
+        // counts in. False for anything that is not a frequency.
+        public static bool TryParseFrequency(string typed, out long hz)
+        {
+            hz = 0;
+            string t = (typed ?? "").Trim().ToLowerInvariant();
+            decimal unit = 0;
+            if (t.EndsWith("mhz", StringComparison.Ordinal))
+            {
+                unit = 1000000m;
+                t = t.Substring(0, t.Length - 3);
+            }
+            else if (t.EndsWith("khz", StringComparison.Ordinal))
+            {
+                unit = 1000m;
+                t = t.Substring(0, t.Length - 3);
+            }
+            else if (t.EndsWith("hz", StringComparison.Ordinal))
+            {
+                unit = 1m;
+                t = t.Substring(0, t.Length - 2);
+            }
+            t = t.Trim().Replace(',', '.');
+
+            decimal n;
+            if (t.Length == 0 || t.Length > 15 || !decimal.TryParse(t, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out n) || n <= 0)
+            {
+                return false;
+            }
+            if (unit == 0)
+            {
+                // No unit: the size of the number says which it is. The radio
+                // tunes between 100 and 600 MHz.
+                unit = (n < 10000m) ? 1000000m : (n < 10000000m) ? 1000m : 1m;
+            }
+
+            decimal value = n * unit;
+            if (value < 10m || value > 2000000000m)
+            {
+                return false;
+            }
+            hz = (long)Math.Round(value / 10m, MidpointRounding.AwayFromZero) * 10;
+            return true;
+        }
+
+        // "449.545", "446.00625": MHz, as it would be typed.
+        public static string FrequencyText(long hz)
+        {
+            return (hz / 1000000m).ToString("0.000##", CultureInfo.InvariantCulture);
+        }
+    }
+
+    // What has been asked of the radio and does not show in what the radio
+    // says yet. A control that goes round the radio's settings steps from
+    // this, so that two quick clicks are two steps and not the same step
+    // asked for twice. It is forgotten when the radio shows it, when the
+    // radio refuses, or after a few seconds without either.
+    public sealed class Asked<T>
+    {
+        // How long the radio's own account may take to follow its answer.
+        public const int LifeMs = 4000;
+        // How long a request may be on its way: it can wait behind a packet
+        // of ours for a clear channel, and be asked three times. Only a
+        // request whose end was never reported lasts this long.
+        public const int OutMs = 60000;
+
+        private readonly IClock clock;
+        private readonly IEqualityComparer<T> same = EqualityComparer<T>.Default;
+        private bool waiting;
+        private bool answered;
+        private T value;
+        private long since;
+
+        public Asked(IClock clock)
+        {
+            this.clock = clock;
+        }
+
+        public void Set(T asked)
+        {
+            waiting = true;
+            answered = false;
+            value = asked;
+            since = clock.NowMs;
+        }
+
+        public void Clear()
+        {
+            waiting = false;
+            answered = false;
+            value = default(T);
+        }
+
+        // The radio has done value, if it is still the one waited for: its
+        // own account of the change follows within moments.
+        public void Answered(T asked)
+        {
+            if (waiting && same.Equals(value, asked))
+            {
+                answered = true;
+                since = clock.NowMs;
+            }
+        }
+
+        // The radio refused value, or the request was lost: forgotten, if it
+        // is still the one waited for.
+        public void Refused(T asked)
+        {
+            if (waiting && same.Equals(value, asked))
+            {
+                Clear();
+            }
+        }
+
+        // What to go on from: what was asked, until the radio says the same
+        // (shown is what it says now) or the wait has been too long: for the
+        // radio's account once it has answered, for the answer before that.
+        public T From(T shown)
+        {
+            if (waiting && (same.Equals(value, shown) || clock.NowMs - since >= (answered ? LifeMs : OutMs)))
+            {
+                Clear();
+            }
+            return waiting ? value : shown;
+        }
+
+        public bool Waiting { get { return waiting; } }
+    }
+
+    // One of the radio's zones: ZONE n=0 name=Local
+    public sealed class RadioZone
+    {
+        public int Number { get; private set; }
+        public string Name { get; private set; } = "";
+
+        public override string ToString()
+        {
+            return Name;
+        }
+
+        public static RadioZone Parse(string text)
+        {
+            if (text == null || !text.StartsWith("ZONE ", StringComparison.Ordinal))
+            {
+                return null;
+            }
+            string name;
+            var f = RadioStatus.Fields(text, out name);
+            if (!f.ContainsKey("n"))
+            {
+                return null;
+            }
+            return new RadioZone { Number = (int)RadioStatus.Number(f, "n"), Name = name ?? "" };
+        }
+    }
+
+    // One channel of a zone, in the order the knob steps through them:
+    // CHANNEL zone=0 n=1 ch=17 rx=144390000 tx=144390000 mode=FM bw=25 aprs=1 rxonly=0 name=APRS
+    public sealed class RadioChannel
+    {
+        public int Zone { get; private set; }
+        public int Position { get; private set; }  // 1 for the first in the zone
+        public int Number { get; private set; }    // in the codeplug, 1 to 1024: what SELECT takes
+        public long RxHz { get; private set; }
+        public long TxHz { get; private set; }
+        public bool IsFm { get; private set; }
+        public string Width { get; private set; } = "";   // of an FM channel, in kHz: "25", "12.5", or "" from firmware that does not say
+        public bool HasAprs { get; private set; }
+        public bool RxOnly { get; private set; }
+        public string Name { get; private set; } = "";
+
+        public string RxText { get { return (RxHz / 1000000.0).ToString("0.0000", CultureInfo.InvariantCulture); } }
+
+        // FM, FMN or DMR, as the radio's screen says.
+        public string ModeText { get { return ModeName(IsFm ? "FM" : "DMR", Width); } }
+
+        // The radio's own name for a mode and a width: an FM channel 12.5 kHz
+        // wide is FMN on its screen, one of 25 kHz is FM.
+        public static string ModeName(string mode, string width)
+        {
+            return (mode == "FM" && width == "12.5") ? "FMN" : (mode ?? "");
+        }
+
+        // "+0.600", "-5.000", or "" for simplex: what a repeater's offset is called on the radio.
+        public string OffsetText
+        {
+            get
+            {
+                if (TxHz == RxHz || TxHz == 0)
+                {
+                    return "";
+                }
+                double mhz = (TxHz - RxHz) / 1000000.0;
+                return ((mhz > 0) ? "+" : "") + mhz.ToString("0.000", CultureInfo.InvariantCulture);
+            }
+        }
+
+        // The channel after (up) or before the one numbered number in a
+        // zone's list, as the radio's own Up and Down keys go: round from
+        // the last to the first and back. From a channel that is not in the
+        // list, the first for up and the last for down. Null for no list.
+        public static RadioChannel Neighbour(IList<RadioChannel> channels, int number, bool up)
+        {
+            if (channels == null || channels.Count == 0)
+            {
+                return null;
+            }
+            for (int i = 0; i < channels.Count; i++)
+            {
+                if (channels[i].Number == number)
+                {
+                    return channels[(i + (up ? 1 : channels.Count - 1)) % channels.Count];
+                }
+            }
+            return up ? channels[0] : channels[channels.Count - 1];
+        }
+
+        public static RadioChannel Parse(string text)
+        {
+            if (text == null || !text.StartsWith("CHANNEL ", StringComparison.Ordinal))
+            {
+                return null;
+            }
+            string name;
+            var f = RadioStatus.Fields(text, out name);
+            if (!f.ContainsKey("zone") || !f.ContainsKey("ch"))
+            {
+                return null;
+            }
+            return new RadioChannel
+            {
+                Zone = (int)RadioStatus.Number(f, "zone"),
+                Position = (int)RadioStatus.Number(f, "n"),
+                Number = (int)RadioStatus.Number(f, "ch"),
+                RxHz = RadioStatus.Number(f, "rx"),
+                TxHz = RadioStatus.Number(f, "tx"),
+                IsFm = RadioStatus.Field(f, "mode") == "FM",
+                Width = RadioStatus.Field(f, "bw"),
+                HasAprs = RadioStatus.Field(f, "aprs") == "1",
+                RxOnly = RadioStatus.Field(f, "rxonly") == "1",
+                Name = name ?? "",
+            };
+        }
+    }
+}

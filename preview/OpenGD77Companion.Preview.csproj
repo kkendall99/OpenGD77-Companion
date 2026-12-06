@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The OpenGD77 Companion's window with a pretend radio behind it, for looking at
+       the window without a radio, and on this Linux machine without Windows:
+       ./run.sh builds it, runs it under Mono on a screen that is not there,
+       and saves a picture of every page. docs/development.md, 7.6.
+       It is the program itself (every file of ../app and ../core) with another
+       way in. Never published: what it shows is made up. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>OpenGD77-Companion-Preview</AssemblyName>
+    <RootNamespace>OpenGD77Companion</RootNamespace>
+    <StartupObject>OpenGD77Companion.Preview.PreviewProgram</StartupObject>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="../app/*.cs" />
+    <Compile Include="../core/*.cs" />
+    <EmbeddedResource Include="../app/app.ico" LogicalName="app.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Management" />
+  </ItemGroup>
+</Project>

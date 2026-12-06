@@ -1,0 +1,1141 @@
+// OpenGD77 Companion. Copyright (C) 2026 KD7YCX. Under the OpenGD77 licence:
+// see license.txt. No commercial use.
+//
+// Finding the radio and keeping the link to it: docs/development.md,
+// sections 3 and 4. Driven by Tick(), called every few tens of milliseconds;
+// nothing here waits.
+//
+// Every two seconds while not connected: list the serial ports, take those
+// whose device name contains "opengd77", and for each in turn ask what it is
+// (the CPS's radio-information read). An MD-9600 is then sent HELLO; firmware
+// with the link answers INFO, firmware without it answers '-'. Connected, HELLO
+// goes again every ten seconds; the link is lost when the port fails, when it
+// leaves the list of ports, or when two HELLOs go unanswered.
+//
+// Connected, it also asks the radio for its zones and channels, to change
+// channel, and to start, stop or move on its scan (README 4.2). The radio
+// keeps one of the companion's messages at a time, so they go one by one: the
+// next when the last has been answered, and never two within ControlGapMs.
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+
+namespace OpenGD77Companion.Core
+{
+    public enum LinkPhase
+    {
+        Looking,
+        Connected,
+    }
+
+    public sealed class Connection
+    {
+        private enum RequestKind
+        {
+            Zones,
+            Channels,
+            Select,
+            Scan,
+            Set,
+        }
+
+        // ZONES, CHANNELS, SELECT, SCAN, or one of MODE, POWER, SQUELCH and
+        // TUNE, waiting to go or waiting for its answer.
+        private sealed class Request
+        {
+            public RequestKind Kind;
+            public string Text;
+            public int Zone;
+            public int Channel;
+            public string What;   // of SCAN: start, stop, nuisance, continue. Of a setting: its word, MODE and so on
+            public string Value;  // of a setting: what was asked for, as SetFinished gives it back
+            public int Tries;
+            public int Copies;    // of SELECT: times it was asked again while it waited. Sent once, answered to each
+        }
+
+        // The settings of the channel the radio is on: what SetFinished says
+        // was asked.
+        public const string SetMode = "MODE";
+        public const string SetPower = "POWER";
+        public const string SetSquelch = "SQUELCH";
+        public const string SetTune = "TUNE";
+
+        // What Scan() takes.
+        public const string ScanStart = "start";
+        public const string ScanStop = "stop";
+        public const string ScanNuisance = "nuisance";
+        public const string ScanContinue = "continue";
+
+        public const int RoundIntervalMs = 2000;
+        public const int IdentifyTimeoutMs = 500;
+        public const int HelloTimeoutMs = 1000;
+        public const int HelloIntervalMs = 10000;
+        public const int InfoTimeoutMs = 25000;      // two HELLOs unanswered, and some
+        public const int SendAnswerTimeoutMs = 45000; // the radio gives up on a busy channel after 30 seconds
+        public const int ControlGapMs = 100;          // between two messages to the radio: it keeps one at a time
+        public const int AnswerTimeoutMs = 3000;      // for SELECT's answer, or the next line of a list
+        public const int RequestTries = 3;
+        public const string Hello = "HELLO v=1";
+        public const string Bye = "BYE";
+        public const string FirmwareNeeded = "KD7YCX Edition v1.2 or later";
+
+        // The status line on a DMR channel. The window knows it by this text:
+        // connected, and still something to say.
+        public const string OnDmrText = "Connected. The radio is on a DMR channel. APRS needs an FM channel.";
+
+        public const string LookingText = "Looking for the radio. Plug in the USB cable and switch the radio on.";
+
+        private enum Step
+        {
+            Idle,
+            Identify,
+            Hello,
+            Connected,
+        }
+
+        // What a round of looking found, the most useful kept for the status line.
+        // A handheld ranks lowest: it has said what it is, so a port that has
+        // not is the likelier MD-9600.
+        private enum Finding
+        {
+            Nothing = 0,
+            Handheld,
+            NoAnswer,
+            Busy,
+            OldFirmware,
+        }
+
+        private readonly IPortSystem ports;
+        private readonly IClock clock;
+        private readonly KissReader reader = new KissReader();
+        private readonly List<byte> loose = new List<byte>();
+        private readonly byte[] readBuffer = new byte[4096];
+        private readonly LinkedList<Ax25Frame> sendQueue = new LinkedList<Ax25Frame>();
+
+        private Step step = Step.Idle;
+        private long nextRoundAt;
+        private long deadline;
+        private List<SerialPortEntry> candidates = new List<SerialPortEntry>();
+        private int candidateIndex;
+        private IRadioPort port;
+        private Finding finding;
+        private string findingText;
+        private string lastPortList;
+        private long lastHelloAt;
+        private long lastInfoAt;
+        private long lastPortCheckAt;
+        private Ax25Frame sending;
+        private long sendingSince;
+        private readonly LinkedList<Request> requests = new LinkedList<Request>();
+        private Request asking;
+        private long askingDeadline;
+        private long lastControlAt = long.MinValue / 2;
+        private readonly List<RadioZone> zonesSoFar = new List<RadioZone>();
+        private readonly List<RadioChannel> channelsSoFar = new List<RadioChannel>();
+
+        public Connection(IPortSystem ports, IClock clock)
+        {
+            this.ports = ports;
+            this.clock = clock;
+            nextRoundAt = clock.NowMs;
+            StatusLine = LookingText;
+        }
+
+        public LinkPhase State { get { return (step == Step.Connected) ? LinkPhase.Connected : LinkPhase.Looking; } }
+        public string StatusLine { get; private set; }
+        public string PortName { get; private set; } = "";
+        public RadioIdentity Identity { get; private set; }
+        public RadioStatus Radio { get; private set; }
+
+        // The radio's lights and signal meter as it last reported them; null
+        // when not connected, or when its firmware does not report them.
+        public RadioMeter Meter { get; private set; }
+        public long PacketsReceived { get; private set; }
+        public long FramesSent { get; private set; }
+        public int Waiting { get { return sendQueue.Count + ((sending != null) ? 1 : 0); } }
+
+        // A packet the radio heard: the frame, and its bytes as they came.
+        public event Action<Ax25Frame, byte[]> PacketReceived;
+
+        // What became of a frame handed to Send(): "ok", or why it was not sent.
+        public event Action<Ax25Frame, string> SendFinished;
+
+        // A line for the Details page: everything found and decided on the way.
+        public event Action<string> Detail;
+
+        public event Action StatusChanged;
+
+        // The radio's lights or its meter have changed: up to twenty times a second.
+        public event Action<RadioMeter> MeterChanged;
+
+        // The radio's zones, All Channels last; null when the radio did not finish the list.
+        public event Action<List<RadioZone>> ZonesListed;
+
+        // The channels of a zone; null when the radio did not finish the list.
+        public event Action<int, List<RadioChannel>> ChannelsListed;
+
+        // What became of Select(zone, channel): "ok", or why not.
+        public event Action<int, int, string> SelectFinished;
+
+        // What became of Scan(what): what was asked, then "ok" or why not.
+        public event Action<string, string> ScanFinished;
+
+        // What became of Mode(), Power(), Squelch() or Tune(): which (SetMode
+        // and so on), what was asked for, then "ok" or why not. One that gave
+        // way to a later one of its kind before it was sent is not reported.
+        public event Action<string, string, string> SetFinished;
+
+        // Asks for the radio's zones; ZonesListed answers. False when not
+        // connected, or the radio's firmware cannot list them.
+        public bool RequestZones()
+        {
+            return Ask(new Request { Kind = RequestKind.Zones, Text = "ZONES" });
+        }
+
+        public bool RequestChannels(int zone)
+        {
+            return Ask(new Request { Kind = RequestKind.Channels, Zone = zone, Text = "CHANNELS zone=" + zone.ToString(CultureInfo.InvariantCulture) });
+        }
+
+        // Changes the radio's channel, as its knob would; SelectFinished answers.
+        // channel is RadioChannel.Number.
+        public bool Select(int zone, int channel)
+        {
+            return Ask(new Request
+            {
+                Kind = RequestKind.Select,
+                Zone = zone,
+                Channel = channel,
+                Text = "SELECT zone=" + zone.ToString(CultureInfo.InvariantCulture) + " ch=" + channel.ToString(CultureInfo.InvariantCulture),
+            });
+        }
+
+        // The radio's scan of the zone it is on, as its own keys work it: what
+        // is ScanStart (as Up held does), ScanStop, ScanNuisance (the channel
+        // the scan has stopped on leaves the scan until it is started again,
+        // and the scan goes on) or ScanContinue (the scan goes on and the
+        // channel stays in it). ScanFinished answers. False when not connected,
+        // or the radio's firmware does not scan for the PC.
+        public bool Scan(string what)
+        {
+            if (Radio == null || !Radio.KnowsScan)
+            {
+                return false;
+            }
+            return Ask(new Request { Kind = RequestKind.Scan, What = what, Text = "SCAN " + what });
+        }
+
+        // The mode of the channel the radio is on: FM (25 kHz), FMN (12.5) or
+        // DMR, as its own keys set it. The channel in the radio's memory is
+        // changed, not the codeplug. SetFinished answers, with SetMode and
+        // the mode. False when not connected, or the firmware cannot do it.
+        public bool Mode(string mode)
+        {
+            return RadioSettings.IsMode(mode) && Set(SetMode, mode, "MODE " + mode);
+        }
+
+        // The transmit power: one of RadioSettings.PowerLevels, in milliwatts.
+        public bool Power(int milliwatts)
+        {
+            string value = milliwatts.ToString(CultureInfo.InvariantCulture);
+            return RadioSettings.IsPowerLevel(milliwatts) && Set(SetPower, value, "POWER mw=" + value);
+        }
+
+        // The squelch of an FM channel, 1 (open) to 21 as the radio counts it.
+        public bool Squelch(int squelch)
+        {
+            string value = squelch.ToString(CultureInfo.InvariantCulture);
+            return squelch >= RadioSettings.SquelchMin && squelch <= RadioSettings.SquelchMax && Set(SetSquelch, value, "SQUELCH sq=" + value);
+        }
+
+        // Tunes the radio's VFO to a frequency, to receive and to transmit
+        // on, in a mode; squelch 0 leaves the VFO's squelch as it is.
+        // SetFinished answers, with SetTune and the frequency in Hz.
+        public bool Tune(long hz, string mode, int squelch)
+        {
+            if (hz <= 0 || hz > int.MaxValue || !RadioSettings.IsMode(mode) || squelch < 0 || squelch > RadioSettings.SquelchMax)
+            {
+                return false;
+            }
+            string value = hz.ToString(CultureInfo.InvariantCulture);
+            string text = "TUNE freq=" + value + " mode=" + mode;
+            if (squelch != 0 && mode != "DMR")
+            {
+                text += " sq=" + squelch.ToString(CultureInfo.InvariantCulture);
+            }
+            return Set(SetTune, value, text);
+        }
+
+        private bool Set(string what, string value, string text)
+        {
+            if (Radio == null || !Radio.KnowsSettings)
+            {
+                return false;
+            }
+            return Ask(new Request { Kind = RequestKind.Set, What = what, Value = value, Text = text });
+        }
+
+        private bool Ask(Request r)
+        {
+            if (step != Step.Connected || Radio == null || !Radio.KnowsChannels)
+            {
+                return false;
+            }
+            // A setting says what the radio is to be set to, so only the last
+            // one asked for matters: one still waiting its turn gives way to
+            // it. A slider dragged across sends where it stopped, not every
+            // step on the way.
+            if (r.Kind == RequestKind.Set)
+            {
+                for (LinkedListNode<Request> n = requests.First; n != null;)
+                {
+                    LinkedListNode<Request> next = n.Next;
+                    if (n.Value.Kind == RequestKind.Set && n.Value.What == r.What)
+                    {
+                        requests.Remove(n);
+                    }
+                    n = next;
+                }
+            }
+            // The same question twice, from a double click, is asked once.
+            // A list is asked for once however often it is wanted. A change
+            // is another matter: asked again after a different one, it is a
+            // new one (channel A, then B, then A again must end on A), so it
+            // is only a copy of the one asked just before it. A change of
+            // channel asked twice goes to the radio once and is answered
+            // twice: whoever asked keeps count of what is still to come.
+            if (r.Kind == RequestKind.Zones || r.Kind == RequestKind.Channels)
+            {
+                if (asking != null && asking.Text == r.Text)
+                {
+                    return true;
+                }
+                foreach (Request q in requests)
+                {
+                    if (q.Text == r.Text)
+                    {
+                        return true;
+                    }
+                }
+            }
+            else
+            {
+                Request before = (requests.Count > 0) ? requests.Last.Value : asking;
+                if (before != null && before.Text == r.Text)
+                {
+                    before.Copies++;
+                    return true;
+                }
+            }
+            requests.AddLast(r);
+            return true;
+        }
+
+        // Queues a frame for the radio to transmit. They go one at a time, each
+        // when the radio has answered for the one before. False when not connected.
+        public bool Send(Ax25Frame frame, bool first = false)
+        {
+            if (step != Step.Connected)
+            {
+                return false;
+            }
+            if (first)
+            {
+                sendQueue.AddFirst(frame);
+            }
+            else
+            {
+                sendQueue.AddLast(frame);
+            }
+            return true;
+        }
+
+        // Takes back a frame given to Send() that is still waiting its turn:
+        // SendFinished then says "withdrawn" for it, and it never reaches the
+        // radio. One the radio already has stays with it (the radio has no way
+        // to be told to drop it) and is answered as usual. False for that, and
+        // for a frame that is not waiting at all.
+        public bool Withdraw(Ax25Frame frame)
+        {
+            if (frame == null || !sendQueue.Remove(frame))
+            {
+                return false;
+            }
+            Say("Taken back before it was sent: " + frame);
+            SendFinished?.Invoke(frame, "withdrawn");
+            return true;
+        }
+
+        public void Tick()
+        {
+            long now = clock.NowMs;
+
+            switch (step)
+            {
+                case Step.Idle:
+                    if (now >= nextRoundAt)
+                    {
+                        StartRound(now);
+                    }
+                    break;
+
+                case Step.Identify:
+                    TickIdentify(now);
+                    break;
+
+                case Step.Hello:
+                    TickHello(now);
+                    break;
+
+                case Step.Connected:
+                    TickConnected(now);
+                    break;
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Looking
+
+        private void StartRound(long now)
+        {
+            nextRoundAt = now + RoundIntervalMs;
+            finding = Finding.Nothing;
+            findingText = null;
+
+            IList<SerialPortEntry> all;
+            try
+            {
+                all = ports.ListPorts();
+            }
+            catch (Exception e)
+            {
+                Say("Could not list the serial ports: " + e.Message);
+                SetStatus(LookingText);
+                return;
+            }
+
+            // The list goes to Details when it changes, not every two seconds.
+            var list = new StringBuilder();
+            foreach (SerialPortEntry e in all)
+            {
+                list.Append(e.PortName).Append('=').Append(e.DeviceName).Append(';');
+            }
+            bool changed = list.ToString() != lastPortList;
+            lastPortList = list.ToString();
+
+            candidates = new List<SerialPortEntry>();
+            if (changed)
+            {
+                Say((all.Count == 0) ? "Serial ports: none." : ("Serial ports: " + all.Count + "."));
+            }
+            foreach (SerialPortEntry e in all)
+            {
+                bool match = PortRules.LooksLikeRadio(e.DeviceName);
+                if (match)
+                {
+                    candidates.Add(e);
+                }
+                if (changed)
+                {
+                    Say("  " + e.PortName + " \"" + e.DeviceName + "\": " +
+                        (match ? "a candidate, its name contains \"" + PortRules.NameMark + "\"" : "passed over, its name does not contain \"" + PortRules.NameMark + "\""));
+                }
+            }
+
+            candidateIndex = 0;
+            NextCandidate(now);
+        }
+
+        private void NextCandidate(long now)
+        {
+            while (candidateIndex < candidates.Count)
+            {
+                SerialPortEntry c = candidates[candidateIndex];
+
+                try
+                {
+                    port = ports.Open(c.PortName);
+                }
+                catch (PortInUseException)
+                {
+                    Found(Finding.Busy, "The radio is there (" + c.PortName + ") but another program is using it. Close the CPS.",
+                        c.PortName + ": another program has it open.");
+                    candidateIndex++;
+                    continue;
+                }
+                catch (Exception e)
+                {
+                    Found(Finding.Busy, "The radio is there (" + c.PortName + ") but it cannot be opened.", c.PortName + ": cannot be opened: " + e.Message);
+                    candidateIndex++;
+                    continue;
+                }
+
+                reader.Reset();
+                loose.Clear();
+                Identity = null;
+                if (Write(RadioIdentity.Request))
+                {
+                    step = Step.Identify;
+                    deadline = now + IdentifyTimeoutMs;
+                    return;
+                }
+
+                Found(Finding.NoAnswer, "Something on " + c.PortName + " looks like the radio but does not answer.", c.PortName + ": could not be written to.");
+                ClosePort();
+                candidateIndex++;
+            }
+
+            // Every candidate tried, none connected.
+            step = Step.Idle;
+            SetStatus((finding == Finding.Nothing) ? LookingText : findingText);
+        }
+
+        private void Found(Finding what, string status, string detail)
+        {
+            Say(detail);
+            if (what >= finding)
+            {
+                finding = what;
+                findingText = status;
+            }
+        }
+
+        private void TickIdentify(long now)
+        {
+            if (!ReadPort(null))
+            {
+                Found(Finding.NoAnswer, "Something on " + Candidate + " looks like the radio but does not answer.", Candidate + ": stopped working while being asked what it is.");
+                ClosePort();
+                candidateIndex++;
+                NextCandidate(now);
+                return;
+            }
+
+            RadioIdentity id = RadioIdentity.Find(loose);
+            if (id != null)
+            {
+                Identity = id;
+                loose.Clear();
+
+                if (!id.IsMd9600)
+                {
+                    Found(Finding.Handheld, "Found a handheld (" + id.TypeName + ") on " + Candidate + ". Still looking for the MD-9600.",
+                        Candidate + ": an OpenGD77 " + id.TypeName + ", not the MD-9600.");
+                    ClosePort();
+                    candidateIndex++;
+                    NextCandidate(now);
+                    return;
+                }
+
+                Say(Candidate + ": an MD-9600, firmware " + id.Commit + " built " + id.BuildDateText + ". Saying HELLO.");
+                if (Write(Kiss.EncodeText(Hello)))
+                {
+                    step = Step.Hello;
+                    deadline = now + HelloTimeoutMs;
+                }
+                return;
+            }
+
+            if (now >= deadline)
+            {
+                Found(Finding.NoAnswer, "Something on " + Candidate + " looks like the radio but does not answer.",
+                    Candidate + ": no answer to the radio-information read in " + IdentifyTimeoutMs + " ms" + (loose.Count > 0 ? " (" + loose.Count + " other bytes)" : "") + ".");
+                ClosePort();
+                candidateIndex++;
+                NextCandidate(now);
+            }
+        }
+
+        private void TickHello(long now)
+        {
+            var frames = new List<KissFrame>();
+            if (!ReadPort(frames))
+            {
+                return; // ReadPort has dealt with it
+            }
+
+            for (int i = 0; i < frames.Count; i++)
+            {
+                RadioStatus status = frames[i].IsCompanionMessage ? RadioStatus.Parse(frames[i].Text) : null;
+                if (status != null)
+                {
+                    Connect(now, status);
+
+                    // What the radio said in the same breath as its answer is
+                    // not lost: its lights and its meter come right behind.
+                    for (int k = i + 1; k < frames.Count && step == Step.Connected; k++)
+                    {
+                        Take(now, frames[k]);
+                    }
+                    return;
+                }
+            }
+
+            if (loose.Contains((byte)'-') || now >= deadline)
+            {
+                string old = "Found the MD-9600, but its firmware cannot talk to this program. It needs " + FirmwareNeeded +
+                             ". On the radio now: " + Identity.Commit + ", built " + Identity.BuildDateText + ".";
+                Found(Finding.OldFirmware, old, Candidate + (loose.Contains((byte)'-') ? ": answered HELLO with '-'" : ": did not answer HELLO") +
+                                               ": its firmware does not have the link.");
+                ClosePort();
+                candidateIndex++;
+                NextCandidate(now);
+            }
+        }
+
+        private string Candidate
+        {
+            get { return (candidateIndex < candidates.Count) ? candidates[candidateIndex].PortName : "?"; }
+        }
+
+        // ------------------------------------------------------------------
+        // Connected
+
+        private void Connect(long now, RadioStatus status)
+        {
+            PortName = Candidate;
+            step = Step.Connected;
+            lastHelloAt = now;
+            lastInfoAt = now;
+            lastPortCheckAt = now;
+            lastControlAt = now; // the HELLO that was just answered
+            Meter = null;
+            Say("Connected on " + PortName + ". " + status.Text);
+            UpdateRadio(status);
+        }
+
+        private void UpdateRadio(RadioStatus status)
+        {
+            Radio = status;
+            Restate();
+        }
+
+        // The status line, from what the radio last said about itself and
+        // about its scan. While it scans the line does not name the channel:
+        // that changes several times a second, and a DMR channel going by is
+        // nothing to put right.
+        private void Restate()
+        {
+            RadioStatus status = Radio;
+            if (status == null)
+            {
+                return;
+            }
+            if (Meter != null && Meter.Scanning)
+            {
+                SetStatus(status.HasCall
+                    ? "Connected: " + status.CallWithSsid + ", scanning."
+                    : "Connected, but the radio has no callsign. Set one in Radio Setup or with the CPS.");
+            }
+            else if (!status.IsFm)
+            {
+                SetStatus(OnDmrText);
+            }
+            else if (!status.HasCall)
+            {
+                SetStatus("Connected on " + status.FrequencyText + ", but the radio has no callsign. Set one in Radio Setup or with the CPS.");
+            }
+            else
+            {
+                SetStatus("Connected: " + status.CallWithSsid + " on " + status.WhereText + ".");
+            }
+        }
+
+        // One frame from a connected radio.
+        private void Take(long now, KissFrame f)
+        {
+            if (f.IsPacket)
+            {
+                Ax25Frame frame = Ax25Frame.Decode(f.Data);
+                if (frame != null)
+                {
+                    PacketsReceived++;
+                    PacketReceived?.Invoke(frame, f.Data);
+                }
+                else
+                {
+                    Say("A packet from the radio that is not AX.25 (" + f.Data.Length + " bytes).");
+                }
+            }
+            else if (f.IsCompanionMessage)
+            {
+                string text = f.Text;
+                RadioStatus status = RadioStatus.Parse(text);
+                if (status != null)
+                {
+                    lastInfoAt = now;
+                    if (Radio == null || Radio.Text != status.Text)
+                    {
+                        bool sameChannel = Radio != null && Radio.FrequencyHz == status.FrequencyHz && Radio.ModeText == status.ModeText && Radio.CallWithSsid == status.CallWithSsid &&
+                                           Radio.Zone == status.Zone && Radio.Channel == status.Channel && Radio.ChannelName == status.ChannelName;
+                        // Not while it scans: the channel changes four times a second.
+                        if (!sameChannel && (Meter == null || !Meter.Scanning))
+                        {
+                            Say("Radio: " + text);
+                        }
+                        UpdateRadio(status);
+                    }
+                }
+                else if (text.StartsWith("TX ", StringComparison.Ordinal))
+                {
+                    string result = text.Substring(3);
+                    if (result.StartsWith("no ", StringComparison.Ordinal))
+                    {
+                        result = result.Substring(3);
+                    }
+                    Finish(result);
+                }
+                else if (text.StartsWith("STAT ", StringComparison.Ordinal))
+                {
+                    // Not written to the Details page: there are ten a second.
+                    RadioMeter meter = RadioMeter.Parse(text);
+                    if (meter != null && (Meter == null || Meter.Text != meter.Text))
+                    {
+                        int scanBefore = (Meter != null) ? Meter.Scan : 0;
+                        Meter = meter;
+                        if (meter.Scan != scanBefore)
+                        {
+                            // A scan begun, stopped on a channel, moved on or ended:
+                            // once each in Details, with where the radio is.
+                            Say((meter.Scan == 0) ? "The radio's scan has ended" + Where() + "."
+                                : (meter.Scan == 2) ? "The radio's scan has stopped on a channel" + Where() + "."
+                                : (scanBefore == 0) ? "The radio is scanning." : "The radio's scan has moved on.");
+                            Restate();
+                        }
+                        MeterChanged?.Invoke(meter);
+                    }
+                }
+                else
+                {
+                    Answer(now, text);
+                }
+            }
+        }
+
+        // ": APRS, 144.390 MHz FM", for a line on the Details page.
+        private string Where()
+        {
+            return (Radio == null) ? "" : ": " + Radio.WhereText + " " + Radio.ModeText;
+        }
+
+        private void TickConnected(long now)
+        {
+            var frames = new List<KissFrame>();
+            if (!ReadPort(frames))
+            {
+                return;
+            }
+            loose.Clear(); // nothing but frames is expected now
+
+            foreach (KissFrame f in frames)
+            {
+                Take(now, f);
+            }
+
+            if (step != Step.Connected)
+            {
+                return;
+            }
+
+            if (now - lastInfoAt >= InfoTimeoutMs)
+            {
+                Lose(now, "the radio stopped answering HELLO");
+                return;
+            }
+
+            if (now - lastHelloAt >= HelloIntervalMs && now - lastControlAt >= ControlGapMs)
+            {
+                lastHelloAt = now;
+                lastControlAt = now;
+                if (!Write(Kiss.EncodeText(Hello)))
+                {
+                    return;
+                }
+            }
+
+            if (now - lastPortCheckAt >= RoundIntervalMs)
+            {
+                lastPortCheckAt = now;
+                try
+                {
+                    bool present = false;
+                    foreach (SerialPortEntry e in ports.ListPorts())
+                    {
+                        if (string.Equals(e.PortName, PortName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            present = true;
+                        }
+                    }
+                    if (!present)
+                    {
+                        Lose(now, PortName + " is gone from the list of ports");
+                        return;
+                    }
+                }
+                catch (Exception)
+                {
+                    // Not being able to list the ports says nothing about this one.
+                }
+            }
+
+            if (sending != null && now - sendingSince >= SendAnswerTimeoutMs)
+            {
+                Finish("no answer from the radio");
+            }
+
+            TickRequests(now);
+            if (step != Step.Connected)
+            {
+                return;
+            }
+
+            if (sending == null && sendQueue.Count > 0)
+            {
+                sending = sendQueue.First.Value;
+                sendQueue.RemoveFirst();
+                sendingSince = now;
+                if (Write(Kiss.Encode(Kiss.CommandData, sending.Encode())))
+                {
+                    FramesSent++;
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Zones, channels, changing channel
+
+        private void TickRequests(long now)
+        {
+            if (asking != null && now >= askingDeadline)
+            {
+                Request r = asking;
+                asking = null;
+                // Nuisance and Continue are for the channel the scan has stopped
+                // on now: asked again three seconds later, they could land on
+                // the next one it stops on.
+                bool forThisMoment = r.Kind == RequestKind.Scan && (r.What == ScanNuisance || r.What == ScanContinue);
+                if (r.Tries < RequestTries && !forThisMoment)
+                {
+                    Say("No answer from the radio to " + r.Text + ": asking again.");
+                    requests.AddFirst(r);
+                }
+                else
+                {
+                    Say("No answer from the radio to " + r.Text + ".");
+                    Fail(r, "no answer from the radio");
+                }
+            }
+
+            if (asking != null || requests.Count == 0 || now - lastControlAt < ControlGapMs)
+            {
+                return;
+            }
+
+            Request next = requests.First.Value;
+            bool startsScan = next.Kind == RequestKind.Scan && next.What == ScanStart;
+            bool movesRadio = next.Kind == RequestKind.Select || (next.Kind == RequestKind.Set && (next.What == SetMode || next.What == SetTune));
+            if ((movesRadio || startsScan) && (sending != null || sendQueue.Count > 0))
+            {
+                // A packet of ours would go out on the new channel or in the
+                // new mode, or be refused by a radio that is scanning: it
+                // goes first.
+                return;
+            }
+
+            requests.RemoveFirst();
+            next.Tries++;
+            asking = next;
+            askingDeadline = now + AnswerTimeoutMs;
+            lastControlAt = now;
+            zonesSoFar.Clear();
+            channelsSoFar.Clear();
+            Write(Kiss.EncodeText(next.Text));
+        }
+
+        private void Answer(long now, string text)
+        {
+            Request r = asking;
+            if (r == null)
+            {
+                return; // late: a question already given up
+            }
+
+            if (r.Kind == RequestKind.Zones)
+            {
+                RadioZone z = RadioZone.Parse(text);
+                if (z != null)
+                {
+                    zonesSoFar.Add(z);
+                    askingDeadline = now + AnswerTimeoutMs;
+                }
+                else if (text.StartsWith("ZONES done", StringComparison.Ordinal))
+                {
+                    asking = null;
+                    ZonesListed?.Invoke(new List<RadioZone>(zonesSoFar));
+                }
+            }
+            else if (r.Kind == RequestKind.Channels)
+            {
+                RadioChannel c = RadioChannel.Parse(text);
+                if (c != null && c.Zone == r.Zone)
+                {
+                    channelsSoFar.Add(c);
+                    askingDeadline = now + AnswerTimeoutMs;
+                }
+                else if (text.StartsWith("CHANNELS done", StringComparison.Ordinal))
+                {
+                    asking = null;
+                    ChannelsListed?.Invoke(r.Zone, new List<RadioChannel>(channelsSoFar));
+                }
+            }
+            else if (r.Kind == RequestKind.Select && text.StartsWith("SELECT ", StringComparison.Ordinal))
+            {
+                string result = text.Substring(7);
+                if (result.StartsWith("no ", StringComparison.Ordinal))
+                {
+                    result = result.Substring(3);
+                }
+                asking = null;
+                if (result != "ok")
+                {
+                    Say("The radio did not change channel: " + result + ".");
+                }
+                SelectDone(r, result);
+            }
+            else if (r.Kind == RequestKind.Scan && text.StartsWith("SCAN ", StringComparison.Ordinal))
+            {
+                string result = text.Substring(5);
+                if (result.StartsWith("no ", StringComparison.Ordinal))
+                {
+                    result = result.Substring(3);
+                }
+                asking = null;
+                Say((result == "ok") ? "The radio did as asked: " + r.Text + "." : "The radio refused " + r.Text + ": " + result + ".");
+                ScanFinished?.Invoke(r.What, result);
+            }
+            else if (r.Kind == RequestKind.Set && text.StartsWith(r.What + " ", StringComparison.Ordinal))
+            {
+                string result = text.Substring(r.What.Length + 1);
+                if (result.StartsWith("no ", StringComparison.Ordinal))
+                {
+                    result = result.Substring(3);
+                }
+                asking = null;
+                Say((result == "ok") ? "The radio did as asked: " + r.Text + "." : "The radio refused " + r.Text + ": " + result + ".");
+                SetFinished?.Invoke(r.What, r.Value, result);
+            }
+        }
+
+        private void Fail(Request r, string why)
+        {
+            switch (r.Kind)
+            {
+                case RequestKind.Zones:
+                    ZonesListed?.Invoke(null);
+                    break;
+                case RequestKind.Channels:
+                    ChannelsListed?.Invoke(r.Zone, null);
+                    break;
+                case RequestKind.Scan:
+                    ScanFinished?.Invoke(r.What, why);
+                    break;
+                case RequestKind.Set:
+                    SetFinished?.Invoke(r.What, r.Value, why);
+                    break;
+                default:
+                    SelectDone(r, why);
+                    break;
+            }
+        }
+
+        // One answer for each time the change of channel was asked.
+        private void SelectDone(Request r, string result)
+        {
+            for (int i = 0; i <= r.Copies; i++)
+            {
+                SelectFinished?.Invoke(r.Zone, r.Channel, result);
+            }
+        }
+
+        private void Finish(string result)
+        {
+            Ax25Frame frame = sending;
+            sending = null;
+            if (frame != null)
+            {
+                if (result != "ok")
+                {
+                    Say("Not sent (" + result + "): " + frame);
+                }
+                SendFinished?.Invoke(frame, result);
+            }
+        }
+
+        private void Lose(long now, string why)
+        {
+            Say("Link lost: " + why + ".");
+            ClosePort();
+            step = Step.Idle;
+            nextRoundAt = now;
+            Radio = null;
+            Meter = null;
+            PortName = "";
+            lastPortList = null;
+
+            var dropped = new List<Ax25Frame>();
+            if (sending != null)
+            {
+                dropped.Add(sending);
+            }
+            dropped.AddRange(sendQueue);
+            sending = null;
+            sendQueue.Clear();
+            foreach (Ax25Frame f in dropped)
+            {
+                SendFinished?.Invoke(f, "link lost");
+            }
+
+            var unanswered = new List<Request>();
+            if (asking != null)
+            {
+                unanswered.Add(asking);
+            }
+            unanswered.AddRange(requests);
+            asking = null;
+            requests.Clear();
+            foreach (Request r in unanswered)
+            {
+                Fail(r, "link lost");
+            }
+
+            SetStatus(LookingText);
+        }
+
+        // ------------------------------------------------------------------
+        // The port
+
+        // Takes in what has arrived. False when the port failed; the link, or this
+        // candidate, has then been given up.
+        private bool ReadPort(List<KissFrame> frames)
+        {
+            var sink = frames ?? new List<KissFrame>();
+            try
+            {
+                for (int guard = 0; guard < 64; guard++)
+                {
+                    int n = port.Read(readBuffer);
+                    if (n <= 0)
+                    {
+                        break;
+                    }
+
+                    // The radio-information answer is looked for in the raw bytes:
+                    // with the USB KISS setting on, a packet may be on its way when
+                    // the question goes, and the answer can land in the middle of
+                    // it. The reader still sees every byte, so that it knows where
+                    // the frames are once the answer has been taken.
+                    if (step == Step.Identify)
+                    {
+                        for (int i = 0; i < n; i++)
+                        {
+                            loose.Add(readBuffer[i]);
+                        }
+                        reader.Push(readBuffer, n, sink, null);
+                    }
+                    else
+                    {
+                        reader.Push(readBuffer, n, sink, loose);
+                    }
+                }
+                return true;
+            }
+            catch (Exception e)
+            {
+                PortFailed(e);
+                return false;
+            }
+        }
+
+        private bool Write(byte[] data)
+        {
+            try
+            {
+                port.Write(data);
+                return true;
+            }
+            catch (Exception e)
+            {
+                PortFailed(e);
+                return false;
+            }
+        }
+
+        private void PortFailed(Exception e)
+        {
+            long now = clock.NowMs;
+            if (step == Step.Connected)
+            {
+                Lose(now, PortName + " stopped working (" + e.Message + ")");
+            }
+            else
+            {
+                Found(Finding.NoAnswer, "Something on " + Candidate + " looks like the radio but does not answer.", Candidate + ": " + e.Message);
+                ClosePort();
+                candidateIndex++;
+                NextCandidate(now);
+            }
+        }
+
+        private void ClosePort()
+        {
+            if (port != null)
+            {
+                try
+                {
+                    port.Dispose();
+                }
+                catch (Exception)
+                {
+                    // A port that has gone may fail to close as well.
+                }
+                port = null;
+            }
+        }
+
+        // The program is closing. The radio is told (BYE), so that it stops
+        // sending at once and the next program to open the port, the CPS, finds
+        // it quiet; otherwise it would go on for the 35 seconds a HELLO lasts.
+        public void Close()
+        {
+            if (step == Step.Connected && port != null)
+            {
+                try
+                {
+                    port.Write(Kiss.EncodeText(Bye));
+                }
+                catch (Exception)
+                {
+                    // The radio has gone already.
+                }
+            }
+            ClosePort();
+            step = Step.Idle;
+        }
+
+        private void Say(string text)
+        {
+            Detail?.Invoke(text);
+        }
+
+        private void SetStatus(string text)
+        {
+            if (text != StatusLine)
+            {
+                StatusLine = text;
+                StatusChanged?.Invoke();
+            }
+        }
+    }
+}

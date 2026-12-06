@@ -1,0 +1,855 @@
+// OpenGD77 Companion preview. Copyright (C) 2026 KD7YCX. Under the OpenGD77
+// licence: see license.txt. No commercial use.
+//
+// The program's own window, with a pretend radio behind it (PretendRadio.cs)
+// and a history of made-up stations, so that every page has something on it.
+// It walks through the pages and saves a picture of each:
+//
+//     OpenGD77-Companion-Preview.exe <folder for the pictures>      then closes
+//     OpenGD77-Companion-Preview.exe --stay                         stays open, stations keep arriving
+//     OpenGD77-Companion-Preview.exe --scale 1.5 <folder>           as on a screen set to 150% text size
+//
+// Everything it shows is invented, and it keeps its files apart from the real
+// program's (a folder of its own under the temporary folder). It reaches into
+// the window by name (reflection) to press what a person would press, so the
+// program itself carries nothing for the preview beyond LinkWorker.PortsFor
+// and Program.DataFolder.
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Reflection;
+using System.Windows.Forms;
+using OpenGD77Companion.Core;
+
+namespace OpenGD77Companion.Preview
+{
+    internal static class PreviewProgram
+    {
+        private const string Me = "KD7YCX-7";
+
+        private static MainForm form;
+        private static PretendRadio radio;
+        private static string folder;
+        private static bool stay;
+        private static readonly Random random = new Random(7);
+
+        [STAThread]
+        public static void Main(string[] args)
+        {
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i] == "--stay")
+                {
+                    stay = true;
+                }
+                else if (args[i] == "--scale" && i + 1 < args.Length)
+                {
+                    // As on a screen set to larger text: 1.25, 1.5, 2.
+                    Theme.PretendScale = float.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
+                }
+                else
+                {
+                    folder = args[i];
+                }
+            }
+            if (folder != null)
+            {
+                Directory.CreateDirectory(folder);
+            }
+
+            Program.DataFolder = Path.Combine(Path.GetTempPath(), "OpenGD77-Companion-preview");
+            if (Directory.Exists(Program.DataFolder))
+            {
+                Directory.Delete(Program.DataFolder, true);
+            }
+            Directory.CreateDirectory(Program.DataFolder);
+            SeedHistory();
+            SeedMessages();
+
+            radio = new PretendRadio { State = Pretend.Unplugged };
+            radio.Answering.Add("W7ABC-9");
+            LinkWorker.PortsFor = detail => radio;
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            MeasureAsDrawn();
+            Application.ThreadException += (s, e) => Console.Error.WriteLine(e.Exception);
+            form = new MainForm { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0) };
+            form.Shown += (s, e) => Play();
+            Application.Run(form);
+        }
+
+        // Under Mono, text measured without a window's drawing surface comes
+        // out a few pixels narrower than it is then drawn in the window, and
+        // every word sized by its measure would lose its end. Windows measures
+        // as it draws; there this changes nothing that can be seen.
+        private static void MeasureAsDrawn()
+        {
+            var hidden = new Control();
+            Graphics surface = Graphics.FromHwnd(hidden.Handle);
+            Theme.Measurer = (text, font, room, flags) => TextRenderer.MeasureText(surface, text, font, room, flags);
+        }
+
+        // ------------------------------------------------------------------
+        // The made-up stations
+
+        private sealed class Station
+        {
+            public string Call, To = "APRS", Path = "", Info;
+            public int Weight = 1;
+        }
+
+        private static readonly Station[] stations =
+        {
+            new Station { Call = "W7ABC-9", Path = "SHAWBT*,WIDE2-1", Info = "!3331.42N/11204.11W>145/032 Heading to the club meeting", Weight = 6 },
+            new Station { Call = "K7DEF", Info = "=3336.80N/11155.20W-PHG5130 Scottsdale, monitoring 146.52", Weight = 3 },
+            new Station { Call = "WX7PHX", Path = "WIDE1*,WIDE2-1", Info = "@052150z3327.00N/11204.00W_180/004g009t068r000p000P000h31b10182 Phoenix weather", Weight = 4 },
+            new Station { Call = "SHAWBT", Info = "!3335.68N/11205.20W#PHG5760 W2, AZn Shaw Butte digipeater", Weight = 4 },
+            new Station { Call = "N7GHI-7", Path = "SHAWBT*,WIDE2-1", Info = "!3329.95N/11156.60W[Out for a walk by the canal", Weight = 2 },
+            new Station { Call = "KJ7XYZ-14", Path = "WIDE1*,SHAWBT*,WIDE2", Info = "!3345.10N/11210.90Wk I-17 northbound", Weight = 3 },
+            new Station { Call = "AA7BB-1", Info = "!3325.50N/11150.10W&Receive-only gateway, Tempe", Weight = 2 },
+            new Station { Call = "KE7LMN", Path = "SHAWBT*,WIDE2-1", Info = ">Monitoring the Carefree repeater", Weight = 1 },
+            new Station { Call = "W7MOT-11", Path = "WIDE2-1", Info = "!3350.00N/11130.00WO090/025/A=085000 High altitude balloon, school project", Weight = 2 },
+            new Station { Call = "KG7OPQ-9", To = "SS4PPS", Path = "WIDE1-1,WIDE2-1", Info = "`(YnnPO>/]\"86}On the road=", Weight = 3 },
+            new Station { Call = "AA7BB-1", Info = ";HAMFEST  *051600z3330.00N/11155.00WEArizona hamfest, talk-in on 146.82", Weight = 1 },
+            new Station { Call = "SHAWBT", Info = "T#145,112,035,000,255,087,10110000", Weight = 1 },
+            new Station { Call = "K7DEF", Info = ":N7GHI-7  :Lunch at noon?{22", Weight = 1 },
+            new Station { Call = "W7RST", Path = "SHAWBT*,WIDE2-1", Info = ":BLN1     :Club net tonight at 7 on 146.82", Weight = 1 },
+            new Station { Call = "N7UVW-5", Path = "WIDE1*,WIDE2-1", Info = "=3318.20N/11144.70W-Gilbert. Solar powered station", Weight = 1 },
+            new Station { Call = "KI7CDE-9", Path = "SHAWBT*,WIDE2-1", Info = "!3338.30N/11213.40W>270/045 Westbound on the 101", Weight = 2 },
+        };
+
+        private static Ax25Frame FrameOf(Station s)
+        {
+            return PretendRadio.Frame(s.Call, s.To, s.Path, s.Info);
+        }
+
+        private static Station AnyStation()
+        {
+            int total = 0;
+            foreach (Station s in stations)
+            {
+                total += s.Weight;
+            }
+            int pick = random.Next(total);
+            foreach (Station s in stations)
+            {
+                pick -= s.Weight;
+                if (pick < 0)
+                {
+                    return s;
+                }
+            }
+            return stations[0];
+        }
+
+        // What the program finds in its files when it starts: an afternoon of packets.
+        private static void SeedHistory()
+        {
+            var log = new PacketLog(Program.DataFolder);
+            DateTime now = DateTime.UtcNow;
+            var times = new List<DateTime>
+            {
+                now.AddDays(-1).AddHours(-2), now.AddHours(-5), now.AddHours(-3.2), now.AddHours(-2.1), now.AddHours(-1.4),
+            };
+            // The last three quarters of an hour, busier towards now, with a lull.
+            for (int i = 0; i < 74; i++)
+            {
+                double minutes = 44.0 * Math.Pow(random.NextDouble(), 1.35);
+                if (minutes > 17 && minutes < 21)
+                {
+                    continue;
+                }
+                times.Add(now.AddMinutes(-minutes - 0.4));
+            }
+            times.Sort();
+            int n = 0;
+            foreach (DateTime when in times)
+            {
+                // The oldest few are stations not heard since; then anybody.
+                Station s = (n < 5) ? stations[stations.Length - 1 - n] : AnyStation();
+                n++;
+                Ax25Frame frame = FrameOf(s);
+                log.Append(when, frame.Encode(), frame);
+            }
+        }
+
+        private static void SeedMessages()
+        {
+            DateTime now = DateTime.UtcNow;
+            var list = new List<ChatMessage>
+            {
+                new ChatMessage { Peer = "N7GHI-7", Outgoing = true, Text = "Testing the new firmware from the PC", Id = "A07", WhenUtc = now.AddDays(-1).AddHours(-3), State = MessageState.Failed, Tries = 5, Note = "no answer after 5 tries" },
+                new ChatMessage { Peer = "K7DEF", Outgoing = false, Text = "Good signal into Scottsdale this morning", Id = "14", WhenUtc = now.AddHours(-6), State = MessageState.Received },
+                new ChatMessage { Peer = "K7DEF", Outgoing = true, Text = "Thanks! 50 watts into the new antenna", Id = "A08", WhenUtc = now.AddHours(-5.9), State = MessageState.Delivered, Tries = 1 },
+                new ChatMessage { Peer = "W7ABC-9", Outgoing = false, Text = "Are you on the repeater tonight?", Id = "41", WhenUtc = now.AddMinutes(-52), State = MessageState.Received },
+                new ChatMessage { Peer = "W7ABC-9", Outgoing = true, Text = "Yes, on Carefree 448.825 after 7", Id = "A09", WhenUtc = now.AddMinutes(-50), State = MessageState.Delivered, Tries = 1 },
+                new ChatMessage { Peer = "W7ABC-9", Outgoing = false, Text = "See you there. Bringing the new handheld to show you, it finally decodes APRS on its own", Id = "42", WhenUtc = now.AddMinutes(-47), State = MessageState.Received },
+                new ChatMessage { Peer = "W7ABC-9", Outgoing = true, Text = "Looking forward to it", Id = "A10", WhenUtc = now.AddMinutes(-46), State = MessageState.Delivered, Tries = 2 },
+            };
+            new MessageFile(Program.DataFolder).Save(list);
+        }
+
+        // ------------------------------------------------------------------
+        // Reaching into the window
+
+        private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+
+        private static T Get<T>(string field) where T : class
+        {
+            FieldInfo f = typeof(MainForm).GetField(field, Hidden);
+            if (f == null)
+            {
+                throw new InvalidOperationException("MainForm has no field " + field);
+            }
+            return (T)f.GetValue(form);
+        }
+
+        private static void Do(string method, params object[] args)
+        {
+            MethodInfo m = typeof(MainForm).GetMethod(method, Hidden);
+            if (m == null)
+            {
+                throw new InvalidOperationException("MainForm has no method " + method);
+            }
+            m.Invoke(form, args);
+        }
+
+        private static void Page(string field)
+        {
+            Do("ShowPage", Get<Panel>(field));
+        }
+
+        // ------------------------------------------------------------------
+        // The walk through the pages
+
+        private static readonly List<KeyValuePair<int, Action>> steps = new List<KeyValuePair<int, Action>>();
+
+        private static void After(int ms, Action what)
+        {
+            steps.Add(new KeyValuePair<int, Action>(ms, what));
+        }
+
+        private static void Play()
+        {
+            // No radio yet: the cable is out.
+            After(1600, () => Shot("01-looking"));
+            After(100, () => radio.State = Pretend.Working);
+
+            // Connected. A car is heard, and then a message for this station.
+            After(5200, () => radio.Hear(FrameOf(stations[2])));
+            After(1500, () => radio.Hear(PretendRadio.Frame("K7DEF", "APRS", "", ":" + Me.PadRight(9) + ":Are you coming to the hamfest on Saturday?{31")));
+            After(1700, () => radio.Hear(FrameOf(stations[0])));
+            After(450, () => Shot("02-heard"));
+            After(100, () =>
+            {
+                Get<DataList>("heard").SelectedIndex = 3;
+                Get<InputBox>("heardSearch").Text = "";
+            });
+            After(300, () => Shot("03-heard-picked"));
+
+            // Messages: the conversation with the message just received.
+            After(100, () => Page("messagesPage"));
+            After(500, () => Shot("04-messages-new"));
+            After(100, () =>
+            {
+                Get<DataList>("conversations").SelectedIndex = 1;
+            });
+            After(300, () =>
+            {
+                Get<InputBox>("messageText").Text = "On my way now";
+                Do("SendMessageNow");
+            });
+            After(1500, () => Shot("05-messages-sent"));
+            After(3200, () => Shot("06-messages-delivered"));
+
+            // A message nobody answers: the button under it stops the tries.
+            // Then its conversation is deleted (the question it asks first
+            // is Windows' own box, and not pictured).
+            After(100, () =>
+            {
+                Do("StartMessageTo", "N7GHI-7");
+                Get<InputBox>("messageText").Text = "Are you on the air tonight?";
+                Do("SendMessageNow");
+            });
+            After(1500, () => Shot("06b-messages-unanswered"));
+            After(100, () =>
+            {
+                foreach (Control c in Get<ChatView>("conversation").Controls)
+                {
+                    var button = c as FlatButton;
+                    if (button != null && button.Visible)
+                    {
+                        button.PerformClick();
+                        return;
+                    }
+                }
+                Console.Error.WriteLine("No Stop trying button to press.");
+            });
+            After(500, () => Shot("06c-messages-stopped"));
+            After(100, () => Do("DeleteConversationNow", "N7GHI-7", null));
+            After(500, () => Shot("06d-messages-deleted"));
+
+            // The search: the conversations that have the word, and in the
+            // one opened, the word marked. A long message is laid out line by
+            // line for its marks. Then a callsign, two words in the other
+            // order from the message's, and nothing found.
+            After(100, () => Get<InputBox>("messageSearch").Text = "new");
+            After(400, () => Shot("06e-messages-search"));
+            After(100, () => Do("ShowConversation", "W7ABC-9"));
+            After(400, () => Shot("06f-messages-search-opened"));
+            After(100, () => Get<InputBox>("messageSearch").Text = "k7d");
+            After(400, () => Shot("06g-messages-search-callsign"));
+            After(100, () =>
+            {
+                Get<InputBox>("messageSearch").Text = "saturday hamfest";
+                Do("ShowConversation", "K7DEF");
+            });
+            After(400, () => Shot("06h-messages-search-two-words"));
+            After(100, () => Get<InputBox>("messageSearch").Text = "hamfest sunday");
+            After(400, () => Shot("06i-messages-search-nothing"));
+            After(100, () => Get<InputBox>("messageSearch").Text = "");
+
+            After(100, () => Page("packetsPage"));
+            After(200, () => radio.Hear(FrameOf(stations[5])));
+            After(500, () => Shot("07-packets"));
+
+            // Channel: the lists come from the radio; then switch.
+            After(100, () => Page("channelPage"));
+            After(2500, () => Shot("08-channel"));
+            After(100, () =>
+            {
+                Get<DataList>("channelList").SelectedIndex = 9;
+                Get<DataList>("channelList").EnsureVisible(9);
+            });
+            After(200, () => Do("SwitchToSelectedChannel"));
+            After(1800, () => Shot("09-channel-switched"));
+            After(100, () =>
+            {
+                radio.MenuOpen = true;
+                Get<DataList>("channelList").SelectedIndex = 12;
+                Do("SwitchToSelectedChannel");
+            });
+            After(1200, () => Shot("10-channel-refused"));
+            After(50, () =>
+            {
+                radio.MenuOpen = false;
+                Get<DataList>("zoneList").SelectedIndex = 1;
+            });
+            After(1500, () => Shot("11-channel-dmr-zone"));
+
+            After(100, () => Page("settingsPage"));
+            After(400, () => Shot("12-settings"));
+            After(100, () => Page("detailsPage"));
+            After(400, () => Shot("13-details"));
+
+            // A station's own window.
+            After(100, () =>
+            {
+                Page("heardPage");
+                Do("ShowStation", "W7ABC-9");
+            });
+            After(700, () => Shot("14-station"));
+            After(100, () =>
+            {
+                foreach (Form f in new List<Form>(Enumerate()))
+                {
+                    if (f != form)
+                    {
+                        f.Close();
+                    }
+                }
+            });
+
+            // A search with no match, and the smallest window.
+            After(200, () => Get<InputBox>("heardSearch").Text = "weather");
+            After(400, () => Shot("15-heard-search"));
+            Size before = form.Size;
+            After(100, () =>
+            {
+                Get<InputBox>("heardSearch").Text = "";
+                before = form.Size;
+                form.Size = form.MinimumSize;
+            });
+            After(500, () => Shot("16-heard-narrow"));
+            After(100, () =>
+            {
+                Page("messagesPage");
+                Get<DataList>("conversations").SelectedIndex = 0;
+            });
+            After(400, () => Shot("17-messages-narrow"));
+            After(100, () =>
+            {
+                Get<InputBox>("messageSearch").Text = "the";
+                Do("ShowConversation", "W7ABC-9");
+            });
+            After(400, () => Shot("17b-messages-search-narrow"));
+            // While a found message is being read, messages arrive: the view
+            // stays where it is, and a station the search leaves out is
+            // listed all the same, its message being new.
+            After(100, () =>
+            {
+                radio.Hear(PretendRadio.Frame("W7ABC-9", "APRS", "", ":" + Me.PadRight(9) + ":Parking is round the back{43"));
+                radio.Hear(PretendRadio.Frame("KI7CDE-9", "APRS", "", ":" + Me.PadRight(9) + ":Lunch at noon?{12"));
+            });
+            After(1500, () => Shot("17c-messages-search-messages-arrive"));
+            After(100, () => Get<InputBox>("messageSearch").Text = "");
+            After(100, () => Page("channelPage"));
+            After(400, () => Shot("18-channel-narrow"));
+            After(100, () => Page("settingsPage"));
+            After(400, () => Shot("19-settings-narrow"));
+            After(100, () =>
+            {
+                Page("heardPage");
+                form.Size = before;
+            });
+
+            // Something to put right: an MD-9600 with firmware too old to talk.
+            After(300, () => radio.State = Pretend.Unplugged);
+            After(3000, () => radio.State = Pretend.OldFirmware);
+            After(5200, () => Shot("20-attention"));
+            After(100, () => radio.State = Pretend.Working);
+            After(4500, () => Shot("21-back"));
+
+            // The radio's panel in the band: a strong signal, the same just
+            // gone (the bars falling, the marker left at the top), the
+            // microphone's button pressed at 25 W and at 750 mW, a channel
+            // with the longest name, and firmware from before the lights.
+            After(200, () => radio.Signal(-71, true));
+            After(500, () => Shot("22-display-receiving"));
+            After(100, () => radio.Signal(PretendRadio.Floor, false));
+            After(330, () => Shot("23-display-signal-gone"));
+            After(1500, () => radio.Key(true));
+            After(500, () => Shot("24-display-transmitting"));
+            After(100, () =>
+            {
+                radio.Key(false);
+                radio.PowerMilliwatts = 750;
+                radio.TurnTo("Mount Ord 70cm N");   // sixteen characters: the longest name a channel has
+            });
+            After(300, () => radio.Key(true));
+            After(500, () => Shot("25-display-low-power"));
+            After(100, () =>
+            {
+                radio.Key(false);
+                radio.PowerMilliwatts = 25000;
+                radio.TurnTo("APRS");
+                radio.Signal(-104, true);
+            });
+            After(500, () =>
+            {
+                before = form.Size;
+                form.Size = new Size(Theme.S(1180), Theme.S(620));   // a short window: the band is lower
+            });
+            After(500, () => Shot("26-display-short-window"));
+            After(100, () =>
+            {
+                form.Size = before;
+                radio.Signal(PretendRadio.Floor, false);
+                radio.State = Pretend.Unplugged;
+            });
+            After(3000, () =>
+            {
+                radio.LinkVersion = 2;
+                radio.State = Pretend.Working;
+            });
+            After(4500, () => Shot("27-display-older-firmware"));
+
+            // The three keys beside the glass. First with firmware that has
+            // the lights but does not scan for the PC: the keys are dim, and
+            // pressing one says what is needed.
+            After(100, () => radio.State = Pretend.Unplugged);
+            After(3000, () =>
+            {
+                radio.LinkVersion = 3;
+                radio.State = Pretend.Working;
+            });
+            After(4500, () => PressKey(0));
+            After(600, () => Shot("28-scan-needs-newer-firmware"));
+            After(100, () => radio.State = Pretend.Unplugged);
+            After(3000, () =>
+            {
+                radio.LinkVersion = 4;
+                radio.State = Pretend.Working;
+            });
+
+            // Firmware that scans for the PC but does not set its channel for
+            // it (the one before this program's): the card on the Channel
+            // page is dim and a note says what is needed; a click on the mode
+            // on the glass says so under the band. Channel up still works.
+            After(4500, () => Page("channelPage"));
+            After(1500, () => Do("OnModeAsked"));
+            After(700, () => Shot("28b-settings-need-newer-firmware"));
+            After(100, () => PressKey(RadioDisplay.KeyUp));
+            After(900, () => Shot("28c-channel-up-with-older-firmware"));
+            After(100, () =>
+            {
+                Page("heardPage");
+                radio.State = Pretend.Unplugged;
+            });
+            After(3000, () =>
+            {
+                radio.LinkVersion = 5;
+                radio.State = Pretend.Working;
+            });
+
+            // Scan: the flag on the glass blinks while the channels go by
+            // (both halves of the blink are pictured), and the key reads STOP
+            // with its lamp lit.
+            After(4500, () => PressKey(0));
+            After(1200, () => ShotWithFlag(true, "29-scan-moving"));
+            After(100, () => ShotWithFlag(false, "30-scan-moving-blink"));
+            After(100, () => Page("channelPage"));
+            After(600, () => Shot("31-scan-channel-page"));
+            After(100, () => Page("heardPage"));
+
+            // Somebody on a repeater: the scan stops there. Nuisance and
+            // Continue come alight; the flag stays lit.
+            After(100, () => radio.SignalOn = "Shaw Butte");
+            After(5200, () => Shot("32-scan-stopped-on-a-channel"));
+            After(100, () => Page("channelPage"));
+            After(1300, () => Shot("33-scan-stopped-channel-page"));
+            After(100, () =>
+            {
+                Page("heardPage");
+                before = form.Size;
+                form.Size = form.MinimumSize;
+            });
+            After(500, () => Shot("34-scan-stopped-narrow"));
+            After(100, () =>
+            {
+                form.Size = new Size(Theme.S(1180), Theme.S(620));
+            });
+            After(500, () => Shot("35-scan-stopped-short-window"));
+            After(100, () => form.Size = before);
+
+            // Nuisance pressed: the scan goes on without that channel.
+            After(300, () => PressKey(1));
+            After(1100, () => ShotWithFlag(true, "37-scan-after-nuisance"));
+
+            // Stopped with the key; then what the window says when the radio
+            // cannot scan (a menu open on it), and when Continue has nothing
+            // to continue.
+            After(100, () =>
+            {
+                radio.SignalOn = null;
+                PressKey(0);
+            });
+            After(900, () => Shot("38-scan-ended"));
+            After(100, () =>
+            {
+                radio.MenuOpen = true;
+                PressKey(0);
+            });
+            After(900, () => Shot("39-scan-refused-menu-open"));
+            After(100, () =>
+            {
+                radio.MenuOpen = false;
+                PressKey(2);
+            });
+            After(600, () => Shot("40-continue-with-no-scan"));
+
+            // A DMR channel: no APRS there, said in amber over the callsign,
+            // and the panel and its keys stay. A scan of a zone of DMR
+            // channels, and its end on one of them.
+            After(100, () => radio.GoTo("Phoenix DMR", "Local 9"));
+            After(2500, () => Shot("41-dmr-channel"));
+            After(100, () => PressKey(0));
+            After(1200, () => ShotWithFlag(true, "42-scan-over-dmr-channels"));
+            After(100, () => PressKey(0));
+            After(1200, () => Shot("43-scan-ended-on-dmr"));
+            After(100, () =>
+            {
+                before = form.Size;
+                form.Size = form.MinimumSize;
+            });
+            After(600, () => Shot("44-dmr-narrow"));
+            After(100, () =>
+            {
+                form.Size = before;
+                radio.GoTo("All FM", "APRS");
+            });
+            After(1500, () => Shot("45-back-on-fm"));
+
+            // The radio set by hand. The card on the Channel page: a
+            // frequency typed and tuned (the radio goes to its VFO), then the
+            // mode and the squelch of what it is on.
+            After(100, () => Page("channelPage"));
+            After(600, () =>
+            {
+                InputBox box = Get<InputBox>("tuneBox");
+                box.Box.Focus();
+                box.Text = "449.545";
+            });
+            After(300, () => Shot("46-tune-typed"));
+            After(100, () => Do("TuneToTyped"));
+            After(900, () => Shot("47-tuned-to-vfo"));
+            After(100, () => Do("AskMode", "FMN", false));
+            After(700, () => Shot("48-mode-fmn-from-the-page"));
+            After(100, () => Do("AskSquelch", 15));
+            After(700, () => Shot("49-squelch-70"));
+            After(100, () => Do("AskMode", "DMR", false));
+            After(700, () => Shot("50-mode-dmr-no-squelch"));
+            After(100, () =>
+            {
+                Get<InputBox>("tuneBox").Text = "300";
+                Do("TuneToTyped");
+            });
+            After(700, () => Shot("51-tune-out-of-band"));
+            After(100, () =>
+            {
+                Get<InputBox>("tuneBox").Text = "two metres";
+                Do("TuneToTyped");
+            });
+            After(500, () => Shot("52-tune-not-a-frequency"));
+
+            // Channel up from the VFO: the first channel of the zone picked.
+            // Then three quick presses: three channels on.
+            After(100, () =>
+            {
+                Get<DataList>("zoneList").Focus();
+                PressKey(RadioDisplay.KeyUp);
+            });
+            After(900, () => Shot("53-channel-up-from-vfo"));
+            After(100, () =>
+            {
+                PressKey(RadioDisplay.KeyUp);
+                PressKey(RadioDisplay.KeyUp);
+                PressKey(RadioDisplay.KeyUp);
+            });
+            After(1200, () => Shot("54-channel-up-three"));
+            After(100, () => PressKey(RadioDisplay.KeyDown));
+            After(900, () => Shot("55-channel-down"));
+
+            // Another zone clicked on the page: channel down takes the radio
+            // into it, to its last channel.
+            After(100, () => Get<DataList>("zoneList").SelectedIndex = 2);
+            After(900, () => PressKey(RadioDisplay.KeyDown));
+            After(900, () => Shot("56-channel-down-into-another-zone"));
+
+            // One click on a channel's row.
+            After(100, () => Get<DataList>("zoneList").SelectedIndex = 3);
+            After(900, () =>
+            {
+                Get<DataList>("channelList").SelectedIndex = 4;
+                Do("SwitchToSelectedChannel");
+            });
+            After(900, () => Shot("57-channel-clicked"));
+
+            // The flags on the glass: the mode clicked twice (FMN to DMR, to
+            // FM), then the power: from 25 W up to 40 W and round to 100 mW.
+            After(100, () => Do("OnModeAsked"));
+            After(700, () => Shot("58-mode-flag-clicked"));
+            After(100, () => Do("OnModeAsked"));
+            After(700, () => Do("OnPowerAsked"));
+            After(700, () => Shot("59-power-40w"));
+            After(100, () =>
+            {
+                Do("OnPowerAsked");
+                Do("OnPowerAsked");
+            });
+            After(900, () => HotFlag(RadioDisplay.FlagPower));
+            After(200, () => Shot("60-power-250mw-pointer-on-it"));
+            After(100, () => HotFlag(RadioDisplay.FlagMode));
+            After(200, () => Shot("61-pointer-on-the-mode"));
+            After(100, () =>
+            {
+                HotFlag(RadioDisplay.FlagNone);
+                radio.PowerMilliwatts = 25000;
+            });
+
+            // What the radio refuses: a menu open on it, asked from the glass
+            // (said under the band) and from the page (said at its foot).
+            After(100, () =>
+            {
+                radio.MenuOpen = true;
+                Do("OnModeAsked");
+            });
+            After(900, () => Shot("62-mode-refused-menu-open"));
+            After(100, () => Do("AskSquelch", 5));
+            After(700, () => Shot("63-squelch-refused-menu-open"));
+            After(100, () => radio.MenuOpen = false);
+
+            // While the radio scans: the mode and the power wait for the scan
+            // to be stopped.
+            After(100, () => PressKey(0));
+            After(900, () => Do("OnPowerAsked"));
+            After(900, () => Shot("64-power-while-scanning"));
+            After(100, () => PressKey(0));
+
+            // The page in the smallest window, and in a short one.
+            After(900, () =>
+            {
+                before = form.Size;
+                form.Size = form.MinimumSize;
+            });
+            After(600, () => Shot("65-channel-page-narrow"));
+            After(100, () => form.Size = new Size(Theme.S(1180), Theme.S(620)));
+            After(600, () => Shot("66-channel-page-short-window"));
+            After(100, () =>
+            {
+                form.Size = before;
+                Page("heardPage");
+            });
+
+            After(300, () =>
+            {
+                if (!stay)
+                {
+                    form.Close();
+                    return;
+                }
+                // Left open: stations keep arriving, a few seconds apart.
+                var air = new Timer { Interval = 2500 };
+                air.Tick += (s, e) =>
+                {
+                    air.Interval = 1500 + random.Next(6000);
+                    radio.Hear(FrameOf(AnyStation()));
+                };
+                air.Start();
+            });
+
+            var timer = new Timer();
+            int at = 0;
+            timer.Tick += (s, e) =>
+            {
+                timer.Stop();
+                if (at >= steps.Count)
+                {
+                    return;
+                }
+                try
+                {
+                    PointerAway();
+                    steps[at].Value();
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine("Step " + at + ": " + ex);
+                }
+                at++;
+                if (at < steps.Count)
+                {
+                    timer.Interval = Math.Max(1, steps[at].Key);
+                    timer.Start();
+                }
+            };
+            timer.Interval = Math.Max(1, steps[0].Key);
+            timer.Start();
+        }
+
+        // The keys on the radio's panel in the band: 0 Scan, 1 Nuisance, 2 Continue,
+        // RadioDisplay.KeyUp and KeyDown for the channel.
+        private static RadioKey Key(int which)
+        {
+            HeaderBar band = Get<HeaderBar>("header");
+            FieldInfo f = typeof(HeaderBar).GetField("keys", Hidden);
+            if (f == null)
+            {
+                throw new InvalidOperationException("HeaderBar has no field keys");
+            }
+            return ((RadioKey[])f.GetValue(band))[which];
+        }
+
+        private static void PressKey(int which)
+        {
+            RadioKey key = Key(which);
+            if (!key.Visible)
+            {
+                Console.Error.WriteLine("Key " + which + " is not in the band to be pressed.");
+                return;
+            }
+            key.PerformClick();
+        }
+
+        // The pointer over one of the flags on the glass, as the band would
+        // have it: drawn darker.
+        private static void HotFlag(int flag)
+        {
+            HeaderBar band = Get<HeaderBar>("header");
+            MethodInfo set = typeof(HeaderBar).GetMethod("SetHoverFlag", Hidden);
+            if (set == null)
+            {
+                throw new InvalidOperationException("HeaderBar has no method SetHoverFlag");
+            }
+            set.Invoke(band, new object[] { flag });
+        }
+
+        // A picture taken when the blinking SCAN flag on the glass is lit, or
+        // when it is not: the two halves of its blink.
+        private static void ShotWithFlag(bool lit, string name)
+        {
+            HeaderBar band = Get<HeaderBar>("header");
+            object display = typeof(HeaderBar).GetField("display", Hidden).GetValue(band);
+            FieldInfo on = typeof(RadioDisplay).GetField("blinkOn", Hidden);
+            for (int i = 0; i < 100 && (bool)on.GetValue(display) != lit; i++)
+            {
+                System.Threading.Thread.Sleep(15);
+                Application.DoEvents();
+            }
+            if ((bool)on.GetValue(display) != lit)
+            {
+                Console.Error.WriteLine(name + ": the SCAN flag never was " + (lit ? "lit" : "unlit") + " in a second and a half.");
+            }
+            Shot(name);
+        }
+
+        private static IEnumerable<Form> Enumerate()
+        {
+            foreach (Form f in Application.OpenForms)
+            {
+                yield return f;
+            }
+        }
+
+        // On a screen nobody is at, the pointer rests in the middle, over the
+        // lists, where it lights the row under it and (as for a person
+        // reading) holds the list still. For the pictures it is kept in a
+        // corner; left open for a person (--stay) it is theirs.
+        private static void PointerAway()
+        {
+            if (folder == null || stay)
+            {
+                return;
+            }
+            Rectangle screen = Screen.PrimaryScreen.Bounds;
+            var corner = new Point(screen.Right - 1, screen.Bottom - 1);
+            if (Cursor.Position != corner)
+            {
+                Cursor.Position = corner;
+            }
+        }
+
+        // A picture of the program's windows as they are on the screen now.
+        private static void Shot(string name)
+        {
+            if (folder == null)
+            {
+                return;
+            }
+            Application.DoEvents();
+            Rectangle all = form.RectangleToScreen(form.ClientRectangle);
+            foreach (Form f in Enumerate())
+            {
+                all = Rectangle.Union(all, f.RectangleToScreen(f.ClientRectangle));
+            }
+            all.Intersect(Screen.PrimaryScreen.Bounds);
+            if (all.Width <= 0 || all.Height <= 0)
+            {
+                return;
+            }
+            using (var picture = new Bitmap(all.Width, all.Height))
+            {
+                using (Graphics g = Graphics.FromImage(picture))
+                {
+                    g.CopyFromScreen(all.Location, Point.Empty, all.Size);
+                }
+                picture.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
+            }
+            Console.WriteLine("Saved " + name);
+        }
+    }
+}

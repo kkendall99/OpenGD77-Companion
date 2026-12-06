@@ -1,0 +1,739 @@
+// OpenGD77 Companion. Copyright (C) 2026 KD7YCX. Under the OpenGD77 licence:
+// see license.txt. No commercial use.
+//
+// The radio's front panel, as the band shows it while connected: two lights
+// and a display of the kind radios had. The green light is on while the radio
+// receives and the red one while it transmits, as the radio's own two lights
+// are. The display has the channel's name in the dots of the radio's own font,
+// the frequency in seven-segment figures, and under them the signal meter: a
+// row of bars that jumps up with a signal and falls back, with a marker left
+// for a moment at the highest it reached, and the reading in dBm beside the
+// frequency. While the radio transmits the same row shows the power it is set
+// to, and the reading is that power in watts. While the radio scans, a SCAN
+// flag stands where the power setting was: blinking while the scan moves
+// through the channels, steady when it has stopped on one.
+//
+// At the right of the panel, beside the glass, is room for two columns of
+// keys (RadioKey.cs): channel up and channel down, then Scan, Nuisance and
+// Continue. The keys are controls of the band's; this only says where they go.
+//
+// The two flags on the glass, the mode and the power, are there to be clicked:
+// each click goes to the next mode (FM, FMN, DMR) or the radio's next power
+// setting. This says where they were last drawn (FlagAt) and draws the one
+// under the pointer darker; the band has the mouse.
+//
+// It is not a control: the band draws it in a rectangle of its own and asks
+// for that rectangle to be drawn again when Step or SetMeter says the picture
+// has changed. Everything is drawn from lines and dots; there is no image.
+
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using OpenGD77Companion.Core;
+
+namespace OpenGD77Companion
+{
+    internal sealed class RadioDisplay
+    {
+        private const int Bars = MeterMotion.Bars;
+        private const int BarsToS9 = MeterMotion.BarsToS9;
+
+        // The glass, lit from behind, and what is dark on it.
+        private static readonly Color Lit = Color.FromArgb(0xC3, 0xD9, 0x6C);
+        public static readonly Color Glow = Color.FromArgb(0xC3, 0xD9, 0x6C);   // the glass's light, for what is lit beside it: a key's lamp, the word SCANNING
+        private static readonly Color LitTop = Color.FromArgb(0xD2, 0xE4, 0x84);
+        private static readonly Color LitBottom = Color.FromArgb(0xB2, 0xCB, 0x58);
+        private static readonly Color Dark = Color.FromArgb(0x18, 0x26, 0x10);
+        private static readonly Color PlateTop = Color.FromArgb(0x10, 0x1B, 0x2C);
+        private static readonly Color PlateBottom = Color.FromArgb(0x08, 0x10, 0x1C);
+        private static readonly Color PlateEdge = Color.FromArgb(0x2B, 0x40, 0x61);
+        private static readonly Color Rim = Color.FromArgb(0x03, 0x07, 0x0D);
+        private static readonly Color GreenOn = Color.FromArgb(0x3D, 0xF0, 0x9A);
+        private static readonly Color GreenOff = Color.FromArgb(0x16, 0x3A, 0x2C);
+        private static readonly Color RedOn = Color.FromArgb(0xFF, 0x4B, 0x52);
+        private static readonly Color RedOff = Color.FromArgb(0x46, 0x1E, 0x24);
+
+        private RadioStatus radio;
+
+        // How the bars, the marker and the figure move: in the core, where it
+        // is tested.
+        private readonly MeterMotion motion = new MeterMotion();
+
+        private RadioMeter meter { get { return motion.Meter; } }     // null: the radio has not said, or its firmware does not
+
+        private int LitBars { get { return motion.LitBars; } }
+
+        private int peak { get { return motion.Peak; } }               // the marker's bar, counted from 1; 0 for none
+
+        private int reading { get { return motion.Reading; } }         // the figure shown: dBm
+
+        private bool readingSet { get { return motion.HasReading; } }
+
+        // The SCAN flag while the scan moves: on and off, this long each.
+        private const int BlinkMs = 450;
+        private int blinkSince;
+        private bool blinkOn = true;
+
+        private bool ScanMoving { get { return meter != null && meter.Scan == 1; } }
+
+        // ------------------------------------------------------------------
+        // What it is told
+
+        public void SetRadio(RadioStatus r)
+        {
+            radio = r;
+            if (r == null)
+            {
+                motion.Set(null, 0);
+            }
+        }
+
+        // True when the picture has changed.
+        public bool SetMeter(RadioMeter m, int tick)
+        {
+            bool wasMoving = ScanMoving;
+            bool changed = motion.Set(m, tick);
+            if (ScanMoving && !wasMoving)
+            {
+                blinkSince = tick; // the flag comes on with the scan
+            }
+            return Blink(tick) || changed;
+        }
+
+        public bool HasMeter { get { return meter != null; } }
+
+        // What the radio's scan is doing, for the keys beside the glass.
+        public bool Scanning { get { return meter != null && meter.Scanning; } }
+
+        public bool ScanStopped { get { return meter != null && meter.ScanStopped; } }
+
+        // True while the picture is still moving and Step is to be called again.
+        public bool Moving { get { return motion.Moving || ScanMoving; } }
+
+        // Moves the picture on to the time tick (Environment.TickCount). True
+        // when it has changed and is to be drawn again.
+        public bool Step(int tick)
+        {
+            bool changed = motion.Step(tick);
+            return Blink(tick) || changed;
+        }
+
+        // The SCAN flag's turn to be on or off. True when it has changed.
+        private bool Blink(int tick)
+        {
+            bool on = !ScanMoving || (unchecked((uint)(tick - blinkSince)) / BlinkMs) % 2 == 0;
+            if (on == blinkOn)
+            {
+                return false;
+            }
+            blinkOn = on;
+            return true;
+        }
+
+        // ------------------------------------------------------------------
+        // Measures
+
+        // The side of one dot of the channel's name: two pixels at 100%, a
+        // whole number always, so that the dots are sharp. In a short window
+        // a half is rounded down: at 125% three pixels a dot would make the
+        // name taller than the frequency under it.
+        private static int Dot(bool compact)
+        {
+            return Math.Max(2, (int)(2f * Theme.Scale + (compact ? 0.01f : 0.5f)));
+        }
+
+        private static int NameWidth(int characters, bool compact)
+        {
+            return characters * LcdFont.Columns * Dot(compact);
+        }
+
+        private static int LampsWidth { get { return Theme.S(11) + Theme.S(6) + Theme.Measure("RX", Theme.Caps).Width; } }
+
+        // The keys beside the glass. Three for the scan, one over the other,
+        // all as wide as the longest word on them needs; and at their left
+        // two for the channel, up over down.
+        public const int Keys = 5;
+        public const int ScanKeys = 3;
+        public const int KeyUp = 3;
+        public const int KeyDown = 4;
+        public static readonly string[] KeyWords = { "SCAN", "NUISANCE", "CONTINUE", "", "" };
+        public static readonly string[] KeyNames = { "Scan", "Nuisance", "Continue", "Channel up", "Channel down" };
+        public const string KeyWordScanning = "STOP";   // the first key's word while the radio scans
+
+        // The keys' words: as large as three keys one over the other allow.
+        public static Font KeyFont(bool compact)
+        {
+            return compact ? Theme.Caps : Theme.Label;
+        }
+
+        private static int KeysWidth(bool compact)
+        {
+            Font font = KeyFont(compact);
+            int widest = Theme.Measure(KeyWordScanning, font).Width + Theme.S(12); // with its lamp
+            foreach (string word in KeyWords)
+            {
+                widest = Math.Max(widest, Theme.Measure(word, font).Width);
+            }
+            return widest + Theme.S(compact ? 10 : 12) * 2;
+        }
+
+        // The two channel keys: as wide as a triangle needs, and a finger.
+        private static int StepKeysWidth(bool compact)
+        {
+            return Theme.S(compact ? 32 : 36);
+        }
+
+        // From the glass to the panel's right edge: a gap, the channel keys, a
+        // gap, the scan keys, a margin.
+        private static int RightOfGlass(bool compact)
+        {
+            return Theme.S(10) + StepKeysWidth(compact) + Theme.S(6) + KeysWidth(compact) + Theme.S(9);
+        }
+
+        // Where the keys go in a panel drawn in box: the three scan keys
+        // first, then channel up and channel down.
+        public Rectangle[] KeyBoxes(Rectangle box, bool compact)
+        {
+            int gap = Theme.S(compact ? 3 : 4);
+            int height = (box.Height - Theme.S(compact ? 4 : 5) * 2 - gap * (ScanKeys - 1)) / ScanKeys;
+            int width = KeysWidth(compact);
+            int left = box.Right - Theme.S(9) - width;
+            int all = height * ScanKeys + gap * (ScanKeys - 1);
+            int top = box.Y + (box.Height - all) / 2;
+            var boxes = new Rectangle[Keys];
+            for (int i = 0; i < ScanKeys; i++)
+            {
+                boxes[i] = new Rectangle(left, top + i * (height + gap), width, height);
+            }
+
+            // Two keys in the height of the three, at their left.
+            int stepWidth = StepKeysWidth(compact);
+            int stepLeft = left - Theme.S(6) - stepWidth;
+            int upper = (all - gap) / 2;
+            boxes[KeyUp] = new Rectangle(stepLeft, top, stepWidth, upper);
+            boxes[KeyDown] = new Rectangle(stepLeft, top + upper + gap, stepWidth, all - upper - gap);
+            return boxes;
+        }
+
+        // ------------------------------------------------------------------
+        // The two flags that are clicked
+
+        public const int FlagNone = 0;
+        public const int FlagPower = 1;
+        public const int FlagMode = 2;
+
+        private Rectangle powerFlag;   // where each was last drawn, in the band; empty when it was not
+        private Rectangle modeFlag;
+
+        // The flag under the pointer, drawn darker, and whether the mouse's
+        // button is down on it. The band sets them and draws again.
+        public int HotFlag { get; set; }
+        public bool FlagDown { get; set; }
+
+        // The flag at a point of the band: a little more than its own shape,
+        // which is small for an unsteady hand.
+        public int FlagAt(Point p)
+        {
+            int dx = Theme.S(2), dy = Theme.S(5);
+            if (!modeFlag.IsEmpty && Rectangle.Inflate(modeFlag, dx, dy).Contains(p))
+            {
+                return FlagMode;
+            }
+            if (!powerFlag.IsEmpty && Rectangle.Inflate(powerFlag, dx, dy).Contains(p))
+            {
+                return FlagPower;
+            }
+            return FlagNone;
+        }
+
+        // The two flags have each one size, the widest word it ever holds, as
+        // this machine's font measures it: the power's from 100mW to 40W, +W-
+        // and SCAN, the mode's FM, FMN and DMR. A flag as wide as its word
+        // would move its neighbour when the word changed, and put the mode
+        // under a pointer that had just clicked the power.
+        private static readonly string[] PowerWords = { "100mW", "250mW", "500mW", "750mW", "+W-", "SCAN" };
+        private static readonly string[] ModeWords = { "FM", "FMN", "DMR" };
+        private static int powerFlagWidth, modeFlagWidth;
+
+        private static int FlagWidth(bool power)
+        {
+            if (powerFlagWidth == 0)
+            {
+                foreach (string word in PowerWords)
+                {
+                    powerFlagWidth = Math.Max(powerFlagWidth, Theme.Measure(word, Theme.Caps).Width);
+                }
+                foreach (string word in ModeWords)
+                {
+                    modeFlagWidth = Math.Max(modeFlagWidth, Theme.Measure(word, Theme.Caps).Width);
+                }
+                powerFlagWidth += Theme.S(5) * 2;
+                modeFlagWidth += Theme.S(5) * 2;
+            }
+            return power ? powerFlagWidth : modeFlagWidth;
+        }
+
+        // The size it is drawn at when there is room.
+        public Size Natural(bool compact)
+        {
+            // The glass holds a name of sixteen characters beside the two flags.
+            int flags = FlagWidth(true) + FlagWidth(false) + Theme.S(4) * 2;
+            int glass = Theme.S(9) * 2 + NameWidth(16, compact) + Theme.S(6) + Math.Max(Theme.S(82), flags);
+            return new Size(Theme.S(13) + LampsWidth + Theme.S(12) + glass + RightOfGlass(compact), Theme.S(compact ? 66 : 84));
+        }
+
+        // The narrowest it is still worth drawing at: the name cut to ten characters.
+        public int Narrowest(bool compact)
+        {
+            return Natural(compact).Width - NameWidth(6, compact);
+        }
+
+        // ------------------------------------------------------------------
+        // Drawing
+
+        public void Paint(Graphics g, Rectangle box, bool compact)
+        {
+            if (radio == null || box.Width <= 0 || box.Height <= 0)
+            {
+                return;
+            }
+            GraphicsState before = g.Save();
+            powerFlag = Rectangle.Empty;
+            modeFlag = Rectangle.Empty;
+            try
+            {
+                PaintPlate(g, box);
+                int lampsLeft = box.X + Theme.S(13);
+                PaintLamps(g, lampsLeft, box);
+                int glassLeft = lampsLeft + LampsWidth + Theme.S(12);
+                var glass = new Rectangle(glassLeft, box.Y + Theme.S(6), box.Right - RightOfGlass(compact) - glassLeft, box.Height - Theme.S(12));
+                if (glass.Width > Theme.S(60))
+                {
+                    PaintGlass(g, glass);
+                    PaintWhatItShows(g, glass, compact);
+                }
+            }
+            finally
+            {
+                g.Restore(before);
+            }
+        }
+
+        // The panel the lights and the glass are set in: a little darker than
+        // the band, with an edge that catches the light.
+        private static void PaintPlate(Graphics g, Rectangle box)
+        {
+            Theme.Smooth(g);
+            float radius = Theme.S(11f);
+            using (var fill = new LinearGradientBrush(new Rectangle(box.X, box.Y - 1, box.Width, box.Height + 2), PlateTop, PlateBottom, 90f))
+            using (GraphicsPath path = Theme.RoundPath(box, radius))
+            {
+                g.FillPath(fill, path);
+            }
+            Theme.StrokeRound(g, PlateEdge, box, radius, Math.Max(1f, Theme.S(1f)));
+        }
+
+        private void PaintLamps(Graphics g, int x, Rectangle box)
+        {
+            float r = Theme.S(5.5f);
+            int words = Theme.Caps.Height;
+            int step = Math.Max(words + Theme.S(6), box.Height / 3);
+            float middle = box.Y + box.Height / 2f;
+            bool rx = meter != null && meter.Receiving && !meter.Transmitting;
+            bool tx = meter != null && meter.Transmitting;
+            PaintLamp(g, x + r, middle - step / 2f, r, rx, GreenOn, GreenOff, "RX");
+            PaintLamp(g, x + r, middle + step / 2f, r, tx, RedOn, RedOff, "TX");
+        }
+
+        // One light: a dark lens when off; lit, bright in the middle with a
+        // glow around it.
+        private static void PaintLamp(Graphics g, float cx, float cy, float r, bool on, Color lit, Color unlit, string word)
+        {
+            Theme.Smooth(g);
+            if (on)
+            {
+                for (int ring = 3; ring >= 1; ring--)
+                {
+                    Theme.FillCircle(g, Color.FromArgb(22 + (3 - ring) * 16, lit), cx, cy, r + ring * Theme.S(2.2f));
+                }
+            }
+            Theme.FillCircle(g, Rim, cx, cy, r + Theme.S(1.2f));
+            Theme.FillCircle(g, on ? lit : unlit, cx, cy, r);
+            if (on)
+            {
+                Theme.FillCircle(g, Theme.Mix(lit, Color.White, 0.55f), cx, cy, r * 0.62f);
+                Theme.FillCircle(g, Color.FromArgb(235, Color.White), cx - r * 0.18f, cy - r * 0.22f, r * 0.30f);
+            }
+            else
+            {
+                Theme.FillCircle(g, Color.FromArgb(40, Color.White), cx - r * 0.25f, cy - r * 0.30f, r * 0.30f);
+            }
+
+            int h = Theme.Caps.Height;
+            int left = (int)Math.Round(cx + r + Theme.S(6));
+            Theme.Draw(g, word, Theme.Caps, new Rectangle(left, (int)Math.Round(cy - h / 2f), Theme.Measure(word, Theme.Caps).Width + Theme.S(2), h), on ? Theme.OnInk : Theme.OnInkMuted);
+        }
+
+        // The glass: lit evenly from behind, a little shadow under its upper
+        // and left edges, where it sits lower than the panel.
+        private static void PaintGlass(Graphics g, Rectangle glass)
+        {
+            Theme.Smooth(g);
+            float radius = Theme.S(5f);
+            Theme.FillRound(g, Rim, RectangleF.Inflate(glass, Theme.S(1.5f), Theme.S(1.5f)), radius + Theme.S(1.5f));
+            using (GraphicsPath path = Theme.RoundPath(glass, radius))
+            {
+                using (var fill = new LinearGradientBrush(new Rectangle(glass.X, glass.Y - 1, glass.Width, glass.Height + 2), LitTop, LitBottom, 90f))
+                {
+                    g.FillPath(fill, path);
+                }
+                GraphicsState inside = g.Save();
+                g.SetClip(path, CombineMode.Intersect);
+                int deep = Theme.S(6);
+                using (var shade = new LinearGradientBrush(new Rectangle(glass.X, glass.Y - 1, glass.Width, deep + 1), Color.FromArgb(70, Dark), Color.FromArgb(0, Dark), 90f))
+                {
+                    g.FillRectangle(shade, glass.X, glass.Y, glass.Width, deep);
+                }
+                using (var shade = new LinearGradientBrush(new Rectangle(glass.X - 1, glass.Y, deep + 1, glass.Height), Color.FromArgb(45, Dark), Color.FromArgb(0, Dark), 0f))
+                {
+                    g.FillRectangle(shade, glass.X, glass.Y, deep, glass.Height);
+                }
+                g.Restore(inside);
+            }
+        }
+
+        private void PaintWhatItShows(Graphics g, Rectangle glass, bool compact)
+        {
+            int padX = Theme.S(9), padY = Theme.S(compact ? 4 : 6);
+            var inner = new Rectangle(glass.X + padX, glass.Y + padY, glass.Width - padX * 2, glass.Height - padY * 2);
+            int nameHeight = LcdFont.Rows * Dot(compact);
+            int barsHeight = Theme.S(compact ? 9 : 11);
+            int gapOver = Theme.S(compact ? 1 : 3), gapUnder = Theme.S(compact ? 2 : 4);
+            int figuresHeight = inner.Height - nameHeight - barsHeight - gapOver - gapUnder;
+            if (figuresHeight < Theme.S(10))
+            {
+                return;
+            }
+
+            using (var ink = new SolidBrush(Color.FromArgb(238, Dark)))
+            using (var ghost = new SolidBrush(Color.FromArgb(20, Dark)))
+            {
+                PaintNameRow(g, ink, ghost, new Rectangle(inner.X, inner.Y, inner.Width, nameHeight), compact);
+                PaintFigures(g, ink, ghost, new Rectangle(inner.X, inner.Y + nameHeight + gapOver, inner.Width, figuresHeight));
+                PaintBars(g, ink, ghost, new Rectangle(inner.X, inner.Bottom - barsHeight, inner.Width, barsHeight));
+            }
+        }
+
+        // The channel's name in dots, and at the right the small flags a
+        // display has: the mode as the radio's own screen names it (FM, FMN
+        // for a narrow channel, DMR), and the power the radio is set to.
+        // While the radio scans, SCAN stands in the power's place: a scanning
+        // radio does not transmit. It blinks while the scan moves, and its
+        // off turn is the faint shape a display's unlit flag has.
+        private void PaintNameRow(Graphics g, Brush ink, Brush ghost, Rectangle row, bool compact)
+        {
+            int right = row.Right;
+            bool scanning = meter != null && meter.Scanning;
+            string power = (meter != null) ? (meter.HasPower ? meter.PowerNumber + meter.PowerUnit : "+W-") : "";
+            string[] flags = { scanning ? "SCAN" : power, radio.ModeText };
+            for (int i = 0; i < flags.Length; i++)
+            {
+                string flag = flags[i];
+                if (flag.Length == 0)
+                {
+                    continue;
+                }
+                bool unlit = i == 0 && scanning && !blinkOn;
+                int width = Math.Max(FlagWidth(i == 0), Theme.Measure(flag, Theme.Caps).Width + Theme.S(5) * 2);
+                int height = Math.Min(row.Height, Theme.Caps.Height + Theme.S(2));
+                var box = new Rectangle(right - width, row.Y + (row.Height - height) / 2, width, height);
+                if (box.X < row.X + NameWidth(6, compact))
+                {
+                    break;
+                }
+
+                // The two that are clicked: where they are, and the one under
+                // the pointer in the full dark of the display, a pixel larger
+                // all round; pressed, a pixel lower. SCAN is not one of them.
+                int which = (i == 1) ? FlagMode : (scanning ? FlagNone : FlagPower);
+                if (which == FlagMode)
+                {
+                    modeFlag = box;
+                }
+                else if (which == FlagPower)
+                {
+                    powerFlag = box;
+                }
+                bool hot = which != FlagNone && which == HotFlag;
+                Rectangle shape = hot ? Rectangle.Inflate(box, 1, 1) : box;
+                if (hot && FlagDown)
+                {
+                    shape.Offset(0, 1);
+                }
+
+                Theme.Smooth(g);
+                using (GraphicsPath path = Theme.RoundPath(shape, Theme.S(3f)))
+                {
+                    if (hot)
+                    {
+                        using (var full = new SolidBrush(Dark))
+                        {
+                            g.FillPath(full, path);
+                        }
+                    }
+                    else
+                    {
+                        g.FillPath(unlit ? ghost : ink, path);
+                    }
+                }
+                if (!unlit)
+                {
+                    Theme.DrawCentre(g, flag, Theme.Caps, shape, hot ? LitTop : Lit);
+                }
+                right = box.X - Theme.S(4);
+            }
+
+            string name = (radio.ChannelName.Length > 0) ? radio.ChannelName : (radio.IsVfo ? "VFO" : "");
+            int room = Math.Max(0, (right - Theme.S(6) - row.X) / (LcdFont.Columns * Dot(compact)));
+            PaintDots(g, ink, name, row.X, row.Y, Math.Min(16, room), Dot(compact));
+        }
+
+        private static void PaintDots(Graphics g, Brush ink, string text, int x, int y, int characters, int pitch)
+        {
+            int side = (pitch >= 3) ? pitch - 1 : pitch; // a gap between the dots once there is a pixel to spare
+            SmoothingMode smoothing = g.SmoothingMode;
+            PixelOffsetMode offset = g.PixelOffsetMode;
+            g.SmoothingMode = SmoothingMode.None;
+            g.PixelOffsetMode = PixelOffsetMode.None;
+            for (int i = 0; i < text.Length && i < characters; i++)
+            {
+                for (int column = 0; column < LcdFont.Columns; column++)
+                {
+                    byte dots = LcdFont.Column(text[i], column);
+                    for (int rowOf = 0; dots != 0; rowOf++, dots >>= 1)
+                    {
+                        if ((dots & 1) != 0)
+                        {
+                            g.FillRectangle(ink, x + (i * LcdFont.Columns + column) * pitch, y + rowOf * pitch, side, side);
+                        }
+                    }
+                }
+            }
+            g.SmoothingMode = smoothing;
+            g.PixelOffsetMode = offset;
+        }
+
+        // The frequency at the left, the reading at the right: seven-segment
+        // figures, each with the faint shape of the segments that are not lit.
+        private void PaintFigures(Graphics g, Brush ink, Brush ghost, Rectangle row)
+        {
+            Theme.Smooth(g);
+            float h = row.Height;
+            long hz = Math.Max(0, radio.FrequencyHz);
+            string mhz = (hz / 1000000).ToString(CultureInfo.InvariantCulture).PadLeft(3);
+            string khz = (hz / 1000 % 1000).ToString("000", CultureInfo.InvariantCulture);
+            string rest = (hz / 10 % 100).ToString("00", CultureInfo.InvariantCulture);
+
+            float x = row.X;
+            x = PaintNumber(g, ink, ghost, mhz + "." + khz, x, row.Y, h);
+            float small = (float)Math.Round(h * 0.62f);
+            x = PaintNumber(g, ink, ghost, rest, x + h * 0.10f, row.Bottom - small, small);
+            int words = Theme.Caps.Height;
+            int unitWidth = Theme.Measure("MHz", Theme.Caps).Width;
+            var unit = new Rectangle((int)Math.Ceiling(x + h * 0.12f), row.Bottom - words + Theme.S(1), unitWidth + Theme.S(2), words);
+            Theme.Draw(g, "MHz", Theme.Caps, unit, Dark);
+            float taken = unit.Right;
+
+            if (meter == null)
+            {
+                return;
+            }
+
+            // The reading: dBm while it listens, the power while it transmits.
+            string number, word;
+            if (meter.Transmitting)
+            {
+                number = meter.PowerNumber;
+                word = meter.HasPower ? meter.PowerUnit : "+W-";
+            }
+            else
+            {
+                number = readingSet ? reading.ToString(CultureInfo.InvariantCulture) : "";
+                word = "dBm";
+            }
+            float tall = (float)Math.Round(h * 0.80f);
+            int wordWidth = Theme.Measure(word, Theme.Caps).Width;
+            float numberWidth = NumberWidth(number, tall);
+            float left = row.Right - wordWidth - ((number.Length > 0) ? tall * 0.14f + numberWidth : 0f);
+            if (left < taken + Theme.S(8))
+            {
+                return; // no room beside the frequency: the bars still say it
+            }
+            Theme.Smooth(g);
+            PaintNumber(g, ink, ghost, number, left, row.Bottom - tall, tall);
+            Theme.Draw(g, word, Theme.Caps, new Rectangle(row.Right - wordWidth, row.Bottom - words + Theme.S(1), wordWidth + Theme.S(2), words), Dark);
+        }
+
+        // Seven-segment figures: which segments each lights. Bit 0 the top
+        // one, then clockwise (upper right, lower right, bottom, lower left,
+        // upper left), bit 6 the middle.
+        private static int Segments(char c)
+        {
+            switch (c)
+            {
+                case '0': return 0x3F;
+                case '1': return 0x06;
+                case '2': return 0x5B;
+                case '3': return 0x4F;
+                case '4': return 0x66;
+                case '5': return 0x6D;
+                case '6': return 0x7D;
+                case '7': return 0x07;
+                case '8': return 0x7F;
+                case '9': return 0x6F;
+                case '-': return 0x40;
+                default: return 0;
+            }
+        }
+
+        private static float FigureWidth(float h) { return h * 0.50f; }
+
+        private static float FigureStep(float h) { return h * 0.66f; }
+
+        private static float PointStep(float h) { return h * 0.26f; }
+
+        private static float NumberWidth(string text, float h)
+        {
+            float w = 0f;
+            foreach (char c in text)
+            {
+                w += (c == '.') ? PointStep(h) : FigureStep(h);
+            }
+            return (text.Length > 0) ? w - (FigureStep(h) - FigureWidth(h)) : 0f;
+        }
+
+        // Returns where the next figure would start.
+        private static float PaintNumber(Graphics g, Brush ink, Brush ghost, string text, float x, float y, float h)
+        {
+            foreach (char c in text)
+            {
+                if (c == '.')
+                {
+                    float side = h * 0.13f;
+                    g.FillRectangle(ink, x - h * 0.03f, y + h - side, side, side);
+                    x += PointStep(h);
+                }
+                else
+                {
+                    PaintFigure(g, ink, ghost, Segments(c), x, y, FigureWidth(h), h);
+                    x += FigureStep(h);
+                }
+            }
+            return x;
+        }
+
+        private static void PaintFigure(Graphics g, Brush ink, Brush ghost, int segments, float x, float y, float w, float h)
+        {
+            float t = Math.Max(1.6f, h * 0.125f);   // how thick a segment is
+            float x0 = x + t / 2f, x1 = x + w - t / 2f;
+            float y0 = y + t / 2f, ym = y + h / 2f, y1 = y + h - t / 2f;
+            var ends = new[]
+            {
+                new[] { x0, y0, x1, y0 }, // top
+                new[] { x1, y0, x1, ym }, // upper right
+                new[] { x1, ym, x1, y1 }, // lower right
+                new[] { x0, y1, x1, y1 }, // bottom
+                new[] { x0, ym, x0, y1 }, // lower left
+                new[] { x0, y0, x0, ym }, // upper left
+                new[] { x0, ym, x1, ym }, // middle
+            };
+            for (int i = 0; i < 7; i++)
+            {
+                bool on = (segments & (1 << i)) != 0;
+                PaintSegment(g, on ? ink : ghost, ends[i][0], ends[i][1], ends[i][2], ends[i][3], t, ym, h);
+            }
+        }
+
+        // One segment from (ax, ay) to (bx, by): six-sided, pointed at both
+        // ends, a hair short of its neighbours, and leaning as figures on a
+        // display do.
+        private static void PaintSegment(Graphics g, Brush brush, float ax, float ay, float bx, float by, float t, float middle, float h)
+        {
+            float gap = t * 0.16f, half = t / 2f;
+            bool level = Math.Abs(ay - by) < 0.01f;
+            PointF[] p;
+            if (level)
+            {
+                ax += gap;
+                bx -= gap;
+                p = new[]
+                {
+                    new PointF(ax, ay), new PointF(ax + half, ay - half), new PointF(bx - half, ay - half),
+                    new PointF(bx, ay), new PointF(bx - half, ay + half), new PointF(ax + half, ay + half),
+                };
+            }
+            else
+            {
+                ay += gap;
+                by -= gap;
+                p = new[]
+                {
+                    new PointF(ax, ay), new PointF(ax + half, ay + half), new PointF(ax + half, by - half),
+                    new PointF(ax, by), new PointF(ax - half, by - half), new PointF(ax - half, ay + half),
+                };
+            }
+            const float lean = 0.09f;
+            for (int i = 0; i < p.Length; i++)
+            {
+                p[i].X += (middle - p[i].Y) * lean + h * lean * 0.5f;
+            }
+            g.FillPolygon(brush, p);
+        }
+
+        // The signal meter: S while it listens, PO (power out) while it
+        // transmits, the bars, and the strength in S units as the radio's own
+        // meter counts them.
+        private void PaintBars(Graphics g, Brush ink, Brush ghost, Rectangle row)
+        {
+            bool tx = meter != null && meter.Transmitting;
+            int words = Theme.Caps.Height;
+            int wordTop = row.Bottom - words + Theme.S(2);
+            if (!radio.KnowsMeter)
+            {
+                // Firmware from before the lights and the meter. Said here, where
+                // the meter would be: two lights that never come on, and nothing
+                // to say why, look like a fault.
+                Theme.Draw(g, "Lights and meter need newer firmware", Theme.Caps, new Rectangle(row.X, wordTop, row.Width, words), Theme.Mix(Dark, Lit, 0.30f));
+                return;
+            }
+            int labelWidth = Math.Max(Theme.Measure("PO", Theme.Caps).Width, Theme.Measure("S", Theme.Caps).Width);
+            Theme.Draw(g, tx ? "PO" : "S", Theme.Caps, new Rectangle(row.X, wordTop, labelWidth + Theme.S(2), words), Dark);
+
+            int readingWidth = Theme.Measure("S9+60", Theme.Caps).Width;
+            if (meter != null && !tx && readingSet)
+            {
+                Theme.DrawRight(g, RadioMeter.SText(reading), Theme.Caps, new Rectangle(row.Right - readingWidth - Theme.S(2), wordTop, readingWidth + Theme.S(2), words), Dark);
+            }
+
+            float left = row.X + labelWidth + Theme.S(6);
+            float right = row.Right - readingWidth - Theme.S(7);
+            float step = (right - left) / Bars;
+            if (step < Theme.S(3f))
+            {
+                return;
+            }
+            float width = Math.Max(Theme.S(1.5f), step - Math.Max(1.5f, Theme.S(1.8f)));
+            int bars = LitBars;
+            SmoothingMode smoothing = g.SmoothingMode;
+            Theme.Smooth(g);
+            for (int i = 0; i < Bars; i++)
+            {
+                float height = (i < BarsToS9) ? row.Height * 0.58f : row.Height;
+                bool on = meter != null && (i < bars || (peak > bars && i == peak - 1));
+                g.FillRectangle(on ? ink : ghost, left + i * step, row.Bottom - height, width, height);
+            }
+            g.SmoothingMode = smoothing;
+        }
+    }
+}

@@ -1,0 +1,175 @@
+// OpenGD77 Companion. Copyright (C) 2026 KD7YCX. Under the OpenGD77 licence:
+// see license.txt. No commercial use.
+//
+// The few choices a person makes on the Settings page, kept in settings.ini in
+// the data folder as key=value lines. Never a serial port: the radio is found
+// by itself (README section 3). A file that is missing or damaged gives the
+// defaults; a line not understood is passed over.
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+
+namespace OpenGD77Companion.Core
+{
+    public sealed class Settings
+    {
+        public const string FileName = "settings.ini";
+
+        // Kilometres, km/h, °C and hPa instead of miles, mph, °F and mb.
+        public bool Metric { get; set; }
+
+        // Stations not heard for this many hours leave the Heard list (not the
+        // file); 0 keeps them all.
+        public int HideAfterHours { get; set; }
+
+        // When a message for this station arrives.
+        public bool SoundOnMessage { get; set; } = true;
+        public bool FlashOnMessage { get; set; } = true;
+
+        // Where this station is, for distances, when the radio does not say:
+        // typed in by the person. NaN when not given.
+        public double MyLatitude { get; set; } = double.NaN;
+        public double MyLongitude { get; set; } = double.NaN;
+
+        // The number of the next message identifier (MessageIds).
+        public int NextMessageNumber { get; set; }
+
+        public bool HasMyLocation { get { return !double.IsNaN(MyLatitude) && !double.IsNaN(MyLongitude); } }
+
+        public static Settings Load(string folder)
+        {
+            var s = new Settings();
+            string path = Path.Combine(folder, FileName);
+            if (!File.Exists(path))
+            {
+                return s;
+            }
+
+            foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
+            {
+                int eq = line.IndexOf('=');
+                if (eq <= 0)
+                {
+                    continue;
+                }
+                string key = line.Substring(0, eq).Trim();
+                string value = line.Substring(eq + 1).Trim();
+                int n;
+                double d;
+                switch (key)
+                {
+                    case "Metric":
+                        s.Metric = value == "1";
+                        break;
+                    case "HideAfterHours":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n))
+                        {
+                            s.HideAfterHours = n;
+                        }
+                        break;
+                    case "SoundOnMessage":
+                        s.SoundOnMessage = value != "0";
+                        break;
+                    case "FlashOnMessage":
+                        s.FlashOnMessage = value != "0";
+                        break;
+                    case "MyLatitude":
+                        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out d) && Math.Abs(d) <= 90)
+                        {
+                            s.MyLatitude = d;
+                        }
+                        break;
+                    case "MyLongitude":
+                        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out d) && Math.Abs(d) <= 180)
+                        {
+                            s.MyLongitude = d;
+                        }
+                        break;
+                    case "NextMessageNumber":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n))
+                        {
+                            s.NextMessageNumber = n % MessageIds.Count;
+                        }
+                        break;
+                }
+            }
+            return s;
+        }
+
+        public void Save(string folder)
+        {
+            var lines = new List<string>
+            {
+                "# OpenGD77 Companion settings. Changed from the program's Settings page.",
+                "Metric=" + (Metric ? "1" : "0"),
+                "HideAfterHours=" + HideAfterHours.ToString(CultureInfo.InvariantCulture),
+                "SoundOnMessage=" + (SoundOnMessage ? "1" : "0"),
+                "FlashOnMessage=" + (FlashOnMessage ? "1" : "0"),
+                "MyLatitude=" + (double.IsNaN(MyLatitude) ? "" : MyLatitude.ToString("0.000000", CultureInfo.InvariantCulture)),
+                "MyLongitude=" + (double.IsNaN(MyLongitude) ? "" : MyLongitude.ToString("0.000000", CultureInfo.InvariantCulture)),
+                "NextMessageNumber=" + NextMessageNumber.ToString(CultureInfo.InvariantCulture),
+            };
+            Directory.CreateDirectory(folder);
+            File.WriteAllLines(Path.Combine(folder, FileName), lines.ToArray(), Encoding.UTF8);
+        }
+
+        // "33.4484, -112.074", "33.4484 N 112.074 W", "33.4484N, 112.074W". False
+        // when it is not a latitude and a longitude.
+        public static bool ParseLocation(string text, out double lat, out double lon)
+        {
+            lat = lon = double.NaN;
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return false;
+            }
+
+            string t = text.ToUpperInvariant().Replace(",", " ").Replace("°", " ");
+            foreach (char hemi in new[] { 'N', 'S', 'E', 'W' })
+            {
+                t = t.Replace(hemi.ToString(), " " + hemi + " ");
+            }
+
+            var numbers = new List<double>();
+            var signs = new List<int>();
+            foreach (string part in t.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                double d;
+                if (part == "N" || part == "E")
+                {
+                    continue;
+                }
+                if (part == "S" || part == "W")
+                {
+                    if (signs.Count == 0)
+                    {
+                        return false;
+                    }
+                    signs[signs.Count - 1] = -1;
+                    continue;
+                }
+                if (!double.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out d))
+                {
+                    return false;
+                }
+                numbers.Add(d);
+                signs.Add(1);
+            }
+
+            if (numbers.Count != 2)
+            {
+                return false;
+            }
+            lat = numbers[0] * signs[0];
+            lon = numbers[1] * signs[1];
+            if (Math.Abs(lat) > 90 || Math.Abs(lon) > 180)
+            {
+                lat = lon = double.NaN;
+                return false;
+            }
+            return true;
+        }
+    }
+}

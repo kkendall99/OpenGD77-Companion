@@ -1,0 +1,8 @@
+# Build output
+bin/
+obj/
+# The preview's fonts, fetched by preview/fonts.py, and its pictures
+/preview/fonts/
+/preview/shots*/
+# Releases staged by release.sh
+/release/

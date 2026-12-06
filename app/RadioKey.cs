@@ -1,0 +1,345 @@
+// OpenGD77 Companion. Copyright (C) 2026 KD7YCX. Under the OpenGD77 licence:
+// see license.txt. No commercial use.
+//
+// One of the keys on the radio's front panel in the band (RadioDisplay.cs):
+// channel up and channel down, each with a triangle on it, and Scan, Nuisance
+// and Continue. A dark key with its word in small capitals, as the keys beside
+// a radio's display are. The Scan key has a lamp, lit in the display's own
+// green while the radio scans.
+//
+// Unlike the panel it is a control of its own, so that a click is Windows'
+// own, Tab reaches it and Space or Enter presses it: once for each press of
+// the key, when the key is let go, however long it is held (a key that
+// repeats would start a scan and stop it again thirty times a second). A
+// double-click is one press: the press that Windows calls the second of one
+// is dropped. Not on the two channel keys (EveryClick): there two quick
+// clicks are two channels up, as on the radio. After a click with the mouse
+// it says so (PointerPressed), and
+// the window hands the keyboard back to what had it: a Space typed next is
+// not another press of this key.
+//
+// It is never disabled: a key that cannot do anything now is drawn dim
+// (Ready is false) and still tells the window it was pressed, so that the
+// window can say why nothing happened. A disabled control would hand the
+// keyboard to another one the moment the scan moved on, and the next Enter
+// would press that.
+
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+
+namespace OpenGD77Companion
+{
+    internal sealed class RadioKey : Button
+    {
+        // The panel's colours (RadioDisplay.cs).
+        private static readonly Color PlateTop = Color.FromArgb(0x10, 0x1B, 0x2C);
+        private static readonly Color PlateBottom = Color.FromArgb(0x08, 0x10, 0x1C);
+        private static readonly Color Glow = RadioDisplay.Glow;
+        private static readonly Color FocusRing = Color.FromArgb(0x7A, 0xA7, 0xFF);
+
+        private bool hover;
+        private bool down;
+        private bool ready;
+        private bool lit;
+        private bool hasLamp;
+        private bool keyHeld;      // Space or Enter is down on it
+        private bool again;        // the mouse press now going on is the second of a double-click
+        private Rectangle plate;
+        private int arrow;
+
+        // Pressed with the mouse, and the press has been reported: the
+        // keyboard, which the click gave it, is not wanted here.
+        public event Action PointerPressed;
+
+        public RadioKey()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            Font = Theme.Caps;
+            UseMnemonic = false;
+            Visible = false;
+        }
+
+        // It can do something now: drawn bright. False: dim, and a press only
+        // asks the window to say why not.
+        public bool Ready
+        {
+            get { return ready; }
+            set
+            {
+                if (ready != value)
+                {
+                    ready = value;
+                    Cursor = value ? Cursors.Hand : Cursors.Default;
+                    Invalidate();
+                }
+            }
+        }
+
+        // A triangle in place of a word: 1 points up, -1 down, 0 for none.
+        public int Arrow
+        {
+            get { return arrow; }
+            set { arrow = value; Invalidate(); }
+        }
+
+        // The second press of a double-click counts as a press of its own.
+        public bool EveryClick { get; set; }
+
+        // A key with a lamp at its left, and whether the lamp is on.
+        public bool HasLamp
+        {
+            get { return hasLamp; }
+            set { hasLamp = value; Invalidate(); }
+        }
+
+        public bool Lit
+        {
+            get { return lit; }
+            set
+            {
+                if (lit != value)
+                {
+                    lit = value;
+                    Invalidate();
+                }
+            }
+        }
+
+        // The panel the key is set in, in the band's coordinates: the key
+        // draws the part of it that it covers, so that its corners show the
+        // panel and not a square of another colour.
+        public Rectangle Plate
+        {
+            get { return plate; }
+            set
+            {
+                if (plate != value)
+                {
+                    plate = value;
+                    Invalidate();
+                }
+            }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            down = e.Button == MouseButtons.Left;
+            again = e.Clicks > 1 && !EveryClick; // Windows' own count, by its own time and distance
+            Invalidate();
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            down = false;
+            Invalidate();
+            base.OnMouseUp(e); // the click, when the button is let go over the key
+            again = false;
+            if (e.Button == MouseButtons.Left)
+            {
+                PointerPressed?.Invoke();
+            }
+        }
+
+        // Every press comes through here: the mouse's, the keyboard's and
+        // PerformClick's. The second press of a double-click stops here.
+        protected override void OnClick(EventArgs e)
+        {
+            if (again)
+            {
+                return;
+            }
+            base.OnClick(e);
+        }
+
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { down = false; keyHeld = false; again = false; Invalidate(); base.OnLostFocus(e); }
+
+        private static bool Presses(Keys code)
+        {
+            return code == Keys.Return || code == Keys.Space;
+        }
+
+        // Enter is this key's own, like Space, with Shift held or not: the
+        // window does not press it for us on the way down, and again for
+        // every repeat.
+        protected override bool IsInputKey(Keys keyData)
+        {
+            if ((keyData & Keys.KeyCode) == Keys.Return && (keyData & (Keys.Control | Keys.Alt)) == Keys.None)
+            {
+                return true;
+            }
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (Presses(e.KeyCode) && !e.Control && !e.Alt)
+            {
+                if (!keyHeld)
+                {
+                    keyHeld = true;
+                    down = true;
+                    Invalidate();
+                }
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+            base.OnKeyDown(e);
+        }
+
+        // Let go, whatever else has been pressed since it went down (Shift
+        // going down in between must not leave the key drawn pressed).
+        protected override void OnKeyUp(KeyEventArgs e)
+        {
+            if (Presses(e.KeyCode))
+            {
+                bool pressed = keyHeld;
+                keyHeld = false;
+                down = false;
+                Invalidate();
+                e.Handled = true;
+                if (pressed)
+                {
+                    again = false;
+                    OnClick(EventArgs.Empty);
+                }
+                return;
+            }
+            base.OnKeyUp(e);
+        }
+        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            if (Width <= 0 || Height <= 0)
+            {
+                return;
+            }
+
+            // The panel under the key.
+            if (plate.Height > 0)
+            {
+                using (var ground = new LinearGradientBrush(new Rectangle(0, plate.Y - Top - 1, Width, plate.Height + 2), PlateTop, PlateBottom, 90f))
+                {
+                    g.FillRectangle(ground, 0, 0, Width, Height);
+                }
+            }
+            else
+            {
+                g.Clear(PlateBottom);
+            }
+
+            Theme.Smooth(g);
+            bool pressed = down && ready;
+            float inset = Math.Max(1f, Theme.S(1f));
+            var body = new RectangleF(inset / 2f, inset / 2f, Width - inset, Height - inset);
+            float radius = Math.Min(Theme.S(5f), body.Height / 2f);
+
+            Color top, bottom, edge, ink;
+            if (!ready)
+            {
+                top = Color.FromArgb(0x13, 0x1E, 0x30);
+                bottom = Color.FromArgb(0x0E, 0x17, 0x26);
+                edge = Color.FromArgb(0x1F, 0x2E, 0x47);
+                ink = Color.FromArgb(0x71, 0x84, 0xA2);
+            }
+            else if (pressed)
+            {
+                top = Color.FromArgb(0x12, 0x1C, 0x2E);
+                bottom = Color.FromArgb(0x1A, 0x28, 0x40);
+                edge = Color.FromArgb(0x4A, 0x64, 0x90);
+                ink = Theme.OnInk;
+            }
+            else if (hover)
+            {
+                top = Color.FromArgb(0x33, 0x47, 0x68);
+                bottom = Color.FromArgb(0x1E, 0x2E, 0x49);
+                edge = Color.FromArgb(0x62, 0x80, 0xB0);
+                ink = Theme.OnInk;
+            }
+            else
+            {
+                top = Color.FromArgb(0x28, 0x39, 0x55);
+                bottom = Color.FromArgb(0x17, 0x24, 0x3A);
+                edge = Color.FromArgb(0x41, 0x59, 0x80);
+                ink = Theme.OnInkSoft;
+            }
+            if (lit)
+            {
+                // The key is on: its word and its edge take the display's light.
+                edge = Theme.Mix(edge, Glow, 0.55f);
+                ink = Glow;
+            }
+
+            using (GraphicsPath path = Theme.RoundPath(body, radius))
+            {
+                using (var fill = new LinearGradientBrush(new RectangleF(0, -1, Width, Height + 2), top, bottom, 90f))
+                {
+                    g.FillPath(fill, path);
+                }
+                if (ready && !pressed)
+                {
+                    // Light from above, along the key's upper edge.
+                    GraphicsState inside = g.Save();
+                    g.SetClip(path, CombineMode.Intersect);
+                    using (var shine = new SolidBrush(Color.FromArgb(34, Color.White)))
+                    {
+                        g.FillRectangle(shine, 0, 0, Width, Math.Max(1f, Theme.S(1.2f)) + inset / 2f);
+                    }
+                    g.Restore(inside);
+                }
+            }
+            Theme.StrokeRound(g, edge, body, radius, inset);
+            if (Focused && ShowFocusCues)
+            {
+                Theme.StrokeRound(g, FocusRing, body, radius, Theme.S(2f));
+            }
+
+            // The lamp and the word, together in the middle; a pressed key sits lower.
+            int drop = pressed ? Math.Max(1, Theme.S(1)) : 0;
+            if (arrow != 0)
+            {
+                // A triangle, a little wider than it is high.
+                float half = Math.Min(Width * 0.24f, Height * 0.30f);
+                float tall = half * 1.25f;
+                float cx = Width / 2f, cy = Height / 2f + drop;
+                float tip = cy - arrow * tall / 2f, foot = cy + arrow * tall / 2f;
+                using (var fill = new SolidBrush(ink))
+                {
+                    g.FillPolygon(fill, new[] { new PointF(cx, tip), new PointF(cx - half, foot), new PointF(cx + half, foot) });
+                }
+                return;
+            }
+            int words = Theme.Measure(Text, Font).Width;
+            float lamp = hasLamp ? Theme.S(3f) : 0f;
+            int lampRoom = hasLamp ? (int)Math.Ceiling(lamp * 2f) + Theme.S(6) : 0;
+            int x = Math.Max(Theme.S(3), (Width - words - lampRoom) / 2);
+            if (hasLamp)
+            {
+                float cx = x + lamp, cy = Height / 2f + drop;
+                if (lit)
+                {
+                    Theme.FillCircle(g, Color.FromArgb(46, Glow), cx, cy, lamp + Theme.S(3f));
+                    Theme.FillCircle(g, Color.FromArgb(80, Glow), cx, cy, lamp + Theme.S(1.5f));
+                }
+                Theme.FillCircle(g, Color.FromArgb(0x04, 0x09, 0x10), cx, cy, lamp + Theme.S(1f));
+                Theme.FillCircle(g, lit ? Glow : Color.FromArgb(0x24, 0x33, 0x25), cx, cy, lamp);
+                if (lit)
+                {
+                    Theme.FillCircle(g, Color.FromArgb(230, Color.White), cx - lamp * 0.2f, cy - lamp * 0.25f, lamp * 0.38f);
+                }
+                x += lampRoom;
+            }
+            Theme.Draw(g, Text, Font, new Rectangle(x, drop, Math.Max(1, Width - x - Theme.S(2)), Height), ink);
+        }
+    }
+}

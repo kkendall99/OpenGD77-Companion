@@ -1,0 +1,1310 @@
+// OpenGD77 Companion. Copyright (C) 2026 KD7YCX. Under the OpenGD77 licence:
+// see license.txt. No commercial use.
+//
+// The window: a dark band saying how things stand with the radio, with the
+// pages' tabs in it, then a page each for the stations heard, messages, every
+// packet, the radio's channels, the settings, and the details for when
+// something does not work. Written in code, without the designer, and drawn
+// with the program's own parts instead of Windows' standard ones
+// (docs/development.md, 7.2 and 7.5: Theme.cs is the look). One file
+// per page: MainForm.Heard.cs, .Messages.cs, .Packets.cs, .Channel.cs,
+// .Settings.cs.
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Windows.Forms;
+using OpenGD77Companion.Core;
+
+namespace OpenGD77Companion
+{
+    public sealed partial class MainForm : Form
+    {
+        private const int MaxDetailLines = 3000;
+        private const int HistoryPackets = HeardList.MaxPackets;
+        private const double FlashSeconds = 2.5;   // how long a row stays lit after its station is heard
+        private const int HoldMilliseconds = 5000; // how long a list holds still under a pointer that has stopped moving
+
+        private readonly float scale;
+        private readonly HeaderBar header;
+        private readonly Panel pageHost;
+        private readonly List<Panel> pages = new List<Panel>();
+        private Panel currentPage;
+        private readonly Timer clock;
+        private readonly Timer fade;
+        private readonly Timer lights;
+        private readonly Panel scanNoteHost;   // under the band: why a key on the radio's panel did nothing
+        private readonly Notice scanNote;
+        private readonly Timer scanNoteTimer;
+        private RadioStatus bandRadio;         // what the band was last told the radio is on
+        private string scanNotePending;        // a sentence for the strip, not yet shown; null when none
+        private long scanNotePendingSince;
+        private bool scanNoteGoing;            // the strip is to go when the page may move
+        private bool scanStartAsked;           // Scan was pressed and the radio has not answered yet
+        private long scanStartAskedAt;
+        private Point pointerAt;               // where the pointer was last seen, and when it last moved
+        private long pointerMovedAt;
+        private long lastPacketTick = Clock.LongAgo;
+        private Control keyboardWas;                        // what had the keyboard before a key on the panel took it
+
+        private readonly HeardList stations = new HeardList();
+        private readonly PacketLog log = new PacketLog(Program.DataFolder);
+        private readonly Settings settings;
+        private readonly Messenger messenger;
+        private readonly MessageFile messageFile = new MessageFile(Program.DataFolder);
+        private readonly StopwatchClock uiClock = new StopwatchClock();
+        private readonly Dictionary<string, StationForm> stationForms = new Dictionary<string, StationForm>(StringComparer.OrdinalIgnoreCase);
+
+        private LinkWorker worker;
+        private LinkSnapshot snapshot;    // the link as it was at the last tick of the clock
+        private bool wasConnected;
+        private string shownPlace = "";  // this station's place when the distances on show were worked out
+        private string myCall;            // the callsign a message must be addressed to, to be for this station
+
+        // Details
+        private Panel detailsPage;
+        private Facts summary;
+        private string summaryText = "";
+        private DataList details;
+        private readonly List<string> detailLines = new List<string>();
+        private int detailLongest;
+
+        public MainForm()
+        {
+            // The screen's scale, read without creating this window yet: a window
+            // created before its size and position are set is not centred.
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
+            {
+                scale = (Theme.PretendScale > 0f) ? Theme.PretendScale : g.DpiX / 96f;
+            }
+            Theme.Start(scale);
+
+            settings = LoadSettings();
+            messenger = new Messenger(uiClock, (frame, first) => worker != null && worker.Send(frame, first), NextMessageId,
+                frame =>
+                {
+                    if (worker != null)
+                    {
+                        worker.Withdraw(frame);
+                    }
+                });
+
+            Text = Program.Name + " " + Program.Version;
+            Font = Theme.Body;
+            BackColor = Theme.Page;
+            ForeColor = Theme.Text;
+            Icon = Program.WindowIcon() ?? Icon;
+            Rectangle screen = Screen.PrimaryScreen.WorkingArea;
+            ClientSize = new Size(Math.Min(S(1180), screen.Width - S(40)), Math.Min(S(760), screen.Height - S(80)));
+            // Never larger than the screen: a small screen set to large text.
+            MinimumSize = new Size(Math.Min(S(780), screen.Width), Math.Min(S(540), screen.Height));
+            StartPosition = FormStartPosition.CenterScreen;
+
+            header = new HeaderBar { Version = Program.Name + " " + Program.Version };
+            pageHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Page };
+            AddPage(BuildHeardPage(), "Heard", Glyph.Tower);
+            AddPage(BuildMessagesPage(), "Messages", Glyph.Chat);
+            AddPage(BuildPacketsPage(), "Packets", Glyph.Stack);
+            AddPage(BuildChannelPage(), "Channel", Glyph.Radio);
+            AddPage(BuildSettingsPage(), "Settings", Glyph.Sliders);
+            AddPage(BuildDetailsPage(), "Details", Glyph.Pulse);
+            header.TabSelected += i => ShowPage(pages[i]);
+            header.ScanAsked += OnScanAsked;
+            header.StepAsked += OnStepAsked;
+            header.ModeAsked += OnModeAsked;
+            header.PowerAsked += OnPowerAsked;
+            header.KeyboardLeaving += GiveKeyboardBack;
+
+            // What the radio answered when a key on its panel could not be
+            // obeyed: a sentence under the band, on whichever page is open,
+            // that goes away by itself.
+            scanNote = new Notice { Dock = DockStyle.Top };
+            scanNoteHost = new Panel { Dock = DockStyle.Top, BackColor = Theme.Page, Padding = new Padding(S(18), S(14), S(18), 0), Height = S(58), Visible = false };
+            scanNoteHost.Controls.Add(scanNote);
+            Resize += (s, e) => FitScanNote();
+            scanNoteTimer = new Timer { Interval = 12000 };
+            scanNoteTimer.Tick += (s, e) => SayScan(null);
+            pointerMovedAt = Clock.Now;
+
+            Controls.Add(pageHost);
+            Controls.Add(scanNoteHost);
+            Controls.Add(header);
+            // In a short window the band is lower: the room goes to the page.
+            EventHandler fitBand = (s, e) => header.Compact = ClientSize.Height < S(680);
+            ClientSizeChanged += fitBand;
+            fitBand(this, EventArgs.Empty);
+            ShowPage(heardPage);
+            ShowStatus(Connection.LookingText);
+
+            // Once a second: the counters on Details, this station's callsign and
+            // place, messages to send again; every so often, the "how long ago"
+            // column.
+            clock = new Timer { Interval = 1000 };
+            int ticks = 0;
+            clock.Tick += (s, e) =>
+            {
+                OnClock();
+                if (++ticks % 20 == 0)
+                {
+                    RefreshHeard();
+                    // "Last heard 5 min ago" in a station's window, too.
+                    foreach (StationForm f in new List<StationForm>(stationForms.Values))
+                    {
+                        if (!f.IsDisposed)
+                        {
+                            FillStationForm(f);
+                        }
+                    }
+                }
+            };
+
+            // While the row of a station just heard is still lit: it fades.
+            fade = new Timer { Interval = 80 };
+            fade.Tick += (s, e) => OnFade();
+
+            // The radio's lights and signal meter: looked at twenty-five times
+            // a second, in what the link last heard. The band draws only when
+            // what they show has changed.
+            lights = new Timer { Interval = 40 };
+            lights.Tick += (s, e) => OnLights();
+
+            Program.WindowProblem += e => AddDetail("Something went wrong in this program: " + e.Message + " (the details are in " +
+                System.IO.Path.Combine(Program.DataFolder, "problems.log") + ").");
+
+            Load += (s, e) => Begin();
+            Shown += (s, e) => FocusPage();
+            // Windows asks every program before it shuts down, and the shutdown
+            // can still be called off: the messages are saved when asked, the
+            // link and the clocks are stopped only when the window has closed.
+            FormClosing += (s, e) => SaveMessages();
+            FormClosed += (s, e) => End();
+            Activated += (s, e) => OnActivated();
+        }
+
+        private int S(int pixels)
+        {
+            return (int)Math.Round(pixels * scale);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            NativeMethods.DarkTitleBar(this);
+        }
+
+        // ------------------------------------------------------------------
+        // The pages
+
+        private Panel NewPage()
+        {
+            return new Panel { BackColor = Theme.Page, Padding = new Padding(S(18), S(16), S(18), S(18)) };
+        }
+
+        private void AddPage(Panel page, string title, Glyph icon)
+        {
+            page.Dock = DockStyle.Fill;
+            page.Visible = false;
+            pages.Add(page);
+            header.AddTab(title, icon);
+            pageHost.Controls.Add(page);
+        }
+
+        private void ShowPage(Panel page)
+        {
+            if (page == currentPage || !pages.Contains(page))
+            {
+                return;
+            }
+            currentPage = page;
+            pageHost.SuspendLayout();
+            foreach (Panel p in pages)
+            {
+                p.Visible = p == page;
+            }
+            pageHost.ResumeLayout();
+            header.SelectedIndex = pages.IndexOf(page);
+            FocusPage();
+            OnTabChanged();
+        }
+
+        // The keyboard goes to the main thing on the page shown (its list),
+        // so that the arrow keys and Tab start from somewhere sensible.
+        private readonly Dictionary<Panel, Control> pageFocus = new Dictionary<Panel, Control>();
+
+        private void FocusPage()
+        {
+            Control first;
+            if (currentPage == null)
+            {
+                return;
+            }
+            if (pageFocus.TryGetValue(currentPage, out first) && first.CanSelect)
+            {
+                first.Select();
+            }
+            else
+            {
+                currentPage.SelectNextControl(null, true, true, true, false);
+            }
+        }
+
+        // What has the keyboard now, down to the control itself.
+        private Control KeyboardOn()
+        {
+            Control c = ActiveControl;
+            ContainerControl inner;
+            while ((inner = c as ContainerControl) != null && inner.ActiveControl != null)
+            {
+                c = inner.ActiveControl;
+            }
+            return c;
+        }
+
+        // A key on the radio's panel was clicked and has done its work, or is
+        // leaving the band: the keyboard goes back to what had it before, so
+        // that someone half way through writing a message clicks STOP and
+        // types on. To the page's main thing when that has gone.
+        private void GiveKeyboardBack()
+        {
+            Control was = keyboardWas;
+            if (was != null && !was.IsDisposed && currentPage != null && currentPage.Contains(was) && was.CanSelect)
+            {
+                // A box to write in selects all its text when it is given the
+                // keyboard, unless a selection has been made in it since its
+                // text was last set: the next letter would then wipe half a
+                // message. Making the selection it already has counts.
+                var box = was as TextBoxBase;
+                if (box != null)
+                {
+                    box.Select(box.SelectionStart, box.SelectionLength);
+                }
+                was.Select();
+            }
+            else
+            {
+                FocusPage();
+            }
+        }
+
+        // Tab goes through these in the order given: the order on the page,
+        // not the order the code happened to add them in.
+        private static void TabOrder(params Control[] inOrder)
+        {
+            for (int i = 0; i < inOrder.Length; i++)
+            {
+                inOrder[i].TabIndex = i;
+            }
+        }
+
+        private void SetBadge(Panel page, string badge, Tone tone)
+        {
+            header.SetBadge(pages.IndexOf(page), badge, tone);
+        }
+
+        // Ctrl+Tab goes to the next page, Ctrl+Shift+Tab to the one before,
+        // Ctrl+1 to Ctrl+6 straight to one: the tabs without the mouse.
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            Keys key = keyData & Keys.KeyCode;
+            if ((keyData & Keys.Control) != 0 && (keyData & Keys.Alt) == 0 && pages.Count > 0)
+            {
+                int at = pages.IndexOf(currentPage);
+                if (key == Keys.Tab)
+                {
+                    int step = ((keyData & Keys.Shift) != 0) ? pages.Count - 1 : 1;
+                    ShowPage(pages[(at + step) % pages.Count]);
+                    return true;
+                }
+                if (key >= Keys.D1 && key < Keys.D1 + pages.Count)
+                {
+                    ShowPage(pages[key - Keys.D1]);
+                    return true;
+                }
+                // Ctrl+F: the search box of the page, where it has one.
+                if (key == Keys.F && (keyData & Keys.Shift) == 0)
+                {
+                    InputBox search = (currentPage == heardPage) ? heardSearch
+                        : (currentPage == messagesPage) ? messageSearch
+                        : (currentPage == packetsPage) ? packetSearch : null;
+                    if (search != null)
+                    {
+                        search.Box.Focus();
+                        search.Box.SelectAll();
+                        return true;
+                    }
+                }
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        // A white card that fills what is left of a page, and a strip of a
+        // given height along one edge of it.
+        private static Card FillCard()
+        {
+            return new Card { Dock = DockStyle.Fill };
+        }
+
+        private static Panel Gap(DockStyle edge, int size, bool onCard = false)
+        {
+            return new Panel { Dock = edge, Width = size, Height = size, BackColor = onCard ? Theme.Surface : Theme.Page };
+        }
+
+        private void Begin()
+        {
+            AddDetail(Program.Name + " " + Program.Version + " started. Windows " + Environment.OSVersion.Version + ", .NET " + Environment.Version + ".");
+            if (Program.DataFolderNote != null)
+            {
+                AddDetail(Program.DataFolderNote);
+            }
+            AddDetail("Looking for a serial port whose device name contains \"" + PortRules.NameMark + "\", in capitals or not.");
+            LoadHistory();
+            LoadMessages();
+            messenger.Changed += OnMessageChanged;
+            messenger.Arrived += OnMessageArrived;
+            messenger.Detail += AddDetail;
+
+            worker = new LinkWorker(this);
+            worker.StatusChanged += ShowStatus;
+            worker.Detail += AddDetail;
+            worker.PacketReceived += OnPacket;
+            worker.SendFinished += (frame, result) => messenger.OnSendFinished(frame, result);
+            worker.ZonesListed += OnZonesListed;
+            worker.ChannelsListed += OnChannelsListed;
+            worker.SelectFinished += OnSelectFinished;
+            worker.ScanFinished += OnScanFinished;
+            worker.SetFinished += OnSetFinished;
+            worker.Start();
+            clock.Start();
+            lights.Start();
+            OnClock();
+        }
+
+        private void OnLights()
+        {
+            LinkSnapshot s = (worker != null) ? worker.Snapshot() : null;
+            bool connected = s != null && s.State == LinkPhase.Connected && s.Radio != null;
+
+            // While the radio scans it says where it is four times a second:
+            // the band follows at that pace, not at the clock's once a second.
+            // Only once the band has been told of this connection by the clock.
+            if (connected && bandRadio != null && !ReferenceEquals(s.Radio, bandRadio))
+            {
+                bandRadio = s.Radio;
+                header.SetRadio(s.Radio);
+                // The Channel page follows at once as well: a channel clicked
+                // there is marked as the one the radio is on when the radio
+                // says so, not at the next second.
+                snapshot = s;
+                UpdateChannelHeader();
+            }
+            header.SetMeter(connected ? s.Meter : null);
+
+            // Scan pressed while a packet of ours still waits for a clear
+            // channel: the radio is asked when the packet has gone, which can
+            // be half a minute. After a second and a half of nothing, say so.
+            if (scanStartAsked && Clock.Now - scanStartAskedAt >= 1500)
+            {
+                scanStartAsked = false;
+                if (connected && s.Waiting > 0 && (s.Meter == null || !s.Meter.Scanning))
+                {
+                    SayScan("The radio still has a packet from this program to send. The scan will start when it has gone.");
+                }
+            }
+
+            // Where the keyboard is, for when a click on one of the panel's
+            // keys takes it (GiveKeyboardBack).
+            Control has = KeyboardOn();
+            if (has != null && !(has is RadioKey))
+            {
+                keyboardWas = has;
+            }
+
+            Point pointer = Cursor.Position;
+            if (pointer != pointerAt)
+            {
+                pointerAt = pointer;
+                pointerMovedAt = Clock.Now;
+            }
+            SettleScanNote();
+        }
+
+        // ------------------------------------------------------------------
+        // The keys on the radio's panel: Scan, Nuisance, Continue
+
+        // True when the press went to the radio; false when all it did was
+        // raise a sentence (the band then does not count it as a press that
+        // a second one could undo).
+        private bool OnScanAsked(string what)
+        {
+            LinkSnapshot s = (worker != null) ? worker.Snapshot() : null;
+            if (s == null || s.State != LinkPhase.Connected || s.Radio == null)
+            {
+                return false;
+            }
+            bool moveOn = what == Connection.ScanNuisance || what == Connection.ScanContinue;
+            if (!s.Radio.KnowsScan)
+            {
+                SayScan("Scanning from this program needs newer firmware on the radio: " + Connection.FirmwareNeeded + ".");
+            }
+            else if (moveOn && s.Radio.IsVfo)
+            {
+                SayScan("The radio is in VFO mode. Nuisance and Continue work on a scan of channels.");
+            }
+            else if (moveOn && (s.Meter == null || !s.Meter.Scanning))
+            {
+                SayScan("The radio is not scanning. Press Scan first: Nuisance and Continue are for when the scan has stopped on a channel.");
+            }
+            else if (moveOn && !s.Meter.ScanStopped)
+            {
+                SayScan("The scan is moving. Nuisance and Continue are for when it has stopped on a channel.");
+            }
+            else
+            {
+                if (what == Connection.ScanStart)
+                {
+                    scanStartAsked = true;
+                    scanStartAskedAt = Clock.Now;
+                }
+                worker.Scan(what);
+                return true;
+            }
+            return false;
+        }
+
+        private void OnScanFinished(string what, string result)
+        {
+            bool start = what == Connection.ScanStart;
+            if (start)
+            {
+                scanStartAsked = false;
+            }
+            switch (result)
+            {
+                case "ok":
+                    SayScan(null);
+                    break;
+                case "menu open":
+                    SayScan("The radio has a menu open. Press Back on the radio until it shows the channel, then try again.");
+                    break;
+                case "transmitting":
+                    SayScan("The radio is transmitting. Try again when it has finished.");
+                    break;
+                case "sending":
+                    SayScan("The radio is sending a packet. Try again in a moment.");
+                    break;
+                case "VFO mode":
+                    SayScan(start
+                        ? "The radio is in VFO mode, and this program scans channels. Put the radio on a channel (the Channel page does it), then press Scan again."
+                        : "The radio is in VFO mode. Nuisance and Continue work on a scan of channels.");
+                    break;
+                case "too few channels":
+                    SayScan("The zone the radio is on has fewer than two channels to scan. Channels set to skip in the CPS do not count. " +
+                            "Pick a channel in another zone on the Channel page, then press Scan again.");
+                    break;
+                case "not scanning":
+                    SayScan("The radio is not scanning any more.");
+                    break;
+                case "not stopped":
+                    SayScan("The scan had already moved on.");
+                    break;
+                case "link lost":
+                    SayScan("The radio is not connected.");
+                    break;
+                case "no answer from the radio":
+                    SayScan("The radio did not answer. Check the cable, then try again.");
+                    break;
+                default:
+                    SayScan("The radio said no: " + result + ".");
+                    break;
+            }
+        }
+
+        // The sentence under the band; null takes it away. It goes by itself
+        // after twelve seconds.
+        //
+        // The strip pushes the page down when it comes and lets it up when it
+        // goes, and a row that moves in the moment of a click is the wrong row
+        // clicked (on the Channel page: the wrong channel). So the strip comes
+        // and goes only when the page may move (PageMayMove): at once when
+        // the pointer is elsewhere, as it is after a click on a key, and
+        // otherwise when the pointer has rested. A sentence does not wait for
+        // that longer than two and a half seconds.
+        private void SayScan(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                scanNotePending = null;
+                scanNoteTimer.Stop();
+                scanNoteGoing = scanNoteHost.Visible;
+            }
+            else
+            {
+                // The sentence showing may have little of its time left: its
+                // timer must not take these words away with it while they
+                // wait. It starts again when they are shown.
+                scanNoteTimer.Stop();
+                scanNotePending = text;
+                scanNotePendingSince = Clock.Now;
+                scanNoteGoing = false;
+            }
+            SettleScanNote();
+        }
+
+        // Called with every look at the radio's lights, 25 times a second.
+        private void SettleScanNote()
+        {
+            if (scanNotePending != null)
+            {
+                // New words in a strip that is already there move nothing,
+                // when they take as many lines as the old ones.
+                bool still = scanNoteHost.Visible && scanNote.HeightFor(scanNotePending) == scanNote.Height;
+                if (still || PageMayMove(800) || Clock.Now - scanNotePendingSince >= 2500)
+                {
+                    scanNote.Say(scanNotePending, Tone.Amber);
+                    scanNotePending = null;
+                    scanNoteTimer.Stop();
+                    scanNoteTimer.Start();
+                    if (!scanNoteHost.Visible)
+                    {
+                        scanNoteHost.Visible = true;
+                    }
+                    FitScanNote();
+                }
+            }
+            else if (scanNoteGoing && PageMayMove(3000))
+            {
+                scanNoteGoing = false;
+                scanNoteHost.Visible = false;
+            }
+        }
+
+        // Whether what is on the page may be moved up or down now without
+        // moving it under a click: no mouse button is down, and the pointer
+        // is not over the page, or has lain still there for restMs.
+        private bool PageMayMove(int restMs)
+        {
+            if (MouseButtons != MouseButtons.None)
+            {
+                return false;
+            }
+            if (!pageHost.IsHandleCreated || ActiveForm != this)
+            {
+                return true;
+            }
+            if (!pageHost.ClientRectangle.Contains(pageHost.PointToClient(Cursor.Position)))
+            {
+                return true;
+            }
+            return Clock.Now - pointerMovedAt >= restMs;
+        }
+
+        // The sentence's strip is as high as its words need at the window's
+        // width. Worked out here, when the window has finished laying itself
+        // out, and not from inside that: the sentence is measured at the
+        // width it has, and a strip that is hidden has none worth measuring.
+        private void FitScanNote()
+        {
+            if (scanNoteHost == null || !scanNoteHost.Visible)
+            {
+                return;
+            }
+            scanNote.Fit();
+            int height = scanNote.Height + scanNoteHost.Padding.Vertical;
+            if (scanNoteHost.Height != height)
+            {
+                scanNoteHost.Height = height;
+            }
+        }
+
+        private void End()
+        {
+            clock.Stop();
+            fade.Stop();
+            lights.Stop();
+            scanNoteTimer.Stop();
+            if (worker != null)
+            {
+                worker.Dispose();
+                worker = null;
+            }
+        }
+
+        private void OnClock()
+        {
+            if (worker == null)
+            {
+                return;
+            }
+
+            snapshot = worker.Snapshot();
+            LinkSnapshot s = snapshot;
+            bool connected = s != null && s.State == LinkPhase.Connected && s.Radio != null;
+
+            // This station, as the radio says. Kept while the radio is away, so
+            // that a message written meanwhile waits for it.
+            if (connected)
+            {
+                messenger.Me = s.Radio.Address;
+                messenger.Path = s.Radio.Path;
+                string call = s.Radio.HasCall ? s.Radio.CallWithSsid.ToUpperInvariant() : null;
+                if (call != myCall)
+                {
+                    // Packets read from the history file, or heard before this,
+                    // were described without it: "Message for you" needs it.
+                    myCall = call;
+                    stations.Redescribe(myCall);
+                    RefreshHeard();
+                }
+            }
+            if (connected != wasConnected)
+            {
+                wasConnected = connected;
+                OnConnectedChanged(connected);
+            }
+
+            // This station's place has become known, moved or been lost: the
+            // distances and directions on show were worked out without it.
+            double lat, lon;
+            MyLocation(out lat, out lon);
+            string place = double.IsNaN(lat) ? "" : lat.ToString("0.0000", CultureInfo.InvariantCulture) + "," + lon.ToString("0.0000", CultureInfo.InvariantCulture);
+            if (place != shownPlace)
+            {
+                shownPlace = place;
+                RefreshHeard();
+                RefreshPackets();
+            }
+
+            bandRadio = connected ? s.Radio : null;
+            header.SetModel((connected && s.Identity != null) ? s.Identity.ModelName : null);
+            header.SetRadio(bandRadio);
+            OnLights();
+            messenger.Tick();
+            CatchUpLists();
+            UpdateActivity();
+            UpdateSummary();
+            UpdateHeardCount();
+            UpdateChannelHeader();
+            UpdateMessagesHeader();
+            UpdateSettingsPlace();
+        }
+
+        private void OnTabChanged()
+        {
+            if (currentPage == messagesPage)
+            {
+                MarkConversationRead();
+            }
+            else if (currentPage == packetsPage)
+            {
+                RefreshPacketsNow();
+            }
+            else if (currentPage == channelPage)
+            {
+                EnsureChannels();
+            }
+            else if (currentPage == heardPage && heardStale && !Holding(heard))
+            {
+                RefreshHeardNow();
+            }
+        }
+
+        private void OnActivated()
+        {
+            if (currentPage == messagesPage)
+            {
+                MarkConversationRead();
+            }
+        }
+
+        // Where this station is, for distances: the radio's location, else the
+        // one typed on the Settings page. NaN when neither is known.
+        private void MyLocation(out double lat, out double lon)
+        {
+            LinkSnapshot s = snapshot;
+            if (s != null && s.Radio != null && s.Radio.HasLocation)
+            {
+                lat = s.Radio.Latitude;
+                lon = s.Radio.Longitude;
+            }
+            else if (settings.HasMyLocation)
+            {
+                lat = settings.MyLatitude;
+                lon = settings.MyLongitude;
+            }
+            else
+            {
+                lat = lon = double.NaN;
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // The band at the top
+
+        private void ShowStatus(string text)
+        {
+            BandState how;
+            if (text.StartsWith("Connected:", StringComparison.Ordinal))
+            {
+                how = BandState.Connected;
+            }
+            else if (text == Connection.LookingText)
+            {
+                how = BandState.Looking;
+            }
+            else
+            {
+                how = BandState.Attention;
+            }
+            header.SetStatus(text, how, text == Connection.OnDmrText);
+            AddDetail("Status: " + text);
+
+            // The radio's callsign and channel are set out in the band from
+            // what the link last heard from it: fetched now, not at the next
+            // tick of the clock, so that the band changes once.
+            OnClock();
+        }
+
+        // How many packets came in each of the last thirty minutes, for the
+        // strip of bars in the band.
+        private void UpdateActivity()
+        {
+            DateTime now = DateTime.UtcNow;
+            var minute = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0, DateTimeKind.Utc);
+            DateTime end = minute.AddMinutes(1);
+            var counts = new int[HeaderBar.Minutes];
+            IList<PacketRecord> all = stations.Packets;
+            for (int i = all.Count - 1; i >= 0; i--)
+            {
+                double ago = (end - all[i].WhenUtc).TotalMinutes;
+                int bar = HeaderBar.Minutes - 1 - (int)Math.Max(0, Math.Floor(ago));
+                if (bar < 0)
+                {
+                    break; // the list is in the order they came: the rest are older
+                }
+                counts[bar]++;
+            }
+            header.SetActivity(counts, minute.ToLocalTime());
+        }
+
+        // 1 for a station heard this instant, falling to 0 over FlashSeconds.
+        private static float FlashOf(DateTime heardUtc)
+        {
+            double age = (DateTime.UtcNow - heardUtc).TotalSeconds;
+            return (age < 0 || age >= FlashSeconds) ? 0f : (float)(1.0 - age / FlashSeconds);
+        }
+
+        // Only the rows still lit are drawn again, not the whole list: on a
+        // busy channel this runs most of the time.
+        private void OnFade()
+        {
+            // By the PC's running time, not its clock: a clock put right in
+            // the meantime must not leave this going, or stop it early.
+            bool done = Clock.Now - lastPacketTick > (int)(FlashSeconds * 1000) + 300;
+            if (done)
+            {
+                fade.Stop();
+            }
+            DataList list = (currentPage == heardPage) ? heard : ((currentPage == packetsPage) ? packetList : null);
+            if (list == null)
+            {
+                return;
+            }
+            if (done)
+            {
+                list.Invalidate(); // once, all of it: nothing stays lit
+                return;
+            }
+            DateTime now = DateTime.UtcNow;
+            if (list == heard)
+            {
+                for (int row = 0; row < heardRows.Count; row++)
+                {
+                    if (StillLit(heardRows[row].LastHeardUtc, now))
+                    {
+                        list.InvalidateRow(row);
+                    }
+                }
+            }
+            else
+            {
+                // The newest are first; the lit ones are among them.
+                for (int row = 0; row < packetRows.Count && row < 200; row++)
+                {
+                    if (StillLit(packetRows[row].WhenUtc, now))
+                    {
+                        list.InvalidateRow(row);
+                    }
+                }
+            }
+        }
+
+        private static bool StillLit(DateTime heardUtc, DateTime now)
+        {
+            double age = (now - heardUtc).TotalSeconds;
+            return age > -1 && age < FlashSeconds + 0.5;
+        }
+
+        // ------------------------------------------------------------------
+        // Packets in
+
+        private void OnPacket(Ax25Frame frame, byte[] bytes, DateTime whenUtc)
+        {
+            AddDetail(PacketLog.Printable(frame.ToString()), whenUtc.ToLocalTime());
+            stations.Add(frame, whenUtc, myCall);
+            try
+            {
+                log.Append(whenUtc, bytes, frame);
+            }
+            catch (Exception e)
+            {
+                AddDetail("Could not save it to " + log.FilePath + ": " + e.Message);
+            }
+            messenger.OnPacket(frame);
+            lastPacketTick = Clock.Now;
+            header.Pulse();
+            fade.Start();
+            UpdateActivity();
+            RefreshHeard();
+            OnPacketAdded();
+            RefreshStationForm(frame.Source.ToString());
+        }
+
+        private void LoadHistory()
+        {
+            try
+            {
+                var old = log.Load(HistoryPackets);
+                foreach (var p in old)
+                {
+                    stations.Add(p.Value, p.Key, null);
+                }
+                AddDetail("History: " + old.Count + " packets from " + log.FilePath + ".");
+            }
+            catch (Exception e)
+            {
+                AddDetail("History could not be read from " + log.FilePath + ": " + e.Message);
+            }
+            RefreshHeard();
+            UpdateActivity();
+        }
+
+        // ------------------------------------------------------------------
+        // Settings and saved messages
+
+        private Settings LoadSettings()
+        {
+            try
+            {
+                return Settings.Load(Program.DataFolder);
+            }
+            catch (Exception e)
+            {
+                Program.Problem(e);
+                return new Settings();
+            }
+        }
+
+        private void SaveSettings()
+        {
+            try
+            {
+                settings.Save(Program.DataFolder);
+            }
+            catch (Exception e)
+            {
+                AddDetail("The settings could not be saved: " + e.Message);
+            }
+        }
+
+        private string NextMessageId()
+        {
+            string id = MessageIds.ForNumber(settings.NextMessageNumber);
+            settings.NextMessageNumber = (settings.NextMessageNumber + 1) % MessageIds.Count;
+            SaveSettings();
+            return id;
+        }
+
+        private void LoadMessages()
+        {
+            try
+            {
+                messenger.Load(messageFile.Load());
+            }
+            catch (Exception e)
+            {
+                AddDetail("Messages could not be read from " + messageFile.FilePath + ": " + e.Message);
+            }
+            RefreshConversations();
+        }
+
+        private void SaveMessages()
+        {
+            try
+            {
+                messageFile.Save(messenger.All);
+            }
+            catch (Exception e)
+            {
+                AddDetail("Messages could not be saved to " + messageFile.FilePath + ": " + e.Message);
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Saving a CSV file
+
+        // Asks where, writes, and offers to open it. name: "APRS heard"; holds:
+        // what the file holds, in words, "the 12 stations shown in the list".
+        private void SaveCsv(string name, string holds, Func<string> make)
+        {
+            // A callsign is part of some names, and comes from the air: no
+            // character Windows refuses in a file's name.
+            foreach (char c in System.IO.Path.GetInvalidFileNameChars())
+            {
+                name = name.Replace(c, '_');
+            }
+            using (var dialog = new SaveFileDialog
+            {
+                Title = "Save as a CSV file, for a spreadsheet",
+                Filter = "CSV file (*.csv)|*.csv",
+                FileName = name + " " + DateTime.Now.ToString("yyyy-MM-dd HHmm", CultureInfo.InvariantCulture) + ".csv",
+                InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                OverwritePrompt = true,
+            })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                {
+                    return;
+                }
+                try
+                {
+                    Csv.Write(dialog.FileName, make());
+                }
+                catch (Exception e)
+                {
+                    MessageBox.Show(this, "It could not be saved: " + e.Message, "Not saved", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                AddDetail("Saved " + dialog.FileName + ".");
+                if (MessageBox.Show(this, "Saved as " + dialog.FileName + ".\r\nIt holds " + holds + ".\r\n\r\nOpen it now?", "Saved",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                {
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo(dialog.FileName) { UseShellExecute = true });
+                    }
+                    catch (Exception e)
+                    {
+                        MessageBox.Show(this, "It could not be opened: " + e.Message + "\r\nNo program on this PC opens CSV files.", "Not opened",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // A station's history
+
+        private void ShowStation(string call)
+        {
+            if (string.IsNullOrEmpty(call))
+            {
+                return;
+            }
+            StationForm f;
+            if (!stationForms.TryGetValue(call, out f) || f.IsDisposed)
+            {
+                f = new StationForm(call, scale);
+                f.SendMessage += to =>
+                {
+                    // It would stay in front of this window, over the box to write in.
+                    f.Close();
+                    StartMessageTo(to);
+                };
+                f.SaveCsv += () => SaveStationCsv(call);
+                f.FormClosed += (s, e) => stationForms.Remove(call);
+                stationForms[call] = f;
+                FillStationForm(f);
+                // Over this window, a little lower for each one open, on the screen.
+                Rectangle area = Screen.FromControl(this).WorkingArea;
+                int step = S(30) * (stationForms.Count - 1) % S(240);
+                int x = Left + (Width - f.Width) / 2 + step;
+                int y = Top + (Height - f.Height) / 2 + step;
+                f.Location = new Point(Math.Max(area.Left, Math.Min(x, area.Right - f.Width)), Math.Max(area.Top, Math.Min(y, area.Bottom - f.Height)));
+                f.Show(this);
+            }
+            else
+            {
+                FillStationForm(f);
+                if (f.WindowState == FormWindowState.Minimized)
+                {
+                    f.WindowState = FormWindowState.Normal;
+                }
+                f.Activate();
+            }
+        }
+
+        private void RefreshStationForm(string call)
+        {
+            StationForm f;
+            if (stationForms.TryGetValue(call, out f) && !f.IsDisposed)
+            {
+                FillStationForm(f);
+            }
+        }
+
+        private void FillStationForm(StationForm f)
+        {
+            double lat, lon;
+            MyLocation(out lat, out lon);
+            f.Fill(stations.Find(f.Call), stations.PacketsFrom(f.Call), lat, lon, settings.Metric);
+        }
+
+        private void SaveStationCsv(string call)
+        {
+            double lat, lon;
+            MyLocation(out lat, out lon);
+            List<PacketRecord> list = stations.PacketsFrom(call);
+            list.Reverse(); // oldest first, as a log is read
+            SaveCsv("APRS " + call, Count(list.Count, "packet", "packets") + " from " + call, () => Csv.Packets(list, lat, lon, settings.Metric));
+        }
+
+        // ------------------------------------------------------------------
+        // Details
+
+        private Panel BuildDetailsPage()
+        {
+            detailsPage = NewPage();
+
+            // The figures, with the button that copies everything.
+            var top = new Card { Dock = DockStyle.Top, Height = S(84), Padding = new Padding(0) };
+            summary = new Facts();
+            var copy = new FlatButton { Text = "Copy everything", Kind = ButtonKind.Primary, Icon = Glyph.Copy, Height = S(42) };
+            copy.FitWidth();
+            copy.Click += (s, e) => CopyDetails();
+            EventHandler place = (s, e) =>
+            {
+                copy.Location = new Point(top.Width - copy.Width - S(16), S(16));
+                summary.SetBounds(S(8), S(8), Math.Max(S(120), top.Width - copy.Width - S(16) - S(8) - S(20)), summary.Height);
+                int need = Math.Max(S(74), summary.Height + S(16));
+                if (top.Height != need)
+                {
+                    top.Height = need;
+                }
+            };
+            top.Resize += place;
+            summary.HeightNeeded += place;
+            top.Controls.Add(summary);
+            top.Controls.Add(copy);
+
+            // Everything that happened, a line each, the newest at the bottom.
+            Card card = FillCard();
+            details = new DataList
+            {
+                Dock = DockStyle.Fill,
+                ShowHeader = false,
+                Lines = false,
+                Font = Theme.Mono,
+                RowHeight = S(25),
+                AccessibleName = "What happened",
+            };
+            details.Add("Time", Theme.Measure("00:00:00", Theme.Mono).Width + S(36)).Keep = true;
+            details.Add("What happened", S(200), fill: true);
+            details.CellAt = (row, column) =>
+            {
+                string line = (row < detailLines.Count) ? detailLines[row] : "";
+                if (column == 0)
+                {
+                    return new Cell { Text = (line.Length >= 8) ? line.Substring(0, 8) : line, Soft = true };
+                }
+                return new Cell { Text = (line.Length > 10) ? line.Substring(10) : "" };
+            };
+            ContextMenuStrip menu = Menus.Make();
+            Menus.Add(menu, "Copy this line", () => CopyDetailLine(details.SelectedIndex));
+            menu.Opening += (s, e) => e.Cancel = details.SelectedIndex < 0;
+            details.ContextMenuStrip = menu;
+            details.RowCopy += CopyDetailLine;
+            card.Controls.Add(details);
+
+            detailsPage.Controls.Add(card);
+            detailsPage.Controls.Add(Gap(DockStyle.Top, S(12)));
+            detailsPage.Controls.Add(top);
+            TabOrder(top, card);
+            pageFocus[detailsPage] = details;
+            return detailsPage;
+        }
+
+        private void UpdateSummary()
+        {
+            LinkSnapshot s = snapshot;
+            if (s == null)
+            {
+                return; // the link has not made its first pass yet
+            }
+
+            // Twice: as words, for "Copy everything", and as figures, for the page.
+            var sb = new StringBuilder();
+            var facts = new List<KeyValuePair<string, string>>();
+            if (s.State == LinkPhase.Connected)
+            {
+                sb.Append("Port: ").Append(s.PortName);
+                facts.Add(new KeyValuePair<string, string>("Port", s.PortName));
+                if (s.Identity != null)
+                {
+                    sb.Append("     Model: ").Append(s.Identity.ModelName);
+                    facts.Add(new KeyValuePair<string, string>("Model", s.Identity.ModelName));
+                    sb.Append("     Radio firmware: ").Append(s.Identity.Commit).Append(", built ").Append(s.Identity.BuildDateText);
+                    facts.Add(new KeyValuePair<string, string>("Radio firmware", s.Identity.Commit + ", built " + s.Identity.BuildDateText));
+                }
+                sb.AppendLine();
+                if (s.Radio != null)
+                {
+                    string call = s.Radio.HasCall ? s.Radio.CallWithSsid : "(no callsign)";
+                    string path = (s.Radio.Path.Length > 0) ? s.Radio.Path : "(none)";
+                    sb.Append("Radio: ").Append(call).Append(" on ").Append(s.Radio.WhereText).Append(' ').Append(s.Radio.ModeText)
+                      .Append(", path ").Append(path).AppendLine();
+                    sb.Append("The radio counts: ").Append(s.Radio.Heard).Append(" heard, ")
+                      .Append(s.Radio.Good).Append(" decoded, ").Append(s.Radio.Lost).Append(" lost on the way to this PC").AppendLine();
+                    facts.Add(new KeyValuePair<string, string>("Radio", call + " on " + s.Radio.WhereText + " " + s.Radio.ModeText));
+                    facts.Add(new KeyValuePair<string, string>("Path", path));
+                    facts.Add(new KeyValuePair<string, string>("The radio heard", Number(s.Radio.Heard)));
+                    facts.Add(new KeyValuePair<string, string>("It decoded", Number(s.Radio.Good)));
+                    facts.Add(new KeyValuePair<string, string>("Lost on the way to this PC", Number(s.Radio.Lost)));
+                }
+            }
+            else
+            {
+                sb.AppendLine("Not connected to the radio.");
+                facts.Add(new KeyValuePair<string, string>("Radio", "Not connected"));
+            }
+            sb.Append("This program: ").Append(s.PacketsReceived).Append(" packets received, ").Append(s.FramesSent).Append(" sent.");
+            facts.Add(new KeyValuePair<string, string>("This program received", Number(s.PacketsReceived)));
+            facts.Add(new KeyValuePair<string, string>("It sent", Number(s.FramesSent)));
+            summaryText = sb.ToString();
+            summary.Set(facts);
+        }
+
+        private static string Number(long n)
+        {
+            return n.ToString("N0", CultureInfo.CurrentCulture);
+        }
+
+        private void AddDetail(string text)
+        {
+            AddDetail(text, DateTime.Now);
+        }
+
+        private void AddDetail(string text, DateTime whenLocal)
+        {
+            // One line each, whatever it says.
+            text = (text ?? "").Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ');
+            string line = whenLocal.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "  " + text;
+            detailLines.Add(line);
+            if (detailLines.Count > MaxDetailLines + 500)
+            {
+                int gone = detailLines.Count - MaxDetailLines;
+                detailLines.RemoveRange(0, gone);
+                if (details != null)
+                {
+                    details.RemovedFromStart(gone); // the line just added is counted in below
+                }
+            }
+            if (details == null)
+            {
+                return;
+            }
+
+            // The column is as wide as the longest line, so that the bar under
+            // the list reaches the end of it. The letters are all one width.
+            if (text.Length > detailLongest)
+            {
+                detailLongest = text.Length;
+                int letter = Math.Max(1, Theme.Measure("0000000000", Theme.Mono).Width / 10);
+                details.Columns[1].Width = Math.Min(S(12000), detailLongest * letter + S(40));
+            }
+            bool follow = details.AtEnd;
+            details.RowCount = detailLines.Count;
+            if (follow)
+            {
+                details.ScrollToEnd();
+            }
+        }
+
+        private void CopyDetailLine(int row)
+        {
+            if (row >= 0 && row < detailLines.Count)
+            {
+                CopyText(detailLines[row]);
+            }
+        }
+
+        private void CopyDetails()
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine(Program.Name + " " + Program.Version + ", " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+            sb.AppendLine("Status: " + header.StatusText);
+            sb.AppendLine(summaryText);
+            sb.AppendLine();
+            foreach (string line in detailLines)
+            {
+                sb.AppendLine(line);
+            }
+            try
+            {
+                Clipboard.SetText(sb.ToString());
+                MessageBox.Show(this, "Everything on this page is now copied. It can be pasted into an e-mail.", "Copied",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception e)
+            {
+                MessageBox.Show(this, "It could not be copied: " + e.Message, "Not copied", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        // "1 packet", "12 packets"
+        private static string Count(int n, string one, string many)
+        {
+            return n.ToString("N0", CultureInfo.CurrentCulture) + " " + ((n == 1) ? one : many);
+        }
+
+        // A list that new rows push down holds still while the pointer is on it,
+        // so that the row under the pointer does not change between the two
+        // clicks of a double-click, or before a right-click. It catches up when
+        // the pointer leaves, or has not moved for a few seconds.
+        private bool Holding(DataList list)
+        {
+            if (Form.ActiveForm != this || !list.Visible)
+            {
+                return false;
+            }
+            if (list.ContextMenuStrip != null && list.ContextMenuStrip.Visible)
+            {
+                return true;
+            }
+            // Under the pointer, and the pointer in use: one left resting on
+            // the list must not stop it for good, as if nothing were heard.
+            return list.ClientRectangle.Contains(list.PointToClient(Cursor.Position))
+                && Clock.Now - list.PointerActiveAt < HoldMilliseconds;
+        }
+
+        private void CatchUpLists()
+        {
+            if (heardStale && !Holding(heard))
+            {
+                RefreshHeardNow();
+            }
+            if (packetsStale && !Holding(packetList))
+            {
+                RefreshPacketsNow();
+            }
+        }
+
+        private static bool Has(string text, string find)
+        {
+            return text != null && text.IndexOf(find, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+    }
+}

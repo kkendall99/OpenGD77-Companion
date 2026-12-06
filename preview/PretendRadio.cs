@@ -1,0 +1,680 @@
+// OpenGD77 Companion preview. Copyright (C) 2026 KD7YCX. Under the OpenGD77
+// licence: see license.txt. No commercial use.
+//
+// A radio that is not there: one serial port named as the OpenGD77 driver
+// names it, which answers the way the firmware's link does
+// (docs/development.md, section 4) - the radio-information read,
+// HELLO with INFO, the zones and channels, SELECT, TX for a packet handed
+// over, and STAT for its lights and signal meter - and "hears" whatever
+// packets the preview tells it to. Nothing here is
+// the firmware's own code: the tests (companion/test) are what check the
+// program against that. This only gives the window something to show.
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using OpenGD77Companion.Core;
+
+namespace OpenGD77Companion.Preview
+{
+    internal enum Pretend
+    {
+        Working,       // an MD-9600 with the link
+        Unplugged,     // no port at all
+        OldFirmware,   // an MD-9600 whose firmware has no link
+    }
+
+    internal sealed class PretendChannel
+    {
+        public int Number;
+        public string Name;
+        public long Rx, Tx;
+        public bool Fm = true, Aprs, RxOnly;
+        public bool Narrow;        // 12.5 kHz: FMN on the radio's screen
+    }
+
+    internal sealed class PretendRadio : IPortSystem, IRadioPort
+    {
+        public const string Call = "KD7YCX";
+        public const int Ssid = 7;
+
+        private readonly object gate = new object();
+        private readonly Stopwatch watch = Stopwatch.StartNew();
+        private readonly List<byte> inbox = new List<byte>();
+        private readonly List<KeyValuePair<long, byte[]>> later = new List<KeyValuePair<long, byte[]>>();
+        private readonly KissReader reader = new KissReader();
+        private readonly List<string> zones = new List<string>();
+        private readonly List<List<PretendChannel>> channelsOf = new List<List<PretendChannel>>();
+        private int zone, channel;
+        private long heard = 1284, good = 1251;
+        private bool open;
+        private bool squelchOpen, keyed;
+        private int signal = Floor;
+        private readonly Random hiss = new Random(11);
+        private int scan;                                       // 0 no scan, 1 moving through the zone, 2 stopped on a channel
+        private long scanStepAt;
+        private readonly HashSet<int> nuisance = new HashSet<int>();
+        private const int ScanStepMs = 250;                     // the firmware says where its scan is four times a second
+        private string modeNow;                                 // FM, FMN or DMR set from the PC on the channel the radio is on; null: the channel's own
+        private int squelch = 10;                               // of the channel the radio is on: 1 to 21
+        private long vfoHz;                                     // the VFO's frequency while the radio is on it; 0: on a channel
+
+        public const int Floor = -119;                          // what its meter reads with nobody on the frequency
+
+        public Pretend State = Pretend.Working;
+        public int LinkVersion = 5;                             // 4: firmware that does not set its channel for the PC; 3: nor scans for it; 2: from before the lights and the meter
+        public string SignalOn;                                 // the name of a channel with somebody on it: a scan stops there
+        public int PowerMilliwatts = 25000;
+        public bool MenuOpen;                                   // SELECT is refused: "menu open"
+        public readonly HashSet<string> Answering = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // stations that acknowledge a message
+
+        public PretendRadio()
+        {
+            int n = 0;
+            // The repeaters on 70 cm are 12.5 kHz wide, as most are; the rest 25.
+            Func<string, double, double, PretendChannel> fm = (name, rx, offset) =>
+                new PretendChannel { Number = ++n, Name = name, Rx = (long)Math.Round(rx * 1e6), Tx = (long)Math.Round((rx + offset) * 1e6), Narrow = rx > 400 && offset != 0 };
+            Func<string, double, double, PretendChannel> dmr = (name, rx, offset) =>
+            {
+                PretendChannel c = fm(name, rx, offset);
+                c.Fm = false;
+                return c;
+            };
+
+            PretendChannel aprs = fm("APRS", 144.390, 0);
+            aprs.Aprs = true;
+            PretendChannel weather = fm("NOAA Weather", 162.550, 0);
+            weather.RxOnly = true;
+            var allFm = new List<PretendChannel>
+            {
+                aprs, fm("Simplex 2M", 146.520, 0), fm("White Tanks 2M", 146.940, -0.6), fm("Shaw Butte", 442.800, 5),
+                fm("E Mesa 70cm", 448.275, -5), fm("E Mesa 2 70cm", 447.650, -5), fm("Bank 1 2M", 146.820, -0.6),
+                fm("Carefree", 448.825, -5), fm("Crown King", 449.175, -5), fm("Mingus MT", 448.500, -5),
+                fm("Casa Grand", 448.025, -5), fm("Signal Peak", 447.725, -5), fm("MT Lemon 2M", 146.880, -0.6),
+                fm("Globe", 448.475, -5), fm("Payson", 446.300, -5), fm("Sunflower", 145.350, -0.6),
+                fm("Mount Ord 70cm N", 444.500, 5), fm("Pinal Peak", 448.475, -5), weather,
+            };
+            var phoenixDmr = new List<PretendChannel> { dmr("AZ Statewide", 449.625, -5), dmr("Local 9", 449.625, -5), dmr("TAC 310", 445.300, -5) };
+            var mesaDmr = new List<PretendChannel> { dmr("Mesa TG 3104", 440.725, 5), dmr("Mesa Local", 440.725, 5) };
+            var gmrs = new List<PretendChannel> { fm("GMRS 15", 462.550, 0), fm("GMRS 20 Rpt", 462.675, 5) };
+            var frs = new List<PretendChannel> { fm("FRS 1", 462.5625, 0), fm("FRS 3", 462.6125, 0), fm("FRS 7", 462.7125, 0) };
+            var prescott = new List<PretendChannel> { allFm[9], fm("Prescott 2M", 146.880, -0.6), fm("Mt Union", 145.290, -0.6) };
+
+            Add("Phoenix FM", allFm.GetRange(0, 8));
+            Add("Phoenix DMR", phoenixDmr);
+            Add("GMRS Phoenix", gmrs);
+            Add("All FM", allFm);
+            Add("Mesa DMR", mesaDmr);
+            Add("Prescott FM", prescott);
+            Add("Prescott DMR", new List<PretendChannel>());
+            Add("FRS", frs);
+            var everything = new List<PretendChannel>(allFm);
+            everything.AddRange(phoenixDmr);
+            everything.AddRange(mesaDmr);
+            everything.AddRange(gmrs);
+            everything.AddRange(frs);
+            Add("All Channels", everything);
+
+            zone = 3;
+            channel = allFm[0].Number;
+        }
+
+        private void Add(string name, List<PretendChannel> list)
+        {
+            zones.Add(name);
+            channelsOf.Add(list);
+        }
+
+        // ------------------------------------------------------------------
+        // The PC's ports
+
+        public IList<SerialPortEntry> ListPorts()
+        {
+            var list = new List<SerialPortEntry> { new SerialPortEntry("COM1", "Communications Port (COM1)") };
+            if (State != Pretend.Unplugged)
+            {
+                list.Add(new SerialPortEntry("COM7", "OpenGD77 (COM7)"));
+            }
+            return list;
+        }
+
+        public IRadioPort Open(string portName)
+        {
+            lock (gate)
+            {
+                if (portName != "COM7" || State == Pretend.Unplugged)
+                {
+                    throw new FileNotFoundException("The port '" + portName + "' does not exist.");
+                }
+                open = true;
+                inbox.Clear();
+                later.Clear();
+                reader.Reset();
+                return this;
+            }
+        }
+
+        public string PortName { get { return "COM7"; } }
+
+        public void Dispose()
+        {
+            lock (gate)
+            {
+                open = false;
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // The port
+
+        public void Write(byte[] data)
+        {
+            lock (gate)
+            {
+                Check();
+                if (data.Length >= 2 && data[0] == (byte)'R' && data[1] == 9)
+                {
+                    inbox.AddRange(Identity());
+                    return;
+                }
+                if (State == Pretend.OldFirmware)
+                {
+                    inbox.Add((byte)'-'); // what firmware without the link says to anything it does not know
+                    return;
+                }
+                var frames = new List<KissFrame>();
+                reader.Push(data, data.Length, frames, null);
+                foreach (KissFrame f in frames)
+                {
+                    if (f.IsCompanionMessage)
+                    {
+                        Asked(f.Text);
+                    }
+                    else if (f.IsPacket)
+                    {
+                        Transmit(f.Data);
+                    }
+                }
+            }
+        }
+
+        public int Read(byte[] buffer)
+        {
+            lock (gate)
+            {
+                Check();
+                long now = watch.ElapsedMilliseconds;
+                StepScan(now);
+                for (int i = 0; i < later.Count; i++)
+                {
+                    if (later[i].Key <= now)
+                    {
+                        inbox.AddRange(later[i].Value);
+                        later.RemoveAt(i);
+                        i--;
+                    }
+                }
+                int n = Math.Min(buffer.Length, inbox.Count);
+                inbox.CopyTo(0, buffer, 0, n);
+                inbox.RemoveRange(0, n);
+                return n;
+            }
+        }
+
+        private void Check()
+        {
+            if (!open || State == Pretend.Unplugged)
+            {
+                throw new IOException("The device does not recognize the command.");
+            }
+        }
+
+        private static byte[] Fixed(string text, int size)
+        {
+            byte[] b = new byte[size];
+            byte[] t = Encoding.ASCII.GetBytes(text);
+            Array.Copy(t, b, Math.Min(size, t.Length));
+            return b;
+        }
+
+        // The answer to the radio-information read: R, 0, 46, then 46 bytes.
+        private static byte[] Identity()
+        {
+            var b = new List<byte> { (byte)'R', 0, 46 };
+            b.AddRange(BitConverter.GetBytes((uint)3));
+            b.AddRange(BitConverter.GetBytes((uint)5)); // an MD-9600
+            b.AddRange(Fixed("22a23f+", 16));
+            b.AddRange(Fixed("20261205215700", 16));
+            b.AddRange(BitConverter.GetBytes((uint)0x00EF4018));
+            b.AddRange(BitConverter.GetBytes((ushort)0));
+            return b.ToArray();
+        }
+
+        private void Say(string text, int afterMs = 0)
+        {
+            byte[] frame = Kiss.EncodeText(text);
+            if (afterMs <= 0)
+            {
+                inbox.AddRange(frame);
+            }
+            else
+            {
+                later.Add(new KeyValuePair<long, byte[]>(watch.ElapsedMilliseconds + afterMs, frame));
+            }
+        }
+
+        private PretendChannel Current
+        {
+            get
+            {
+                PretendChannel c = channelsOf[zone].Find(x => x.Number == channel);
+                return c ?? channelsOf[zone][0];
+            }
+        }
+
+        // FM, FMN or DMR: what the radio is set to now, on its channel or its VFO.
+        private string ModeNow
+        {
+            get
+            {
+                PretendChannel c = Current;
+                return modeNow ?? (!c.Fm ? "DMR" : c.Narrow ? "FMN" : "FM");
+            }
+        }
+
+        private string Info()
+        {
+            PretendChannel c = Current;
+            bool vfo = vfoHz > 0;
+            string mode = ModeNow;
+            string said = (mode == "DMR") ? "DMR" : (LinkVersion < 4) ? "FM" : (mode == "FMN") ? "FM bw=12.5" : "FM bw=25";
+            return "INFO v=" + LinkVersion.ToString(CultureInfo.InvariantCulture) + " fw=1.2 call=" + Call + " ssid=" + Ssid.ToString(CultureInfo.InvariantCulture) +
+                   " path=WIDE1-1,WIDE2-1 freq=" + (vfo ? vfoHz : c.Rx).ToString(CultureInfo.InvariantCulture) + " mode=" + said +
+                   " heard=" + heard.ToString(CultureInfo.InvariantCulture) + " good=" + good.ToString(CultureInfo.InvariantCulture) + " lost=0" +
+                   " zone=" + (vfo ? -1 : zone).ToString(CultureInfo.InvariantCulture) + " ch=" + (vfo ? 0 : c.Number).ToString(CultureInfo.InvariantCulture) +
+                   ((LinkVersion >= 5 && mode != "DMR") ? " sq=" + squelch.ToString(CultureInfo.InvariantCulture) : "") +
+                   " lat=33.448400 lon=-112.074000 name=" + (vfo ? "VFO A" : c.Name);
+        }
+
+        // The radio has gone to a channel: what was set on the one before, or
+        // on the VFO, is left behind.
+        private void OnChannel()
+        {
+            modeNow = null;
+            squelch = 10;
+            vfoHz = 0;
+        }
+
+        // "FM bw=12.5": the width goes with the mode, from link version 4.
+        private string Mode(PretendChannel c)
+        {
+            return !c.Fm ? "DMR" : (LinkVersion < 4) ? "FM" : c.Narrow ? "FM bw=12.5" : "FM bw=25";
+        }
+
+        // The scan goes to the zone's next channel that is still in it, says
+        // where it is, and stops where somebody is on the air.
+        private void StepScan(long now)
+        {
+            if (scan != 1 || !open || now < scanStepAt)
+            {
+                return;
+            }
+            scanStepAt = now + ScanStepMs;
+            List<PretendChannel> list = channelsOf[zone];
+            int at = list.FindIndex(x => x.Number == channel);
+            for (int i = 1; i <= list.Count; i++)
+            {
+                PretendChannel next = list[(at + i) % list.Count];
+                if (!nuisance.Contains(next.Number))
+                {
+                    channel = next.Number;
+                    OnChannel();
+                    break;
+                }
+            }
+            Say(Info());
+            if (Current.Name == SignalOn)
+            {
+                scan = 2;
+                squelchOpen = true;
+                signal = -83;
+                SayLights(0);
+            }
+        }
+
+        private static int Field(string text, string key)
+        {
+            foreach (string part in text.Split(' '))
+            {
+                int n;
+                if (part.StartsWith(key + "=", StringComparison.Ordinal) &&
+                    int.TryParse(part.Substring(key.Length + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out n))
+                {
+                    return n;
+                }
+            }
+            return int.MinValue;
+        }
+
+        private void Asked(string text)
+        {
+            if (text.StartsWith("HELLO", StringComparison.Ordinal))
+            {
+                Say(Info());
+                SayLights(0);
+            }
+            else if (text == "ZONES")
+            {
+                for (int i = 0; i < zones.Count; i++)
+                {
+                    Say("ZONE n=" + i.ToString(CultureInfo.InvariantCulture) + " name=" + zones[i]);
+                }
+                Say("ZONES done n=" + zones.Count.ToString(CultureInfo.InvariantCulture));
+            }
+            else if (text.StartsWith("CHANNELS", StringComparison.Ordinal))
+            {
+                int z = Field(text, "zone");
+                int n = 0;
+                if (z >= 0 && z < zones.Count)
+                {
+                    foreach (PretendChannel c in channelsOf[z])
+                    {
+                        n++;
+                        Say("CHANNEL zone=" + z.ToString(CultureInfo.InvariantCulture) + " n=" + n.ToString(CultureInfo.InvariantCulture) +
+                            " ch=" + c.Number.ToString(CultureInfo.InvariantCulture) + " rx=" + c.Rx.ToString(CultureInfo.InvariantCulture) +
+                            " tx=" + c.Tx.ToString(CultureInfo.InvariantCulture) + " mode=" + Mode(c) +
+                            " aprs=" + (c.Aprs ? "1" : "0") + " rxonly=" + (c.RxOnly ? "1" : "0") + " name=" + c.Name);
+                    }
+                }
+                Say("CHANNELS done zone=" + z.ToString(CultureInfo.InvariantCulture) + " n=" + n.ToString(CultureInfo.InvariantCulture));
+            }
+            else if (text.StartsWith("SELECT", StringComparison.Ordinal))
+            {
+                int z = Field(text, "zone"), ch = Field(text, "ch");
+                if (MenuOpen)
+                {
+                    Say("SELECT no menu open", 300);
+                }
+                else if (z < 0 || z >= zones.Count)
+                {
+                    Say("SELECT no no such zone", 300);
+                }
+                else if (!channelsOf[z].Exists(x => x.Number == ch))
+                {
+                    Say("SELECT no no such channel", 300);
+                }
+                else
+                {
+                    zone = z;
+                    channel = ch;
+                    scan = 0;
+                    OnChannel();
+                    Say("SELECT ok", 120);
+                    Say(Info(), 130);
+                    SayLights(140);
+                }
+            }
+            else if (LinkVersion >= 5 && (text.StartsWith("MODE ", StringComparison.Ordinal) || text.StartsWith("POWER ", StringComparison.Ordinal) ||
+                                           text.StartsWith("SQUELCH ", StringComparison.Ordinal) || text.StartsWith("TUNE ", StringComparison.Ordinal)))
+            {
+                // The channel the radio is on, set from the PC, and its VFO tuned.
+                string word = text.Substring(0, text.IndexOf(' '));
+                string asked = text.Substring(word.Length + 1);
+                string why = null;
+                if (MenuOpen)
+                {
+                    why = "menu open";
+                }
+                else if (scan != 0 && word != "TUNE")
+                {
+                    why = "scanning";
+                }
+                else if (word == "MODE")
+                {
+                    modeNow = asked;
+                }
+                else if (word == "POWER")
+                {
+                    PowerMilliwatts = Field(text, "mw");
+                }
+                else if (word == "SQUELCH")
+                {
+                    if (ModeNow == "DMR")
+                    {
+                        why = "DMR";
+                    }
+                    else
+                    {
+                        squelch = Field(text, "sq");
+                    }
+                }
+                else
+                {
+                    long hz = Field(text, "freq");
+                    if ((hz < 127000000 || hz > 178000000) && (hz < 380000000 || hz > 564000000))
+                    {
+                        why = "out of band";
+                    }
+                    else
+                    {
+                        int at = text.IndexOf(" mode=", StringComparison.Ordinal);
+                        string mode = (at >= 0) ? text.Substring(at + 6).Split(' ')[0] : "FM";
+                        vfoHz = hz;
+                        modeNow = mode;
+                        scan = 0;
+                        if (text.Contains(" sq="))
+                        {
+                            squelch = Field(text, "sq");
+                        }
+                    }
+                }
+                Say(word + ((why == null) ? " ok" : " no " + why), 80);
+                if (why == null)
+                {
+                    Say(Info(), 90);
+                    SayLights(100);
+                }
+            }
+            else if (text.StartsWith("SCAN ", StringComparison.Ordinal) && LinkVersion >= 4)
+            {
+                string what = text.Substring(5);
+                if (what == "start")
+                {
+                    if (MenuOpen)
+                    {
+                        Say("SCAN no menu open", 150);
+                    }
+                    else if (channelsOf[zone].Count < 2)
+                    {
+                        Say("SCAN no too few channels", 150);
+                    }
+                    else
+                    {
+                        if (scan == 0)
+                        {
+                            nuisance.Clear();
+                            scan = 1;
+                            scanStepAt = watch.ElapsedMilliseconds + ScanStepMs;
+                        }
+                        Say("SCAN ok", 100);
+                        SayLights(110);
+                    }
+                }
+                else if (what == "stop")
+                {
+                    scan = 0;
+                    Say("SCAN ok", 100);
+                    SayLights(110);
+                }
+                else if (scan == 0)
+                {
+                    Say("SCAN no not scanning", 100);
+                }
+                else if (scan != 2)
+                {
+                    Say("SCAN no not stopped", 100);
+                }
+                else
+                {
+                    // Nuisance: the channel leaves the scan. Either way it goes on.
+                    if (what == "nuisance")
+                    {
+                        nuisance.Add(channel);
+                    }
+                    scan = 1;
+                    squelchOpen = false;
+                    signal = Floor;
+                    scanStepAt = watch.ElapsedMilliseconds + 60;
+                    Say("SCAN ok", 50);
+                    SayLights(55);
+                }
+            }
+        }
+
+        // A packet handed over to send: it "goes out", and a station that is
+        // answering acknowledges a message a moment later.
+        private void Transmit(byte[] data)
+        {
+            // The red light for as long as the packet is on the air.
+            keyed = true;
+            SayLights(120);
+            keyed = false;
+            SayLights(880);
+            Say("TX ok", 900);
+            Ax25Frame frame = Ax25Frame.Decode(data);
+            AprsMessage m = (frame != null) ? Aprs.ParseMessage(frame.InfoText) : null;
+            if (m != null && !m.IsAck && !m.IsRej && !string.IsNullOrEmpty(m.Id) && Answering.Contains(m.Addressee))
+            {
+                Ax25Frame ack = Frame(m.Addressee, "APRS", "WIDE1-1*,WIDE2-1", Aprs.BuildAck(frame.Source.ToString(), m.Id));
+                later.Add(new KeyValuePair<long, byte[]>(watch.ElapsedMilliseconds + 2600, Kiss.Encode(Kiss.CommandData, ack.Encode())));
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // What the preview makes it hear
+
+        // from: "W7ABC-9"; path: "WIDE1-1*,WIDE2-1", a * after each digipeater that repeated it.
+        public static Ax25Frame Frame(string from, string to, string path, string info)
+        {
+            var hops = new List<Ax25Address>();
+            if (!string.IsNullOrEmpty(path))
+            {
+                foreach (string hop in path.Split(','))
+                {
+                    Ax25Address a = Ax25Address.Parse(hop);
+                    if (a != null)
+                    {
+                        hops.Add(a);
+                    }
+                }
+            }
+            return new Ax25Frame(Ax25Address.Parse(to), Ax25Address.Parse(from), hops, Encoding.UTF8.GetBytes(info));
+        }
+
+        public void Hear(Ax25Frame frame)
+        {
+            lock (gate)
+            {
+                if (!open)
+                {
+                    return;
+                }
+                heard++;
+                good++;
+
+                // The squelch opened for it: the green light and the meter up
+                // for the three quarters of a second a packet lasts, the
+                // packet decoded at its end.
+                int strength = -98 + hiss.Next(34);
+                squelchOpen = true;
+                signal = strength;
+                SayLights(0);
+                signal = strength + 2;
+                SayLights(250);
+                signal = strength - 1;
+                SayLights(500);
+                later.Add(new KeyValuePair<long, byte[]>(watch.ElapsedMilliseconds + 700, Kiss.Encode(Kiss.CommandData, frame.Encode())));
+                squelchOpen = false;
+                signal = Floor;
+                SayLights(760);
+            }
+        }
+
+        // STAT, as the firmware says it: now, or in a while.
+        private void SayLights(int afterMs)
+        {
+            if (LinkVersion < 3)
+            {
+                return;
+            }
+            Say("STAT rx=" + (squelchOpen && !keyed ? "1" : "0") + " tx=" + (keyed ? "1" : "0") +
+                " s=" + signal.ToString(CultureInfo.InvariantCulture) + " pw=" + PowerMilliwatts.ToString(CultureInfo.InvariantCulture) +
+                (LinkVersion >= 4 ? " scan=" + scan.ToString(CultureInfo.InvariantCulture) : ""), afterMs);
+        }
+
+        // A signal on the frequency that stays until told otherwise: for the
+        // pictures of the display. open: whether it opens the squelch.
+        public void Signal(int dbm, bool opensSquelch)
+        {
+            lock (gate)
+            {
+                signal = dbm;
+                squelchOpen = opensSquelch;
+                if (open)
+                {
+                    SayLights(0);
+                }
+            }
+        }
+
+        // The person at the radio presses the microphone's button, or lets go.
+        public void Key(bool down)
+        {
+            lock (gate)
+            {
+                keyed = down;
+                if (open)
+                {
+                    SayLights(0);
+                }
+            }
+        }
+
+        // The person at the radio picks another zone and a channel of it.
+        public void GoTo(string zoneName, string channelName)
+        {
+            lock (gate)
+            {
+                int z = zones.IndexOf(zoneName);
+                PretendChannel c = (z >= 0) ? channelsOf[z].Find(x => x.Name == channelName) : null;
+                if (c != null && open)
+                {
+                    zone = z;
+                    channel = c.Number;
+                    scan = 0;
+                    OnChannel();
+                    Say(Info());
+                    SayLights(0);
+                }
+            }
+        }
+
+        // The person at the radio turns its knob.
+        public void TurnTo(string channelName)
+        {
+            lock (gate)
+            {
+                PretendChannel c = channelsOf[zone].Find(x => x.Name == channelName);
+                if (c != null && open)
+                {
+                    channel = c.Number;
+                    OnChannel();
+                    Say(Info());
+                }
+            }
+        }
+    }
+}
