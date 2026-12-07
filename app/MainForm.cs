@@ -3,12 +3,12 @@
 //
 // The window: a dark band saying how things stand with the radio, with the
 // pages' tabs in it, then a page each for the stations heard, messages, every
-// packet, the radio's channels, the settings, and the details for when
-// something does not work. Written in code, without the designer, and drawn
+// packet, the radio's channels, the radio's sound recorded, the settings,
+// and the details for when something does not work. Written in code, without the designer, and drawn
 // with the program's own parts instead of Windows' standard ones
 // (docs/development.md, 7.2 and 7.5: Theme.cs is the look). One file
 // per page: MainForm.Heard.cs, .Messages.cs, .Packets.cs, .Channel.cs,
-// .Settings.cs.
+// .Audio.cs, .Settings.cs.
 
 using System;
 using System.Collections.Generic;
@@ -110,11 +110,15 @@ namespace OpenGD77Companion
             AddPage(BuildMessagesPage(), "Messages", Glyph.Chat);
             AddPage(BuildPacketsPage(), "Packets", Glyph.Stack);
             AddPage(BuildChannelPage(), "Channel", Glyph.Radio);
+            AddPage(BuildAudioPage(), "Audio", Glyph.Speaker);
             AddPage(BuildSettingsPage(), "Settings", Glyph.Sliders);
             AddPage(BuildDetailsPage(), "Details", Glyph.Pulse);
             header.TabSelected += i => ShowPage(pages[i]);
             header.ScanAsked += OnScanAsked;
             header.StepAsked += OnStepAsked;
+            header.ListenAsked += OnListenAsked;
+            header.VolumeTurned += SetVolume;
+            header.SetVolume(settings.Volume);
             header.ModeAsked += OnModeAsked;
             header.PowerAsked += OnPowerAsked;
             header.KeyboardLeaving += GiveKeyboardBack;
@@ -341,16 +345,16 @@ namespace OpenGD77Companion
             return base.ProcessCmdKey(ref msg, keyData);
         }
 
-        // A white card that fills what is left of a page, and a strip of a
-        // given height along one edge of it.
+        // A panel that fills what is left of a page.
         private static Card FillCard()
         {
             return new Card { Dock = DockStyle.Fill };
         }
 
-        private static Panel Gap(DockStyle edge, int size, bool onCard = false)
+        // The case's grey showing between two panels.
+        private static Panel Gap(DockStyle edge, int size)
         {
-            return new Panel { Dock = edge, Width = size, Height = size, BackColor = onCard ? Theme.Surface : Theme.Page };
+            return new Panel { Dock = edge, Width = size, Height = size, BackColor = Theme.Page };
         }
 
         private void Begin()
@@ -377,6 +381,13 @@ namespace OpenGD77Companion
             worker.SelectFinished += OnSelectFinished;
             worker.ScanFinished += OnScanFinished;
             worker.SetFinished += OnSetFinished;
+            worker.SetSound(settings.Volume, settings.SoftenFm);
+            worker.SetClipVolume(settings.PlaybackVolume);
+            worker.Listen(settings.Listen); // as it was left: the radio is asked when it is found
+            worker.RecordingMade += OnRecordingMade;
+            worker.ClipEnded += OnClipEnded;
+            TellRecorder();
+            PruneRecordings();
             worker.Start();
             clock.Start();
             lights.Start();
@@ -402,6 +413,8 @@ namespace OpenGD77Companion
                 UpdateChannelHeader();
             }
             header.SetMeter(connected ? s.Meter : null);
+            ShowListen(s, connected);
+            ShowAudio(s, connected);
 
             // Scan pressed while a packet of ours still waits for a clear
             // channel: the radio is asked when the packet has gone, which can
@@ -418,7 +431,7 @@ namespace OpenGD77Companion
             // Where the keyboard is, for when a click on one of the panel's
             // keys takes it (GiveKeyboardBack).
             Control has = KeyboardOn();
-            if (has != null && !(has is RadioKey))
+            if (has != null && !(has is RadioKey) && !(has is VolumeKnob))
             {
                 keyboardWas = has;
             }
@@ -473,6 +486,79 @@ namespace OpenGD77Companion
                 return true;
             }
             return false;
+        }
+
+        // ------------------------------------------------------------------
+        // The Listen key: what the radio hears, played on this PC
+
+        private string soundTroubleSaid;   // the reason last put in a sentence, so that it is said once
+        private string soundTroubleLast;   // the same, kept when the trouble is over,
+        private long soundTroubleLastAt;   // with when it was said
+
+        // True when the press switched the sound; false when all it did was
+        // raise a sentence.
+        private bool OnListenAsked()
+        {
+            LinkSnapshot s = (worker != null) ? worker.Snapshot() : null;
+            if (s == null || s.State != LinkPhase.Connected || s.Radio == null)
+            {
+                return false;
+            }
+            if (!s.Radio.KnowsSound)
+            {
+                SayScan("Listening to the radio on this PC needs newer firmware on the radio: " + Connection.FirmwareForSound + ".");
+                return false;
+            }
+            SetListening(!settings.Listen);
+            return true;
+        }
+
+        // The Listen key and the switch on the Settings page are the same
+        // setting: kept, so that the program listens again the next time it
+        // is started.
+        private void SetListening(bool on)
+        {
+            settings.Listen = on;
+            SaveSettings();
+            soundTroubleSaid = null;
+            soundTroubleLast = null; // pressed again: whatever is wrong is news again
+            worker.Listen(on);
+            if (listenSwitch != null && listenSwitch.Checked != on)
+            {
+                listenSwitch.Checked = on;
+            }
+            if (!on)
+            {
+                SayScan(null);
+            }
+            AddDetail(on ? "Listen is on: what the radio hears is played on this PC." : "Listen is off.");
+        }
+
+        // Twenty-five times a second: the Listen key follows what the link
+        // says, and a reason the sound cannot be heard is said once.
+        private void ShowListen(LinkSnapshot s, bool connected)
+        {
+            bool can = connected && s.Radio.KnowsSound;
+            string trouble = !can || !settings.Listen ? null
+                           : (s.SoundProblem != null) ? s.SoundProblem
+                           : (s.ListenRefusal != null) ? "the radio would not send it (" + s.ListenRefusal + ")"
+                           : null;
+            header.SetListen(can, settings.Listen, connected && s.SoundFlowing, trouble);
+            // Said once, and the same thing not again within a minute: a
+            // sound output that works for a few seconds at a time would
+            // otherwise put the sentence up over and over.
+            long nowMs = uiClock.NowMs;
+            if (trouble != null && trouble != soundTroubleSaid && !(trouble == soundTroubleLast && nowMs - soundTroubleLastAt < 60000))
+            {
+                soundTroubleSaid = trouble;
+                soundTroubleLast = trouble;
+                soundTroubleLastAt = nowMs;
+                SayScan("The radio's sound cannot be played on this PC: " + trouble + ".");
+            }
+            else if (trouble == null && soundTroubleSaid != null && can && settings.Listen && s.SoundFlowing)
+            {
+                soundTroubleSaid = null; // it plays again: the next fault is news
+            }
         }
 
         private void OnScanFinished(string what, string result)
@@ -709,6 +795,13 @@ namespace OpenGD77Companion
             else if (currentPage == heardPage && heardStale && !Holding(heard))
             {
                 RefreshHeardNow();
+            }
+            else if (currentPage == audioPage)
+            {
+                if (PointFilterAtRadio() || (recordingsStale && !Holding(recordingsView)))
+                {
+                    RefreshRecordingsNow();
+                }
             }
         }
 
@@ -1299,6 +1392,10 @@ namespace OpenGD77Companion
             if (packetsStale && !Holding(packetList))
             {
                 RefreshPacketsNow();
+            }
+            if (recordingsStale && !Holding(recordingsView))
+            {
+                RefreshRecordingsNow();
             }
         }
 

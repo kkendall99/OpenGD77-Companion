@@ -2,15 +2,17 @@
 // see license.txt. No commercial use.
 //
 // The list every page uses: rows and columns drawn here, in place of Windows'
-// own list with its grid lines. It asks for a row only when that row is on
-// screen, so twenty thousand packets cost no more than twenty. A row can be
+// own list. Ruled like a ledger: a strip of headings in small capitals with a
+// line between each two, and a line under every row. It asks for a row only
+// when that row is on screen, so twenty thousand packets cost no more than
+// twenty. A row can be
 // picked with the mouse or the arrow keys; a double-click or Enter "opens" it;
 // a click on a heading sorts (the page does the sorting); the line between two
 // headings can be dragged to make a column wider.
 //
-// A cell is words, and optionally a round picture before them, a compass
-// arrow before them, or the words as a coloured tag. A row may carry a tone
-// (amber: for you; green: where the radio is now) and a flash that fades,
+// A cell is words, and optionally a small picture before them, a compass
+// arrow before them, or the words as a tag. A row may carry a tone (amber: for
+// you; the display's light: where the radio is now) and a flash that fades,
 // for a station just heard.
 
 using System;
@@ -28,6 +30,10 @@ namespace OpenGD77Companion
         public bool Right;       // numbers: against the right edge
         public bool Sortable;
         public bool Keep;        // never made narrower to fit a small window: the callsign, the name
+        public bool Button;      // its cells are keys: the pointer is a hand over them, and a click raises CellClicked
+        public string Tip;       // a Button column's tip: what its key does
+        public bool Tick;        // its cells are tick boxes (Cell.Ticked), its heading a box that ticks them all (DataList.HeadingTick); a click on either raises CellClicked or HeadingClicked
+        public string HeadTip;   // the tip over its heading
     }
 
     internal struct Cell
@@ -37,11 +43,12 @@ namespace OpenGD77Companion
         public bool Soft;         // quieter than the row's main words
         public Color Color;       // Empty: the usual
         public Tone Tag;          // not None: the words are drawn as a tag
-        public Glyph Chip;        // a round picture before the words
+        public Glyph Chip;        // a picture on a small plate before the words
         public Tone ChipTone;
         public double? Bearing;   // a compass arrow before the words
         public string After;      // a tag after the words: "on now"
         public Tone AfterTone;
+        public bool Ticked;       // in a Tick column: the box is ticked
 
         public static Cell Of(string text)
         {
@@ -52,7 +59,7 @@ namespace OpenGD77Companion
     internal struct RowLook
     {
         public Tone Tone;         // the whole row tinted, with a bar at its left
-        public float Flash;       // 0 to 1: a green wash that the page fades out
+        public float Flash;       // 0 to 1: lit as the radio's display is, and the page fades it out
     }
 
     internal sealed class DataList : Control
@@ -87,7 +94,7 @@ namespace OpenGD77Companion
             TabStop = true;
             AccessibleRole = AccessibleRole.List;
             RowHeight = Theme.S(40);
-            HeaderHeight = Theme.S(38);
+            HeaderHeight = LegendStrip.High;
             down.ValueChanged += (s, e) => { Invalidate(); UpdateHover(); };
             across.ValueChanged += (s, e) => Invalidate();
             Controls.Add(down);
@@ -98,6 +105,7 @@ namespace OpenGD77Companion
         public Func<int, int, Cell> CellAt { get; set; }
         public Func<int, RowLook> LookAt { get; set; }
         public Func<int, string> TipAt { get; set; }
+        public Func<CheckState> HeadingTick { get; set; }   // the box in a Tick column's heading: none, some or all ticked
 
         // In place of cells: the page draws the whole row itself.
         // (the list, where, which row, picked, under the pointer)
@@ -110,11 +118,12 @@ namespace OpenGD77Companion
         public bool SortDown { get; set; } = true;
         public string EmptyText { get; set; } = "";
         public Glyph EmptyGlyph { get; set; }
-        public bool Lines { get; set; } = true;      // a hairline under each row
+        public bool Lines { get; set; } = true;      // a line under each row
 
         public event EventHandler SelectedIndexChanged;
         public event Action<int> RowActivated;       // double-click, or Enter
         public event Action<int> RowClicked;         // one click: the left button pressed and let go on the same row
+        public event Action<int, int> CellClicked;   // one click in a Button or Tick column (or Space, in a Tick column): the row and the column
 
         // A list whose rows act on one click (RowClicked): the pointer is a
         // hand over them, and a double-click is a click and no more. Enter
@@ -445,8 +454,11 @@ namespace OpenGD77Companion
                 {
                     Pick(row, true);
                 }
-                // The second press of a double-click is not another click.
-                pressedRow = (e.Button == MouseButtons.Left && e.Clicks == 1) ? row : -1;
+                // The second press of a double-click is not another click;
+                // in a tick box it is: a box ticked and unticked quickly.
+                int column = ColumnAtX(e.X);
+                bool tick = column >= 0 && columns[column].Tick;
+                pressedRow = (e.Button == MouseButtons.Left && (e.Clicks == 1 || tick)) ? row : -1;
             }
         }
 
@@ -466,15 +478,24 @@ namespace OpenGD77Companion
                 return;
             }
             bool onHeader = ShowHeader && e.Y < HeaderHeight;
-            Cursor = (onHeader && EdgeAtX(e.X) >= 0) ? Cursors.VSplit
-                   : (OneClick && !onHeader && Enabled && RowAtY(e.Y) >= 0) ? Cursors.Hand : Cursors.Default;
             int heading = onHeader ? ColumnAtX(e.X) : -1;
+            bool sorts = heading >= 0 && heading < columns.Count && (columns[heading].Sortable || columns[heading].Tick);
+            bool onRow = !onHeader && Enabled && RowAtY(e.Y) >= 0;
+            int column = onRow ? ColumnAtX(e.X) : -1;
+            bool key = column >= 0 && columns[column].Button;
+            Cursor = (onHeader && EdgeAtX(e.X) >= 0) ? Cursors.VSplit
+                   : (sorts || key || (OneClick && onRow)) ? Cursors.Hand : Cursors.Default;
             if (heading != hoverHeading)
             {
                 hoverHeading = heading;
                 Invalidate();
             }
             UpdateHover(e.Location);
+        }
+
+        private bool Clickable(int heading)
+        {
+            return heading >= 0 && heading < columns.Count && (columns[heading].Sortable || columns[heading].Tick);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
@@ -486,7 +507,7 @@ namespace OpenGD77Companion
                 Capture = false;
                 return;
             }
-            if (pressedHeading >= 0 && ShowHeader && e.Y < HeaderHeight && ColumnAtX(e.X) == pressedHeading && columns[pressedHeading].Sortable)
+            if (pressedHeading >= 0 && ShowHeader && e.Y < HeaderHeight && ColumnAtX(e.X) == pressedHeading && Clickable(pressedHeading))
             {
                 HeadingClicked?.Invoke(pressedHeading);
             }
@@ -496,6 +517,12 @@ namespace OpenGD77Companion
             pressedRow = -1;
             if (row >= 0 && e.Button == MouseButtons.Left && !(ShowHeader && e.Y < HeaderHeight) && RowAtY(e.Y) == row)
             {
+                int column = ColumnAtX(e.X);
+                if (column >= 0 && columns[column].Button)
+                {
+                    CellClicked?.Invoke(row, column);
+                    return;
+                }
                 RowClicked?.Invoke(row);
             }
         }
@@ -524,7 +551,8 @@ namespace OpenGD77Companion
         {
             base.OnMouseDoubleClick(e);
             int row = RowAtY(e.Y);
-            if (e.Button == MouseButtons.Left && row >= 0 && !OneClick)
+            int column = ColumnAtX(e.X);
+            if (e.Button == MouseButtons.Left && row >= 0 && !OneClick && !(column >= 0 && columns[column].Button))
             {
                 RowActivated?.Invoke(row);
             }
@@ -565,28 +593,44 @@ namespace OpenGD77Companion
         private void UpdateHover(Point p)
         {
             bool inside = ClientRectangle.Contains(p) && p.X < ViewWidth;
-            SetHover(inside ? RowAtY(p.Y) : -1, inside ? ColumnAtX(p.X) : -1);
+            bool onHeader = inside && ShowHeader && p.Y < HeaderHeight;
+            SetHover(inside ? RowAtY(p.Y) : -1, inside ? ColumnAtX(p.X) : -1, onHeader);
         }
 
-        private void SetHover(int row, int column)
+        private void SetHover(int row, int column, bool onHeader = false)
         {
             if (row != hoverRow)
             {
                 hoverRow = row;
                 Invalidate();
             }
+            else if (column != hoverColumn && row >= 0 && (IsTick(column) || IsTick(hoverColumn)))
+            {
+                InvalidateRow(row); // the tick box's edge darkens under the pointer
+            }
             hoverColumn = column;
 
             // The tip: what the page says about the row, else the cell's own
             // words when they did not fit.
             string text = null;
-            if (row >= 0)
+            if (onHeader && column >= 0)
+            {
+                text = columns[column].HeadTip;
+            }
+            else if (row >= 0 && column >= 0 && columns[column].Button)
+            {
+                text = columns[column].Tip;
+            }
+            else if (row >= 0)
             {
                 text = (TipAt != null) ? TipAt(row) : null;
                 if (string.IsNullOrEmpty(text) && column >= 0 && CellAt != null && PaintRow == null)
                 {
                     Cell c = CellAt(row, column);
-                    if (!string.IsNullOrEmpty(c.Text) && Theme.Measure(c.Text, FontOf(c)).Width > widths[column] - Theme.S(12) * 2 - ((column == 0) ? FirstInset : 0))
+                    // A tag is as wide as its capitals and its plate, not as its words.
+                    int needs = string.IsNullOrEmpty(c.Text) ? 0
+                              : (c.Tag != Tone.None) ? Theme.TagWidth(c.Text) : Theme.Measure(c.Text, FontOf(c)).Width;
+                    if (needs > widths[column] - Theme.S(12) * 2 - ((column == 0) ? FirstInset : 0))
                     {
                         text = c.Text;
                     }
@@ -666,6 +710,14 @@ namespace OpenGD77Companion
                         e.Handled = true;
                     }
                     return;
+                case Keys.Space:
+                    int box = (selected >= 0) ? TickColumn : -1;
+                    if (box >= 0)
+                    {
+                        CellClicked?.Invoke(selected, box);
+                        e.Handled = true;
+                    }
+                    return;
                 case Keys.Delete:
                     if (selected >= 0 && RowDelete != null)
                     {
@@ -678,6 +730,17 @@ namespace OpenGD77Companion
             }
             Pick(Math.Max(0, Math.Min(rowCount - 1, to)), true);
             e.Handled = true;
+        }
+
+        private bool IsTick(int column)
+        {
+            return column >= 0 && column < columns.Count && columns[column].Tick;
+        }
+
+        // The first Tick column: -1 if none.
+        private int TickColumn
+        {
+            get { return columns.FindIndex(c => c.Tick); }
         }
 
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
@@ -734,13 +797,18 @@ namespace OpenGD77Companion
             {
                 PaintHeader(g, view);
             }
+            if (across.Visible && down.Visible)
+            {
+                // The square where the two bars meet is track too.
+                Theme.Fill(g, Theme.Hover, new Rectangle(down.Left, across.Top, down.Width, across.Height));
+            }
 
             // Where the keyboard is, once the keyboard is being used.
             if (Focused && ShowFocusCues && body > Theme.S(8) && view > Theme.S(8))
             {
                 Theme.Smooth(g);
                 float line = Theme.S(2f);
-                Theme.StrokeRound(g, Theme.Blue, new RectangleF(line / 2f, top + line / 2f, view - line, body - line), Theme.S(7f), line);
+                Theme.StrokeRound(g, Theme.Blue, new RectangleF(0, top, view, body), 0f, line);
             }
         }
 
@@ -784,7 +852,8 @@ namespace OpenGD77Companion
             bool under = row == hoverRow && Enabled;
             RowLook look = (LookAt != null) ? LookAt(row) : default(RowLook);
 
-            // The ground of the row: a rounded bar, a little in from the edges.
+            // The ground of the row, from edge to edge, the line under it, and
+            // at its left a bar that marks it.
             Color ground = Color.Empty;
             if (look.Tone != Tone.None)
             {
@@ -796,27 +865,25 @@ namespace OpenGD77Companion
             }
             else if (under)
             {
-                ground = (look.Tone != Tone.None) ? Theme.Mix(Theme.Soft(look.Tone), Theme.TextMuted, 0.08f) : Theme.Hover;
+                ground = (look.Tone != Tone.None) ? Theme.Mix(Theme.Soft(look.Tone), Theme.TextMuted, 0.10f) : Theme.Hover;
             }
             if (look.Flash > 0.01f)
             {
-                ground = Theme.Mix(ground.IsEmpty ? BackColor : ground, Theme.GreenSoft, Math.Min(1f, look.Flash));
+                ground = Theme.Mix(ground.IsEmpty ? BackColor : ground, Theme.LitSoft, Math.Min(1f, look.Flash));
             }
-            var bar = new RectangleF(r.X + Theme.S(2), r.Y + Theme.S(1), r.Width - Theme.S(4), r.Height - Theme.S(2));
+            int rule = Lines ? Theme.EdgeWidth : 0;
             if (!ground.IsEmpty)
             {
-                Theme.Smooth(g);
-                Theme.FillRound(g, ground, bar, Theme.S(7f));
+                Theme.Fill(g, ground, new Rectangle(r.X, r.Y, r.Width, r.Height - rule));
             }
-            else if (Lines)
+            if (Lines)
             {
-                Theme.Hairline(g, Theme.Line, r.X + Theme.S(12), r.Bottom - 1, r.Right - Theme.S(12));
+                Theme.Hairline(g, Theme.Line, r.X, r.Bottom - rule, r.Right);
             }
             if (picked || look.Tone != Tone.None)
             {
-                Theme.Smooth(g);
-                Color mark = (look.Tone != Tone.None) ? Theme.Strong(look.Tone) : Theme.Blue;
-                Theme.FillRound(g, mark, new RectangleF(bar.X + Theme.S(2), bar.Y + Theme.S(7), Theme.S(4f), bar.Height - Theme.S(14)), Theme.S(2f));
+                Color mark = (look.Tone != Tone.None) ? Theme.Strong(look.Tone) : Theme.MainKeyBottom;
+                Theme.Fill(g, mark, new Rectangle(r.X, r.Y, Theme.S(4), r.Height - rule));
             }
 
             if (PaintRow != null)
@@ -841,7 +908,13 @@ namespace OpenGD77Companion
                     // Clear of the bar that marks the row.
                     cell = new Rectangle(cell.X + FirstInset, cell.Y, cell.Width - FirstInset, cell.Height);
                 }
-                PaintCell(g, CellAt(row, i), cell, columns[i].Right);
+                Cell c = CellAt(row, i);
+                if (columns[i].Tick)
+                {
+                    DrawTickBox(g, cell, c.Ticked ? CheckState.Checked : CheckState.Unchecked, under && i == hoverColumn, Enabled);
+                    continue;
+                }
+                PaintCell(g, c, cell, columns[i].Right);
             }
         }
 
@@ -870,7 +943,7 @@ namespace OpenGD77Companion
             if (c.Bearing.HasValue)
             {
                 int side = Theme.S(16);
-                Icons.DrawBearing(g, c.Bearing.Value, new RectangleF(r.X, r.Y + (r.Height - side) / 2f, side, side), Enabled ? Theme.Blue : Theme.Disabled);
+                Icons.DrawBearing(g, c.Bearing.Value, new RectangleF(r.X, r.Y + (r.Height - side) / 2f, side, side), Enabled ? Theme.BlueInk : Theme.Disabled);
                 r = new Rectangle(r.X + side + Theme.S(7), r.Y, r.Width - side - Theme.S(7), r.Height);
             }
             if (r.Width <= 0 || string.IsNullOrEmpty(c.Text))
@@ -906,29 +979,74 @@ namespace OpenGD77Companion
             Theme.Draw(g, c.Text, font, r, ink, right ? (Theme.OneLine | TextFormatFlags.Right) : Theme.OneLine);
         }
 
+        // A square box with a hard edge, in the middle of where: empty, or lit
+        // as the radio's display is with a tick (all) or a bar (some) in it.
+        public static void DrawTickBox(Graphics g, Rectangle where, CheckState state, bool hover, bool enabled)
+        {
+            int side = Math.Min(Theme.S(22), Math.Min(where.Width, where.Height) - Theme.S(4));
+            if (side <= Theme.S(6))
+            {
+                return;
+            }
+            var box = new Rectangle(where.X + (where.Width - side) / 2, where.Y + (where.Height - side) / 2, side, side);
+            bool on = state != CheckState.Unchecked;
+            Color face = !enabled ? Theme.Surface : (on ? Theme.Lit : Color.White);
+            Color edge = !enabled ? Theme.Disabled : (on ? Theme.LitStrong : (hover ? Theme.Text : Theme.LineStrong));
+            Theme.Fill(g, edge, box);
+            int w = Theme.EdgeWidth * ((hover && enabled) ? 2 : 1);
+            Theme.Fill(g, face, new Rectangle(box.X + w, box.Y + w, box.Width - w * 2, box.Height - w * 2));
+            Color ink = enabled ? Theme.LitDark : Theme.Disabled;
+            if (state == CheckState.Checked)
+            {
+                Icons.Draw(g, Glyph.Check, new RectangleF(box.X, box.Y, box.Width, box.Height), ink, 3.2f);
+            }
+            else if (state == CheckState.Indeterminate)
+            {
+                int bar = Math.Max(2, Theme.S(3));
+                Theme.Fill(g, ink, new Rectangle(box.X + side / 4, box.Y + (side - bar) / 2, side - side / 2, bar));
+            }
+        }
+
+        // The strip of headings: small capitals, a line between each two, a
+        // hard line under all of it.
         private void PaintHeader(Graphics g, int view)
         {
-            using (var brush = new SolidBrush(BackColor))
-            {
-                g.FillRectangle(brush, 0, 0, ClientSize.Width, HeaderHeight);
-            }
+            int edge = Theme.EdgeWidth;
+            Theme.Fill(g, Theme.Legend, new Rectangle(0, 0, ClientSize.Width, HeaderHeight));
             g.SetClip(new Rectangle(0, 0, view, HeaderHeight));
             int pad = Theme.S(12);
             for (int i = 0; i < columns.Count; i++)
             {
                 ListColumn c = columns[i];
+                int left = lefts[i] - across.Value;
+                bool lifted = Enabled && (c.Sortable || c.Tick) && i == hoverHeading;
+                if (lifted)
+                {
+                    // A heading that sorts lifts under the pointer, as a key does.
+                    Theme.Fill(g, Theme.Surface, new Rectangle(left, 0, widths[i], HeaderHeight - edge));
+                }
+                if (i > 0)
+                {
+                    Theme.Upright(g, Theme.Mix(Theme.Legend, Theme.LineStrong, 0.55f), left, Theme.S(8), HeaderHeight - edge - Theme.S(8));
+                }
                 int inset = (i == 0) ? FirstInset : 0;
-                var r = new Rectangle(lefts[i] - across.Value + pad + inset, 0, widths[i] - pad * 2 - inset, HeaderHeight - 1);
+                if (c.Tick)
+                {
+                    DrawTickBox(g, new Rectangle(left + inset, 0, widths[i] - inset, HeaderHeight - edge),
+                        (HeadingTick != null) ? HeadingTick() : CheckState.Unchecked, lifted, Enabled && rowCount > 0);
+                    continue;
+                }
+                var r = new Rectangle(left + pad + inset, 0, widths[i] - pad * 2 - inset, HeaderHeight - edge);
                 if (r.Width <= 0)
                 {
                     continue;
                 }
                 bool sorted = i == SortColumn;
-                Color ink = !Enabled ? Theme.Disabled : ((sorted || (i == hoverHeading && c.Sortable)) ? Theme.Text : Theme.TextMuted);
+                Color ink = !Enabled ? Theme.Disabled : ((sorted || lifted) ? Theme.Text : Theme.TextSoft);
                 int arrow = sorted ? Theme.S(9) + Theme.S(6) : 0;
-                int words = Math.Min(Theme.Measure(c.Title, Theme.Label).Width, Math.Max(0, r.Width - arrow));
+                int words = Math.Min(Theme.LegendWidth(c.Title), Math.Max(0, r.Width - arrow));
                 int x = c.Right ? r.Right - words - arrow : r.X;
-                Theme.Draw(g, c.Title, Theme.Label, new Rectangle(x, r.Y, words, r.Height), ink);
+                Theme.DrawLegend(g, c.Title, new Rectangle(x, r.Y, words, r.Height), ink);
                 if (sorted)
                 {
                     // A small solid triangle: point down, the newest (or A) first.
@@ -937,14 +1055,14 @@ namespace OpenGD77Companion
                     PointF[] tri = SortDown
                         ? new[] { new PointF(ax, ay - s * 0.55f), new PointF(ax + s * 2, ay - s * 0.55f), new PointF(ax + s, ay + s * 0.75f) }
                         : new[] { new PointF(ax, ay + s * 0.55f), new PointF(ax + s * 2, ay + s * 0.55f), new PointF(ax + s, ay - s * 0.75f) };
-                    using (var brush = new SolidBrush(Enabled ? Theme.Blue : Theme.Disabled))
+                    using (var brush = new SolidBrush(Enabled ? Theme.Text : Theme.Disabled))
                     {
                         g.FillPolygon(brush, tri);
                     }
                 }
             }
             g.ResetClip();
-            Theme.Hairline(g, Theme.Line, Theme.S(8), HeaderHeight - 1, ClientSize.Width - Theme.S(8));
+            Theme.Hairline(g, Theme.LineStrong, 0, HeaderHeight - edge, ClientSize.Width);
         }
     }
 }

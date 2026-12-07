@@ -13,9 +13,15 @@
 // flag stands where the power setting was: blinking while the scan moves
 // through the channels, steady when it has stopped on one.
 //
-// At the right of the panel, beside the glass, is room for two columns of
+// At the right of the panel, beside the glass, is room for three columns of
 // keys (RadioKey.cs): channel up and channel down, then Scan, Nuisance and
-// Continue. The keys are controls of the band's; this only says where they go.
+// Continue, then the volume knob (VolumeKnob.cs) as tall as the first two of
+// those, over Listen, a key with a loudspeaker on it, beside Continue. The
+// keys and the knob are controls of the band's; this only says where they go.
+//
+// While the knob is turned, and a moment after, the row of the signal meter
+// shows the volume instead: VOL, a wedge of bars that grows to the right, and
+// the number, as a radio's display does while its volume knob is turned.
 //
 // The two flags on the glass, the mode and the power, are there to be clicked:
 // each click goes to the next mode (FM, FMN, DMR) or the radio's next power
@@ -40,19 +46,19 @@ namespace OpenGD77Companion
         private const int BarsToS9 = MeterMotion.BarsToS9;
 
         // The glass, lit from behind, and what is dark on it.
-        private static readonly Color Lit = Color.FromArgb(0xC3, 0xD9, 0x6C);
+        internal static readonly Color Lit = Color.FromArgb(0xC3, 0xD9, 0x6C);
         public static readonly Color Glow = Color.FromArgb(0xC3, 0xD9, 0x6C);   // the glass's light, for what is lit beside it: a key's lamp, the word SCANNING
         private static readonly Color LitTop = Color.FromArgb(0xD2, 0xE4, 0x84);
         private static readonly Color LitBottom = Color.FromArgb(0xB2, 0xCB, 0x58);
-        private static readonly Color Dark = Color.FromArgb(0x18, 0x26, 0x10);
+        internal static readonly Color Dark = Color.FromArgb(0x18, 0x26, 0x10);
         private static readonly Color PlateTop = Color.FromArgb(0x10, 0x1B, 0x2C);
         private static readonly Color PlateBottom = Color.FromArgb(0x08, 0x10, 0x1C);
         private static readonly Color PlateEdge = Color.FromArgb(0x2B, 0x40, 0x61);
         private static readonly Color Rim = Color.FromArgb(0x03, 0x07, 0x0D);
-        private static readonly Color GreenOn = Color.FromArgb(0x3D, 0xF0, 0x9A);
-        private static readonly Color GreenOff = Color.FromArgb(0x16, 0x3A, 0x2C);
-        private static readonly Color RedOn = Color.FromArgb(0xFF, 0x4B, 0x52);
-        private static readonly Color RedOff = Color.FromArgb(0x46, 0x1E, 0x24);
+        internal static readonly Color GreenOn = Color.FromArgb(0x3D, 0xF0, 0x9A);
+        internal static readonly Color GreenOff = Color.FromArgb(0x16, 0x3A, 0x2C);
+        internal static readonly Color RedOn = Color.FromArgb(0xFF, 0x4B, 0x52);
+        internal static readonly Color RedOff = Color.FromArgb(0x46, 0x1E, 0x24);
 
         private RadioStatus radio;
 
@@ -76,6 +82,14 @@ namespace OpenGD77Companion
         private bool blinkOn = true;
 
         private bool ScanMoving { get { return meter != null && meter.Scan == 1; } }
+
+        // Recording is switched on in the Audio page: a REC flag, left of the
+        // others, so that it is plain from every page.
+        public bool RecordOn;
+
+        // The volume, shown in the meter's row while the knob is turned.
+        private int volume;
+        private bool volumeShown;
 
         // ------------------------------------------------------------------
         // What it is told
@@ -102,6 +116,18 @@ namespace OpenGD77Companion
         }
 
         public bool HasMeter { get { return meter != null; } }
+
+        // The volume knob's value, and whether the meter's row shows it now.
+        // True when the picture has changed.
+        public bool ShowVolume(int value, bool shown)
+        {
+            bool changed = shown != volumeShown || (shown && value != volume);
+            volume = value;
+            volumeShown = shown;
+            return changed;
+        }
+
+        public bool VolumeShown { get { return volumeShown; } }
 
         // What the radio's scan is doing, for the keys beside the glass.
         public bool Scanning { get { return meter != null && meter.Scanning; } }
@@ -138,7 +164,7 @@ namespace OpenGD77Companion
         // whole number always, so that the dots are sharp. In a short window
         // a half is rounded down: at 125% three pixels a dot would make the
         // name taller than the frequency under it.
-        private static int Dot(bool compact)
+        internal static int Dot(bool compact)
         {
             return Math.Max(2, (int)(2f * Theme.Scale + (compact ? 0.01f : 0.5f)));
         }
@@ -151,14 +177,17 @@ namespace OpenGD77Companion
         private static int LampsWidth { get { return Theme.S(11) + Theme.S(6) + Theme.Measure("RX", Theme.Caps).Width; } }
 
         // The keys beside the glass. Three for the scan, one over the other,
-        // all as wide as the longest word on them needs; and at their left
-        // two for the channel, up over down.
-        public const int Keys = 5;
+        // all as wide as the longest word on them needs; at their left two
+        // for the channel, up over down; and at their right the volume knob,
+        // as tall as two of them, over the Listen key, in a column as wide as
+        // the knob is tall.
+        public const int Keys = 6;
         public const int ScanKeys = 3;
         public const int KeyUp = 3;
         public const int KeyDown = 4;
-        public static readonly string[] KeyWords = { "SCAN", "NUISANCE", "CONTINUE", "", "" };
-        public static readonly string[] KeyNames = { "Scan", "Nuisance", "Continue", "Channel up", "Channel down" };
+        public const int KeyListen = 5;
+        public static readonly string[] KeyWords = { "SCAN", "NUISANCE", "CONTINUE", "", "", "" };
+        public static readonly string[] KeyNames = { "Scan", "Nuisance", "Continue", "Channel up", "Channel down", "Listen" };
         public const string KeyWordScanning = "STOP";   // the first key's word while the radio scans
 
         // The keys' words: as large as three keys one over the other allow.
@@ -184,21 +213,55 @@ namespace OpenGD77Companion
             return Theme.S(compact ? 32 : 36);
         }
 
+        private static int PanelHeight(bool compact)
+        {
+            return Theme.S(compact ? 66 : 84);
+        }
+
+        private static int KeyGap(bool compact)
+        {
+            return Theme.S(compact ? 3 : 4);
+        }
+
+        // One scan key's height in a panel this tall.
+        private static int KeyHeight(int panelHeight, bool compact)
+        {
+            return (panelHeight - Theme.S(compact ? 4 : 5) * 2 - KeyGap(compact) * (ScanKeys - 1)) / ScanKeys;
+        }
+
+        // The knob's column: as wide as the knob is tall, which is two scan
+        // keys and the gap between them.
+        private static int KnobSide(int panelHeight, bool compact)
+        {
+            return KeyHeight(panelHeight, compact) * 2 + KeyGap(compact);
+        }
+
         // From the glass to the panel's right edge: a gap, the channel keys, a
-        // gap, the scan keys, a margin.
+        // gap, the scan keys, a gap, the knob over Listen, a margin.
         private static int RightOfGlass(bool compact)
         {
-            return Theme.S(10) + StepKeysWidth(compact) + Theme.S(6) + KeysWidth(compact) + Theme.S(9);
+            return Theme.S(10) + StepKeysWidth(compact) + Theme.S(6) + KeysWidth(compact) + Theme.S(6) + KnobSide(PanelHeight(compact), compact) + Theme.S(9);
+        }
+
+        // Where the volume knob goes in a panel drawn in box: over the Listen key.
+        public Rectangle KnobBox(Rectangle box, bool compact)
+        {
+            int side = KnobSide(box.Height, compact);
+            int all = KeyHeight(box.Height, compact) * ScanKeys + KeyGap(compact) * (ScanKeys - 1);
+            int top = box.Y + (box.Height - all) / 2;
+            return new Rectangle(box.Right - Theme.S(9) - side, top, side, side);
         }
 
         // Where the keys go in a panel drawn in box: the three scan keys
-        // first, then channel up and channel down.
+        // first, then channel up and channel down, then Listen under the knob.
         public Rectangle[] KeyBoxes(Rectangle box, bool compact)
         {
-            int gap = Theme.S(compact ? 3 : 4);
-            int height = (box.Height - Theme.S(compact ? 4 : 5) * 2 - gap * (ScanKeys - 1)) / ScanKeys;
+            int gap = KeyGap(compact);
+            int height = KeyHeight(box.Height, compact);
             int width = KeysWidth(compact);
-            int left = box.Right - Theme.S(9) - width;
+            int listenWidth = KnobSide(box.Height, compact);
+            int listenLeft = box.Right - Theme.S(9) - listenWidth;
+            int left = listenLeft - Theme.S(6) - width;
             int all = height * ScanKeys + gap * (ScanKeys - 1);
             int top = box.Y + (box.Height - all) / 2;
             var boxes = new Rectangle[Keys];
@@ -213,6 +276,7 @@ namespace OpenGD77Companion
             int upper = (all - gap) / 2;
             boxes[KeyUp] = new Rectangle(stepLeft, top, stepWidth, upper);
             boxes[KeyDown] = new Rectangle(stepLeft, top + upper + gap, stepWidth, all - upper - gap);
+            boxes[KeyListen] = new Rectangle(listenLeft, top + (height + gap) * (ScanKeys - 1), listenWidth, all - (height + gap) * (ScanKeys - 1));
             return boxes;
         }
 
@@ -280,7 +344,7 @@ namespace OpenGD77Companion
             // The glass holds a name of sixteen characters beside the two flags.
             int flags = FlagWidth(true) + FlagWidth(false) + Theme.S(4) * 2;
             int glass = Theme.S(9) * 2 + NameWidth(16, compact) + Theme.S(6) + Math.Max(Theme.S(82), flags);
-            return new Size(Theme.S(13) + LampsWidth + Theme.S(12) + glass + RightOfGlass(compact), Theme.S(compact ? 66 : 84));
+            return new Size(Theme.S(13) + LampsWidth + Theme.S(12) + glass + RightOfGlass(compact), PanelHeight(compact));
         }
 
         // The narrowest it is still worth drawing at: the name cut to ten characters.
@@ -322,7 +386,7 @@ namespace OpenGD77Companion
 
         // The panel the lights and the glass are set in: a little darker than
         // the band, with an edge that catches the light.
-        private static void PaintPlate(Graphics g, Rectangle box)
+        internal static void PaintPlate(Graphics g, Rectangle box)
         {
             Theme.Smooth(g);
             float radius = Theme.S(11f);
@@ -346,9 +410,32 @@ namespace OpenGD77Companion
             PaintLamp(g, x + r, middle + step / 2f, r, tx, RedOn, RedOff, "TX");
         }
 
+        // The REC flag, on this glass and on the Audio deck's: the display's
+        // dark, a round dot and REC in its light, as a recorder's display has.
+        internal static int RecFlagWidth
+        {
+            get { return Theme.S(7) + Theme.S(4) + Theme.Measure("REC", Theme.Caps).Width + Theme.S(6) * 2; }
+        }
+
+        internal static void PaintRecFlag(Graphics g, Rectangle box)
+        {
+            Theme.Smooth(g);
+            using (GraphicsPath path = Theme.RoundPath(box, Theme.S(3f)))
+            using (var full = new SolidBrush(Dark))
+            {
+                g.FillPath(full, path);
+            }
+            float d = Theme.S(7f);
+            int word = Theme.Measure("REC", Theme.Caps).Width;
+            float x = box.X + (box.Width - (d + Theme.S(4) + word)) / 2f;
+            Theme.FillCircle(g, Lit, x + d / 2f, box.Y + box.Height / 2f, d / 2f);
+            int left = (int)Math.Round(x + d + Theme.S(4));
+            Theme.Draw(g, "REC", Theme.Caps, new Rectangle(left, box.Y, word + Theme.S(2), box.Height), Lit);
+        }
+
         // One light: a dark lens when off; lit, bright in the middle with a
         // glow around it.
-        private static void PaintLamp(Graphics g, float cx, float cy, float r, bool on, Color lit, Color unlit, string word)
+        internal static void PaintLamp(Graphics g, float cx, float cy, float r, bool on, Color lit, Color unlit, string word)
         {
             Theme.Smooth(g);
             if (on)
@@ -377,7 +464,7 @@ namespace OpenGD77Companion
 
         // The glass: lit evenly from behind, a little shadow under its upper
         // and left edges, where it sits lower than the panel.
-        private static void PaintGlass(Graphics g, Rectangle glass)
+        internal static void PaintGlass(Graphics g, Rectangle glass)
         {
             Theme.Smooth(g);
             float radius = Theme.S(5f);
@@ -436,7 +523,7 @@ namespace OpenGD77Companion
             int right = row.Right;
             bool scanning = meter != null && meter.Scanning;
             string power = (meter != null) ? (meter.HasPower ? meter.PowerNumber + meter.PowerUnit : "+W-") : "";
-            string[] flags = { scanning ? "SCAN" : power, radio.ModeText };
+            string[] flags = { scanning ? "SCAN" : power, radio.ModeText, RecordOn ? "REC" : "" };
             for (int i = 0; i < flags.Length; i++)
             {
                 string flag = flags[i];
@@ -445,12 +532,18 @@ namespace OpenGD77Companion
                     continue;
                 }
                 bool unlit = i == 0 && scanning && !blinkOn;
-                int width = Math.Max(FlagWidth(i == 0), Theme.Measure(flag, Theme.Caps).Width + Theme.S(5) * 2);
+                int width = (i == 2) ? RecFlagWidth : Math.Max(FlagWidth(i == 0), Theme.Measure(flag, Theme.Caps).Width + Theme.S(5) * 2);
                 int height = Math.Min(row.Height, Theme.Caps.Height + Theme.S(2));
                 var box = new Rectangle(right - width, row.Y + (row.Height - height) / 2, width, height);
                 if (box.X < row.X + NameWidth(6, compact))
                 {
                     break;
+                }
+                if (i == 2)
+                {
+                    PaintRecFlag(g, box);
+                    right = box.X - Theme.S(4);
+                    continue;
                 }
 
                 // The two that are clicked: where they are, and the one under
@@ -499,7 +592,7 @@ namespace OpenGD77Companion
             PaintDots(g, ink, name, row.X, row.Y, Math.Min(16, room), Dot(compact));
         }
 
-        private static void PaintDots(Graphics g, Brush ink, string text, int x, int y, int characters, int pitch)
+        internal static void PaintDots(Graphics g, Brush ink, string text, int x, int y, int characters, int pitch)
         {
             int side = (pitch >= 3) ? pitch - 1 : pitch; // a gap between the dots once there is a pixel to spare
             SmoothingMode smoothing = g.SmoothingMode;
@@ -603,18 +696,18 @@ namespace OpenGD77Companion
 
         private static float PointStep(float h) { return h * 0.26f; }
 
-        private static float NumberWidth(string text, float h)
+        internal static float NumberWidth(string text, float h)
         {
             float w = 0f;
             foreach (char c in text)
             {
-                w += (c == '.') ? PointStep(h) : FigureStep(h);
+                w += (c == '.' || c == ':') ? PointStep(h) : FigureStep(h);
             }
             return (text.Length > 0) ? w - (FigureStep(h) - FigureWidth(h)) : 0f;
         }
 
         // Returns where the next figure would start.
-        private static float PaintNumber(Graphics g, Brush ink, Brush ghost, string text, float x, float y, float h)
+        internal static float PaintNumber(Graphics g, Brush ink, Brush ghost, string text, float x, float y, float h)
         {
             foreach (char c in text)
             {
@@ -622,6 +715,14 @@ namespace OpenGD77Companion
                 {
                     float side = h * 0.13f;
                     g.FillRectangle(ink, x - h * 0.03f, y + h - side, side, side);
+                    x += PointStep(h);
+                }
+                else if (c == ':')
+                {
+                    // Two dots, a third of the way down and two thirds.
+                    float side = h * 0.13f;
+                    g.FillRectangle(ink, x - h * 0.03f, y + h * 0.30f - side / 2f, side, side);
+                    g.FillRectangle(ink, x - h * 0.03f, y + h * 0.70f - side / 2f, side, side);
                     x += PointStep(h);
                 }
                 else
@@ -699,6 +800,11 @@ namespace OpenGD77Companion
             bool tx = meter != null && meter.Transmitting;
             int words = Theme.Caps.Height;
             int wordTop = row.Bottom - words + Theme.S(2);
+            if (volumeShown)
+            {
+                PaintVolume(g, ink, ghost, row, wordTop);
+                return;
+            }
             if (!radio.KnowsMeter)
             {
                 // Firmware from before the lights and the meter. Said here, where
@@ -732,6 +838,39 @@ namespace OpenGD77Companion
                 float height = (i < BarsToS9) ? row.Height * 0.58f : row.Height;
                 bool on = meter != null && (i < bars || (peak > bars && i == peak - 1));
                 g.FillRectangle(on ? ink : ghost, left + i * step, row.Bottom - height, width, height);
+            }
+            g.SmoothingMode = smoothing;
+        }
+
+        // The volume in the meter's row, while the knob is turned: VOL, the
+        // same thirty bars rising from short at the left to full at the
+        // right, three lit for each step, and the number (OFF at nought).
+        private void PaintVolume(Graphics g, Brush ink, Brush ghost, Rectangle row, int wordTop)
+        {
+            int words = Theme.Caps.Height;
+            int labelWidth = Theme.Measure("VOL", Theme.Caps).Width;
+            Theme.Draw(g, "VOL", Theme.Caps, new Rectangle(row.X, wordTop, labelWidth + Theme.S(2), words), Dark);
+
+            int most = SoundShaper.VolumeMax;
+            int numberWidth = Theme.Measure("OFF", Theme.Caps).Width;
+            string number = (volume <= 0) ? "OFF" : volume.ToString(CultureInfo.InvariantCulture);
+            Theme.DrawRight(g, number, Theme.Caps, new Rectangle(row.Right - numberWidth - Theme.S(2), wordTop, numberWidth + Theme.S(2), words), Dark);
+
+            float left = row.X + labelWidth + Theme.S(6);
+            float right = row.Right - numberWidth - Theme.S(7);
+            float step = (right - left) / Bars;
+            if (step < Theme.S(3f))
+            {
+                return;
+            }
+            float width = Math.Max(Theme.S(1.5f), step - Math.Max(1.5f, Theme.S(1.8f)));
+            int bars = (int)Math.Round((double)Bars * Math.Max(0, Math.Min(most, volume)) / most);
+            SmoothingMode smoothing = g.SmoothingMode;
+            Theme.Smooth(g);
+            for (int i = 0; i < Bars; i++)
+            {
+                float height = row.Height * (0.25f + 0.75f * i / (Bars - 1));
+                g.FillRectangle(i < bars ? ink : ghost, left + i * step, row.Bottom - height, width, height);
             }
             g.SmoothingMode = smoothing;
         }

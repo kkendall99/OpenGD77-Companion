@@ -16,6 +16,11 @@
 // channel, and to start, stop or move on its scan (README 4.2). The radio
 // keeps one of the companion's messages at a time, so they go one by one: the
 // next when the last has been answered, and never two within ControlGapMs.
+//
+// And it keeps the radio sending what it plays, or not, as Listen() was last
+// told (4.7): the radio says in every INFO whether it does, and stops by
+// itself whenever its session with the companion ends, so it is asked again
+// whenever the two differ. The frames of sound go to SoundReceived as they come.
 
 using System;
 using System.Collections.Generic;
@@ -39,6 +44,7 @@ namespace OpenGD77Companion.Core
             Select,
             Scan,
             Set,
+            Sound,
         }
 
         // ZONES, CHANNELS, SELECT, SCAN, or one of MODE, POWER, SQUELCH and
@@ -77,9 +83,12 @@ namespace OpenGD77Companion.Core
         public const int ControlGapMs = 100;          // between two messages to the radio: it keeps one at a time
         public const int AnswerTimeoutMs = 3000;      // for SELECT's answer, or the next line of a list
         public const int RequestTries = 3;
+        public const int ListenAskGapMs = 2000;       // before AUDIO is asked again for the same thing
+        public const int ListenTries = 3;             // AUDIO given up unanswered this many times over: not asked again by itself
         public const string Hello = "HELLO v=1";
         public const string Bye = "BYE";
         public const string FirmwareNeeded = "KD7YCX Edition v1.2 or later";
+        public const string FirmwareForSound = "KD7YCX Edition v1.3 or later"; // the first with the radio's sound (link version 6)
 
         // The status line on a DMR channel. The window knows it by this text:
         // connected, and still something to say.
@@ -134,6 +143,12 @@ namespace OpenGD77Companion.Core
         private long lastControlAt = long.MinValue / 2;
         private readonly List<RadioZone> zonesSoFar = new List<RadioZone>();
         private readonly List<RadioChannel> channelsSoFar = new List<RadioChannel>();
+        private bool listenWanted;
+        private bool listenAsking;        // an AUDIO request is waiting to go or for its answer
+        private int listenUnanswered;     // AUDIO requests given up since the last answer
+        private bool listenAskedFor;      // what the last one asked
+        private long lastListenAskAt = long.MinValue / 2;
+        private bool strangeSoundSaid;
 
         public Connection(IPortSystem ports, IClock clock)
         {
@@ -155,6 +170,17 @@ namespace OpenGD77Companion.Core
         public long PacketsReceived { get; private set; }
         public long FramesSent { get; private set; }
         public int Waiting { get { return sendQueue.Count + ((sending != null) ? 1 : 0); } }
+
+        // What Listen() was last told.
+        public bool Listening { get { return listenWanted; } }
+
+        // Why the radio would not send its sound when asked, in its words;
+        // null when it has not refused. Asked again when Listen() is called
+        // again, and at the next connection.
+        public string ListenRefusal { get; private set; }
+
+        // Frames of sound from the radio since the program started.
+        public long SoundFrames { get; private set; }
 
         // A packet the radio heard: the frame, and its bytes as they came.
         public event Action<Ax25Frame, byte[]> PacketReceived;
@@ -186,6 +212,21 @@ namespace OpenGD77Companion.Core
         // and so on), what was asked for, then "ok" or why not. One that gave
         // way to a later one of its kind before it was sent is not reported.
         public event Action<string, string, string> SetFinished;
+
+        // A frame of what the radio is playing: fifty a second while it plays
+        // and Listen(true) stands.
+        public event Action<SoundFrame> SoundReceived;
+
+        // Whether the radio is to send what it plays, FM or DMR, to this PC.
+        // It may be told before the radio is found, and stands until told
+        // otherwise: a radio whose firmware can (RadioStatus.KnowsSound) is
+        // asked when it is connected, and again whenever it has stopped.
+        public void Listen(bool on)
+        {
+            listenWanted = on;
+            ListenRefusal = null;
+            listenUnanswered = 0;
+        }
 
         // Asks for the radio's zones; ZonesListed answers. False when not
         // connected, or the radio's firmware cannot list them.
@@ -602,6 +643,11 @@ namespace OpenGD77Companion.Core
             lastPortCheckAt = now;
             lastControlAt = now; // the HELLO that was just answered
             Meter = null;
+            listenAsking = false;
+            listenUnanswered = 0;
+            lastListenAskAt = long.MinValue / 2;
+            ListenRefusal = null;
+            strangeSoundSaid = false;
             Say("Connected on " + PortName + ". " + status.Text);
             UpdateRadio(status);
         }
@@ -657,6 +703,20 @@ namespace OpenGD77Companion.Core
                 else
                 {
                     Say("A packet from the radio that is not AX.25 (" + f.Data.Length + " bytes).");
+                }
+            }
+            else if (f.IsSound)
+            {
+                SoundFrame sound = SoundFrame.Parse(f.Data);
+                if (sound != null)
+                {
+                    SoundFrames++;
+                    SoundReceived?.Invoke(sound);
+                }
+                else if (!strangeSoundSaid)
+                {
+                    strangeSoundSaid = true; // once: there would be fifty a second
+                    Say("Sound from the radio in a form this program does not know (" + f.Data.Length + " bytes): it is not played.");
                 }
             }
             else if (f.IsCompanionMessage)
@@ -785,6 +845,7 @@ namespace OpenGD77Companion.Core
                 Finish("no answer from the radio");
             }
 
+            TickListen(now);
             TickRequests(now);
             if (step != Step.Connected)
             {
@@ -800,6 +861,37 @@ namespace OpenGD77Companion.Core
                 {
                     FramesSent++;
                 }
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // The radio's sound
+
+        // The radio says in every INFO whether it sends its sound (au). When
+        // that is not what is wanted, it is asked: at once when what is wanted
+        // has changed, otherwise not more often than ListenAskGapMs, which is
+        // also what the INFO after an answer needs to arrive. The radio stops
+        // sending whenever its session with the companion ends (BYE, the CPS,
+        // 35 seconds without HELLO), so this is also what starts it again.
+        private void TickListen(long now)
+        {
+            if (Radio == null || !Radio.KnowsSound || Radio.Sound < 0 || Radio.SendsSound == listenWanted)
+            {
+                return;
+            }
+            if (listenAsking || ListenRefusal != null)
+            {
+                return;
+            }
+            if (listenAskedFor == listenWanted && now - lastListenAskAt < ListenAskGapMs)
+            {
+                return;
+            }
+            if (Ask(new Request { Kind = RequestKind.Sound, What = listenWanted ? "on" : "off", Text = "AUDIO " + (listenWanted ? "on" : "off") }))
+            {
+                listenAsking = true;
+                listenAskedFor = listenWanted;
+                lastListenAskAt = now;
             }
         }
 
@@ -926,6 +1018,28 @@ namespace OpenGD77Companion.Core
                 Say((result == "ok") ? "The radio did as asked: " + r.Text + "." : "The radio refused " + r.Text + ": " + result + ".");
                 SetFinished?.Invoke(r.What, r.Value, result);
             }
+            else if (r.Kind == RequestKind.Sound && text.StartsWith("AUDIO ", StringComparison.Ordinal))
+            {
+                string result = text.Substring(6);
+                if (result.StartsWith("no ", StringComparison.Ordinal))
+                {
+                    result = result.Substring(3);
+                }
+                asking = null;
+                listenAsking = false;
+                listenUnanswered = 0;
+                lastListenAskAt = now;
+                if (result == "ok")
+                {
+                    Say((r.What == "on") ? "The radio sends what it plays to this PC." : "The radio has stopped sending what it plays.");
+                }
+                else
+                {
+                    // Not asked again until Listen() is, or the next connection.
+                    Say("The radio refused " + r.Text + ": " + result + ".");
+                    ListenRefusal = result;
+                }
+            }
         }
 
         private void Fail(Request r, string why)
@@ -943,6 +1057,20 @@ namespace OpenGD77Companion.Core
                     break;
                 case RequestKind.Set:
                     SetFinished?.Invoke(r.What, r.Value, why);
+                    break;
+                case RequestKind.Sound:
+                    // Nobody waits for it: asked again while the radio's INFO
+                    // says other than what is wanted. Not for ever: a radio
+                    // that says it knows AUDIO and never answers it (none is
+                    // known) would have three lines written to Details every
+                    // eleven seconds.
+                    listenAsking = false;
+                    lastListenAskAt = clock.NowMs;
+                    if (State == LinkPhase.Connected && ++listenUnanswered >= ListenTries)
+                    {
+                        Say("The radio does not answer " + r.Text + ": not asked again until Listen is pressed again.");
+                        ListenRefusal = "no answer";
+                    }
                     break;
                 default:
                     SelectDone(r, why);

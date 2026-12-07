@@ -5,7 +5,8 @@
 // names it, which answers the way the firmware's link does
 // (docs/development.md, section 4) - the radio-information read,
 // HELLO with INFO, the zones and channels, SELECT, TX for a packet handed
-// over, and STAT for its lights and signal meter - and "hears" whatever
+// over, STAT for its lights and signal meter, and AUDIO with frames of a
+// tone while somebody is said to be talking - and "hears" whatever
 // packets the preview tells it to. Nothing here is
 // the firmware's own code: the tests (companion/test) are what check the
 // program against that. This only gives the window something to show.
@@ -65,7 +66,12 @@ namespace OpenGD77Companion.Preview
         public const int Floor = -119;                          // what its meter reads with nobody on the frequency
 
         public Pretend State = Pretend.Working;
-        public int LinkVersion = 5;                             // 4: firmware that does not set its channel for the PC; 3: nor scans for it; 2: from before the lights and the meter
+        public int LinkVersion = 6;                             // 5: firmware that does not send its sound; 4: nor sets its channel for the PC; 3: nor scans for it; 2: from before the lights and the meter
+        public bool Talking;                                    // somebody is on the frequency: a radio asked for its sound sends it
+        private bool sound;                                     // AUDIO on has been asked
+        private long soundSentMs;                               // the sound sent so far, as time on the radio's clock
+        private int soundNumber;
+        private long soundSample;
         public string SignalOn;                                 // the name of a channel with somebody on it: a scan stops there
         public int PowerMilliwatts = 25000;
         public bool MenuOpen;                                   // SELECT is refused: "menu open"
@@ -150,6 +156,7 @@ namespace OpenGD77Companion.Preview
                     throw new FileNotFoundException("The port '" + portName + "' does not exist.");
                 }
                 open = true;
+                sound = false;
                 inbox.Clear();
                 later.Clear();
                 reader.Reset();
@@ -208,6 +215,7 @@ namespace OpenGD77Companion.Preview
                 Check();
                 long now = watch.ElapsedMilliseconds;
                 StepScan(now);
+                StepSound(now);
                 for (int i = 0; i < later.Count; i++)
                 {
                     if (later[i].Key <= now)
@@ -229,6 +237,31 @@ namespace OpenGD77Companion.Preview
             if (!open || State == Pretend.Unplugged)
             {
                 throw new IOException("The device does not recognize the command.");
+            }
+        }
+
+        // A frame of sound for every 20 ms that somebody talks while the PC
+        // listens: a tone, as the firmware would send it (KISS command 7).
+        private void StepSound(long now)
+        {
+            if (!sound || !Talking || LinkVersion < 6)
+            {
+                soundSentMs = now;
+                return;
+            }
+            soundSentMs = Math.Max(soundSentMs, now - 200);
+            bool dmr = ModeNow == "DMR";
+            while (soundSentMs + SoundFrame.Ms <= now)
+            {
+                soundSentMs += SoundFrame.Ms;
+                var data = new byte[SoundFrame.HeaderSize + SoundFrame.Samples];
+                data[0] = (byte)soundNumber++;
+                data[1] = (byte)(dmr ? SoundSource.Dmr : SoundSource.Fm);
+                for (int i = 0; i < SoundFrame.Samples; i++, soundSample++)
+                {
+                    data[SoundFrame.HeaderSize + i] = MuLaw.Encode((int)(6000.0 * Math.Sin(2.0 * Math.PI * 600.0 * soundSample / SoundFrame.Rate)));
+                }
+                inbox.AddRange(Kiss.Encode(Kiss.CommandSound, data));
             }
         }
 
@@ -291,11 +324,12 @@ namespace OpenGD77Companion.Preview
             bool vfo = vfoHz > 0;
             string mode = ModeNow;
             string said = (mode == "DMR") ? "DMR" : (LinkVersion < 4) ? "FM" : (mode == "FMN") ? "FM bw=12.5" : "FM bw=25";
-            return "INFO v=" + LinkVersion.ToString(CultureInfo.InvariantCulture) + " fw=1.2 call=" + Call + " ssid=" + Ssid.ToString(CultureInfo.InvariantCulture) +
+            return "INFO v=" + LinkVersion.ToString(CultureInfo.InvariantCulture) + " fw=" + ((LinkVersion >= 6) ? "1.3" : "1.2") + " call=" + Call + " ssid=" + Ssid.ToString(CultureInfo.InvariantCulture) +
                    " path=WIDE1-1,WIDE2-1 freq=" + (vfo ? vfoHz : c.Rx).ToString(CultureInfo.InvariantCulture) + " mode=" + said +
                    " heard=" + heard.ToString(CultureInfo.InvariantCulture) + " good=" + good.ToString(CultureInfo.InvariantCulture) + " lost=0" +
                    " zone=" + (vfo ? -1 : zone).ToString(CultureInfo.InvariantCulture) + " ch=" + (vfo ? 0 : c.Number).ToString(CultureInfo.InvariantCulture) +
                    ((LinkVersion >= 5 && mode != "DMR") ? " sq=" + squelch.ToString(CultureInfo.InvariantCulture) : "") +
+                   ((LinkVersion >= 6) ? " au=" + (sound ? "1" : "0") : "") +
                    " lat=33.448400 lon=-112.074000 name=" + (vfo ? "VFO A" : c.Name);
         }
 
@@ -365,6 +399,23 @@ namespace OpenGD77Companion.Preview
             {
                 Say(Info());
                 SayLights(0);
+            }
+            else if (text == "BYE")
+            {
+                sound = false;
+            }
+            else if (text.StartsWith("AUDIO", StringComparison.Ordinal) && LinkVersion >= 6)
+            {
+                if (text == "AUDIO on" || text == "AUDIO off")
+                {
+                    sound = text == "AUDIO on";
+                    Say("AUDIO ok");
+                    Say(Info());
+                }
+                else
+                {
+                    Say("AUDIO no bad request");
+                }
             }
             else if (text == "ZONES")
             {

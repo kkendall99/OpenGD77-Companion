@@ -1,25 +1,112 @@
 # OpenGD77 Companion
 
-A Windows program for APRS with an OpenGD77 radio, over the radio's USB cable. The radio does the radio work: it hears and decodes the packets, and transmits. The program gives it a big screen and a keyboard:
-
-- **Heard**: every station the radio hears, with how far away it is and in which direction.
-- **Messages**: APRS messages to and from other stations, set out like a phone's text messages, with a search.
-- **Packets**: every packet, as it was heard.
-- **Channel**: the radio's zones and channels; one click puts the radio on a channel. A frequency, the mode (FM, FMN or DMR) and the squelch can be set from here too.
-- **The radio's display** at the top of the window: the channel and frequency, a green light while receiving and a red one while transmitting, the signal meter, and Scan, Nuisance and Continue keys.
-- Lists can be saved as CSV files for Excel.
+A Windows program for APRS with an OpenGD77 radio, over the radio's USB cable. The radio does the radio work: it hears and decodes the packets, and transmits. The program gives it a big screen and a keyboard. It can also play what the radio hears on the PC's speakers, record it, and work the radio's channels and scan from the PC.
 
 For now it works with one radio: the **TYT MD-9600** running the [KD7YCX Edition firmware](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX). More OpenGD77 radios are meant to follow.
+
+![The Heard page: every station the radio hears, with how far away it is and in which direction](docs/screenshots/heard.png)
+
+*The pictures on this page show the program with made-up sample stations.*
+
+- [What it does](#what-it-does)
+- [What you need](#what-you-need)
+- [Installing](#installing)
+- [Using it](#using-it)
+- [Building it yourself](#building-it-yourself)
+- [Licence and credits](#licence-and-credits)
+
+## What it does
+
+### The radio's display
+
+Across the top of the window is a copy of the radio's display. It shows what the radio is doing, and its keys work the radio.
+
+![The radio's display while receiving](docs/screenshots/display-receiving.png)
+
+- **The channel and the frequency**, with the mode (FM, FMN or DMR) and the power setting.
+- **RX and TX lights**: green while the radio receives, red while it transmits.
+- **The signal meter.** While the radio transmits, it shows the power instead.
+- **Click the mode** (FM) to go to the next one. **Click the power** (25W) to go to the radio's next power setting.
+- **The up and down keys** go to the channel before or after, in the zone picked on the Channel page.
+- **SCAN** starts the radio's own scan, and stops it. **NUISANCE** takes the channel it stopped on out of the scan. **CONTINUE** goes on scanning and leaves the channel in.
+- **The loudspeaker key** (Listen) plays what the radio hears on the PC. The **knob** over it is the volume: drag it up or down, or turn the mouse wheel over it.
+
+| Transmitting | Scanning, stopped on a channel | Listening on the PC |
+|---|---|---|
+| ![Transmitting: the red TX light and the power](docs/screenshots/display-transmitting.png) | ![Scanning: SCAN on the display and the STOP key lit](docs/screenshots/display-scanning.png) | ![Listening: the loudspeaker key and the knob lit](docs/screenshots/display-listening.png) |
+
+### Heard
+
+Every station the radio hears, newest at the top, with how far away it is and in which direction (picture at the top of this page).
+
+- Click a column's heading to sort by it. Type in the search box to find a station or a word.
+- A message for you is marked in orange.
+- **Double-click a station** to see everything it sent: where it was, how fast it moved, its messages and its weather. **Send it a message** starts a conversation with it.
+- **Save as CSV** saves the list for Excel.
+
+![A station's window: everything it sent](docs/screenshots/station.png)
+
+### Messages
+
+APRS messages to and from other stations, set out like a phone's text messages.
+
+![The Messages page: a conversation with another station](docs/screenshots/messages.png)
+
+- **New message**, then the station's callsign and the message. Under each message you sent it says whether it was **Delivered**.
+- A message nobody answers is sent again a few times. **Stop trying** under it stops that.
+- When a message for you comes in, the program plays a sound and its button on the taskbar flashes. Both can be switched off on the Settings page.
+- **Search**: each word typed is looked for in the callsigns and the messages, in any order, and marked in yellow.
+- **Delete conversation** takes a conversation away (it asks first).
+
+### Packets
+
+Every packet the radio heard, as it was heard: when, from whom, through which digipeater, what kind and what it said. It has a search box and **Save as CSV** too.
+
+![The Packets page](docs/screenshots/packets.png)
+
+### Channel
+
+The radio's zones and channels, and the radio set by hand.
+
+![The Channel page: the zones on the left, their channels on the right, and the frequency, mode and squelch at the top](docs/screenshots/channel.png)
+
+- Pick a zone on the left. **One click on a channel** puts the radio on it. The channel it is on is marked **ON NOW**.
+- **Frequency**: type one (for example 446.000) and press **Tune**. The radio goes to it on its VFO, simplex.
+- **Mode**: FM, FMN (narrow, 12.5 kHz) or DMR.
+- **Squelch**: slide it.
+
+Nothing here changes the channels saved in the radio.
+
+### Audio
+
+Records what the radio hears, every time the squelch opens, and plays it back.
+
+![The Audio page: a recording playing, and the list of recordings](docs/screenshots/audio.png)
+
+- Press **REC**. While recording is on, the key is red and a **● REC** flag shows on the radio's display at the top, so you can see it from every page.
+- **The list** shows when each recording was made, the channel, the frequency, the mode and how long it is. Click a heading to sort by it.
+- **Play**: double-click a recording, or use the keys on the deck: back to the one before, play or pause, on to the one after. When one ends, the next one plays. The knob on the deck is the volume for playing.
+- **Channel**: show only one channel's recordings, or All. Recordings made on the VFO are under DMR, VHF and UHF.
+- Each row has a **Download** key, to save that recording where you like, and a **Delete** key.
+- **Tick boxes** to delete many at once: the box in the heading ticks them all, then **Delete selected**.
+- **Leave out APRS packets** skips the short bursts of a packet. **Shortest to keep** skips anything shorter. **Keep recordings for** deletes old ones by itself (one month to begin with).
+- The recordings are ordinary sound files (WAV) that any PC can play. **Open the folder** shows them.
+
+### Settings and Details
+
+**Settings**: miles or kilometres, the sound when a message arrives, the radio's sound on the PC (the same Listen switch and volume, and **Soften FM sound**), where this station is for distances, and where the program keeps what it saves.
+
+**Details**: what the program found when it looked for the radio, and what has happened since. **Copy everything** puts it on the clipboard, to paste into an e-mail when asking for help.
 
 ## What you need
 
 - A PC with **Windows 10** (version 1903 or later) or **Windows 11**. Nothing else to install.
-- A **TYT MD-9600** with the **KD7YCX Edition firmware, version 1.2 or later**: that is the version with the USB link this program talks to. Get it from the [firmware's releases](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX/releases).
+- A **TYT MD-9600** with the **KD7YCX Edition firmware, version 1.3 or later**. Get it from the [firmware's releases](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX/releases). Version 1.2 works too, but without the sound: Listen and the Audio page need 1.3.
 - The radio's **USB cable**, and the **OpenGD77 driver** that the OpenGD77 CPS installs. If you have flashed the firmware from this PC, you already have it.
 
 ## Installing
 
-1. Open the [latest release](https://github.com/kkendall99/OpenGD77-Companion/releases/latest) and click **OpenGD77-Companion-v1.7.zip** (the number may be higher) to download it.
+1. Open the [latest release](https://github.com/kkendall99/OpenGD77-Companion/releases/latest) and click **OpenGD77-Companion-v1.10.zip** (the number may be higher) to download it.
 2. Open the downloaded zip. Inside is one file, **OpenGD77-Companion.exe**. Drag it onto your Desktop.
 3. Double-click it on the Desktop.
 4. The first time, Windows may show a blue box, **"Windows protected your PC"**. That is because the program is new and not from a big company. Click **More info**, then **Run anyway**. Windows asks only once.
@@ -38,9 +125,9 @@ There is nothing to uninstall: delete the file. What the program saved is in the
 
 The top of the window says what it found. When the radio is connected it shows the radio's model, its callsign and its display. Put the radio on your APRS channel (144.390 MHz in North America), on FM.
 
-The radio keeps doing everything it did before: it still decodes, logs and beacons as set up in it.
+The radio keeps doing everything it did before: it still decodes, logs and beacons as set up in it. Its own speaker plays as before too; its volume knob does not change the loudness on the PC, so you can turn the radio down and listen from the PC. Sound from the PC is never transmitted.
 
-If the program does not find the radio, the words at the top say why, and the **Details** page lists every port it looked at and what each one answered. **Copy everything** on that page puts it all on the clipboard, to paste into an e-mail when asking for help.
+If the program does not find the radio, the words at the top say why, and the **Details** page lists every port it looked at and what each one answered.
 
 ## Building it yourself
 
@@ -53,6 +140,8 @@ cd test && dotnet run -c Release           # the tests; ends with ALL PASSED
 ```
 
 The tests' last section talks to the radio's own firmware code, built for the PC. It runs when the firmware's source is beside this folder, or when `OPENGD77_FIRMWARE` names a clone of [OpenGD77-MD9600-KD7YCX](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX); otherwise it is left out, and the tests say so.
+
+The pictures in this README come from the preview in [preview/](preview/): the program's own window against a pretend radio, run on Linux (see [docs/development.md](docs/development.md), section 7.6).
 
 How the program is built, the link between radio and PC (a KISS modem with a few messages of its own), and what has been tested are in [docs/development.md](docs/development.md). [CHANGELOG.md](CHANGELOG.md) has each version.
 

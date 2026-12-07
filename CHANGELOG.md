@@ -2,6 +2,55 @@
 
 Every version needs the TYT MD-9600 to run the [KD7YCX Edition firmware](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX) with the USB link, version 1.2 or later. Where a version of the program uses something newer in the link, an older firmware still works with it, without that part, and the program says what is missing.
 
+## 1.10, 6 December 2026: record what the radio hears
+
+The first version published since 1.7: it has 1.8 and 1.9 in it too.
+
+Needs the same firmware as the Listen key (KD7YCX Edition v1.3 or later).
+
+- **A new Audio page.** At the top is a deck made like the radio's display. Press **REC**, and every time the radio's squelch opens, what it hears is saved as a recording. While recording is on, the REC key is lit red and a **● REC** flag shows on the deck's display and on the radio's display at the top, so it can be seen from every page. The REC light at the left comes on while a recording is being made, and the Audio tab says REC.
+- **The list of recordings** shows when each was made, the channel, the frequency, the mode and how long it is. Click a column's heading to sort by it.
+- **Play them back** with the keys on the deck: back to the recording before, play or pause, on to the recording after. When one ends, the next one plays. A double-click on a row plays it, and a click on the bars under the time jumps to that place. While a recording plays, the Listen key's live sound waits.
+- **A volume knob on the deck**, for playing back. It is apart from the Listen key's knob.
+- **Channel**, over the list: show one channel's recordings, or All. Recordings made on the radio's VFO are under DMR, VHF and UHF. When the page opens it shows the channel the radio is on.
+- **Download and Delete keys** on every row. Download saves a copy of the recording where you choose, starting in Downloads.
+- **Tick boxes** on every row, and one in the heading that ticks them all. **Delete selected** deletes the ticked ones, asking once.
+- **Shortest to keep** (1 second to begin with): anything shorter is not kept.
+- **Leave out APRS packets** (on to begin with): a short burst that the radio decoded as a packet is not kept.
+- **Keep recordings for** one week, one month (to begin with), three months, or always. Older ones are deleted by themselves.
+- The recordings are ordinary sound files (WAV) that any PC can play. **Open the folder** shows them. Right-click a row to delete it or to find its file.
+
+## 1.9: hear the radio on the PC
+
+Not published by itself: it is in 1.10.
+
+Needs new firmware on the radio (KD7YCX Edition v1.3 or later) for the sound. With older firmware everything else works as before.
+
+- **A Listen key** at the right of the radio's display, with a small loudspeaker on it. Press it, and what the radio hears is played on the PC's speakers or headphones as well: FM, and DMR calls. Press it again to stop.
+- **A volume knob** over the Listen key. Drag it up to turn the sound up and down to turn it down, or turn the mouse wheel over it. The ring of dots round it shows the volume, lit while you listen. While it turns, the radio's display shows VOL and the volume in place of the signal meter.
+- The radio's own speaker plays as before. Its volume knob does not change the loudness on the PC, so the radio can be turned down and listened to from the PC.
+- On the **Settings** page, **The radio's sound on this PC**: the same switch, the same **Volume** as the knob, and **Soften FM sound**, which takes the treble down. If FM voices sound dull, switch it off.
+- The loudness is evened out, so that a quiet station and a loud one come out about the same.
+- The **Details** page says how much sound came and whether any was lost on the way.
+- Receive only: nothing from the PC is transmitted.
+- **Headings and tags in ordinary spacing.** The small capitals (POSITION, WHAT IT SENT, SCANNING) were spaced out letter by letter, and on Windows came out with gaps as wide as the letters. They are now written as plain words.
+- **The band at the top is grey** in place of blue, as dark as the blue was. The title bar on Windows 11 is the same grey.
+
+## 1.8: the look of an instrument
+
+Not published by itself: it is in 1.10.
+
+The same program, and it does what 1.7 did. All of it is drawn again, to go with the radio's display at the top: the window is the front of an instrument.
+
+- **Square panels with a hard edge** on a steel grey, in place of the white cards with round corners.
+- **Lists ruled like a ledger**: headings in small capitals on a strip of their own, a line under every row.
+- **Keys to press**, with an edge and a light from above. Send, New message and Tune are dark blue. The mode and the units are banks of keys: the one chosen is dark, with a small lamp lit.
+- **A slide switch** that says ON or OFF, and **a fader** over a scale for the squelch.
+- The channel the radio is on is marked **ON NOW** in the colours of the radio's display, and what you sent in a conversation is on slips of the same green-yellow.
+- The tab of the page that is open is a grey plate joined to the page.
+- A heading that sorts a list lifts under the pointer, and the pointer becomes a hand.
+- The band at the top a little lighter.
+
 ## 1.7, 6 December 2026: OpenGD77 Companion
 
 The first version published. Called APRS Companion up to 1.6, renamed because it is meant for more OpenGD77 radios than the MD-9600 in time.

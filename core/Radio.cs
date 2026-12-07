@@ -147,6 +147,7 @@ namespace OpenGD77Companion.Core
         public int Channel { get; private set; }       // the channel's number in the codeplug, 1 to 1024
         public string ChannelName { get; private set; } = "";
         public int Squelch { get; private set; }       // 1 (open) to 21 (100%) on FM; 0 on DMR and when the radio does not say
+        public int Sound { get; private set; } = -1;   // 1 while the radio sends what it plays to the PC, 0 while it does not; -1 when it does not say
         public bool HasLocation { get; private set; }
         public double Latitude { get; private set; }
         public double Longitude { get; private set; }
@@ -165,6 +166,12 @@ namespace OpenGD77Companion.Core
         // Firmware that sets the mode, the power and the squelch of the
         // channel it is on for the PC, and tunes its VFO to a frequency.
         public bool KnowsSettings { get { return Version >= 5; } }
+
+        // Firmware that sends what the radio is playing to the PC (AUDIO), and
+        // says whether it is doing so.
+        public bool KnowsSound { get { return Version >= 6; } }
+
+        public bool SendsSound { get { return Sound == 1; } }
 
         public bool HasSquelch { get { return Squelch > 0; } }
         public bool IsVfo { get { return Zone == -1; } }
@@ -221,6 +228,7 @@ namespace OpenGD77Companion.Core
             s.ChannelName = name ?? "";
             long squelch = Number(fields, "sq");
             s.Squelch = (squelch >= RadioSettings.SquelchMin && squelch <= RadioSettings.SquelchMax) ? (int)squelch : 0;
+            s.Sound = fields.ContainsKey("au") ? ((Field(fields, "au") == "1") ? 1 : 0) : -1;
             int zone;
             if (fields.ContainsKey("zone") && int.TryParse(Field(fields, "zone"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out zone))
             {

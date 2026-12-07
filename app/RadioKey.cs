@@ -5,7 +5,10 @@
 // channel up and channel down, each with a triangle on it, and Scan, Nuisance
 // and Continue. A dark key with its word in small capitals, as the keys beside
 // a radio's display are. The Scan key has a lamp, lit in the display's own
-// green while the radio scans.
+// green while the radio scans. The Listen key, under the volume knob
+// (VolumeKnob.cs), has a loudspeaker on it: lit, with the key's edge, while
+// the radio's sound is played on this PC, and its waves lit while sound is
+// arriving. The knob's ring of dots is its lamp.
 //
 // Unlike the panel it is a control of its own, so that a click is Windows'
 // own, Tab reaches it and Space or Enter presses it: once for each press of
@@ -31,6 +34,10 @@ using System.Windows.Forms;
 
 namespace OpenGD77Companion
 {
+    // The pictures a key of the Audio page's deck has (AudioDeck.cs), as a
+    // player's keys have them.
+    internal enum KeyPicture { None, Back, Play, Pause, Forward }
+
     internal sealed class RadioKey : Button
     {
         // The panel's colours (RadioDisplay.cs).
@@ -48,6 +55,11 @@ namespace OpenGD77Companion
         private bool again;        // the mouse press now going on is the second of a double-click
         private Rectangle plate;
         private int arrow;
+        private bool speaker;
+        private bool sounding;
+        private bool trouble;
+        private KeyPicture picture;
+        private bool redLamp;
 
         // Pressed with the mouse, and the press has been reported: the
         // keyboard, which the click gave it, is not wanted here.
@@ -88,6 +100,55 @@ namespace OpenGD77Companion
 
         // The second press of a double-click counts as a press of its own.
         public bool EveryClick { get; set; }
+
+        // A loudspeaker in place of a word.
+        public bool Speaker
+        {
+            get { return speaker; }
+            set { speaker = value; Invalidate(); }
+        }
+
+        // Sound is coming out of the loudspeaker now: its waves are lit.
+        public bool Sounding
+        {
+            get { return sounding; }
+            set
+            {
+                if (sounding != value)
+                {
+                    sounding = value;
+                    Invalidate();
+                }
+            }
+        }
+
+        // The loudspeaker cannot play: a cross where its waves would be.
+        public bool Trouble
+        {
+            get { return trouble; }
+            set
+            {
+                if (trouble != value)
+                {
+                    trouble = value;
+                    Invalidate();
+                }
+            }
+        }
+
+        // A player's picture in place of a word.
+        public KeyPicture Picture
+        {
+            get { return picture; }
+            set { picture = value; Invalidate(); }
+        }
+
+        // The lamp is red, as a recorder's is: the deck's REC key.
+        public bool RedLamp
+        {
+            get { return redLamp; }
+            set { redLamp = value; Invalidate(); }
+        }
 
         // A key with a lamp at its left, and whether the lamp is on.
         public bool HasLamp
@@ -273,7 +334,21 @@ namespace OpenGD77Companion
                 edge = Color.FromArgb(0x41, 0x59, 0x80);
                 ink = Theme.OnInkSoft;
             }
-            if (lit)
+            if (lit && redLamp && ready)
+            {
+                // Recording is on: the whole key is lit red, as a recorder's
+                // REC key is, so that it is plain from across the room.
+                top = pressed ? Color.FromArgb(0x7A, 0x16, 0x1E) : hover ? Color.FromArgb(0xC8, 0x34, 0x3C) : Color.FromArgb(0xB4, 0x26, 0x2F);
+                bottom = pressed ? Color.FromArgb(0x96, 0x20, 0x28) : hover ? Color.FromArgb(0x8E, 0x1A, 0x22) : Color.FromArgb(0x7E, 0x14, 0x1C);
+                edge = Color.FromArgb(0xFF, 0x6B, 0x70);
+                ink = Color.White;
+            }
+            else if (lit && redLamp)
+            {
+                edge = Theme.Mix(edge, RadioDisplay.RedOn, 0.60f);
+                ink = Theme.OnInk;
+            }
+            else if (lit)
             {
                 // The key is on: its word and its edge take the display's light.
                 edge = Theme.Mix(edge, Glow, 0.55f);
@@ -319,27 +394,108 @@ namespace OpenGD77Companion
                 }
                 return;
             }
+            if (speaker)
+            {
+                PaintSpeaker(g, ink, drop);
+                return;
+            }
+            if (picture != KeyPicture.None)
+            {
+                PaintPicture(g, ink, drop);
+                return;
+            }
             int words = Theme.Measure(Text, Font).Width;
             float lamp = hasLamp ? Theme.S(3f) : 0f;
             int lampRoom = hasLamp ? (int)Math.Ceiling(lamp * 2f) + Theme.S(6) : 0;
             int x = Math.Max(Theme.S(3), (Width - words - lampRoom) / 2);
             if (hasLamp)
             {
-                float cx = x + lamp, cy = Height / 2f + drop;
-                if (lit)
-                {
-                    Theme.FillCircle(g, Color.FromArgb(46, Glow), cx, cy, lamp + Theme.S(3f));
-                    Theme.FillCircle(g, Color.FromArgb(80, Glow), cx, cy, lamp + Theme.S(1.5f));
-                }
-                Theme.FillCircle(g, Color.FromArgb(0x04, 0x09, 0x10), cx, cy, lamp + Theme.S(1f));
-                Theme.FillCircle(g, lit ? Glow : Color.FromArgb(0x24, 0x33, 0x25), cx, cy, lamp);
-                if (lit)
-                {
-                    Theme.FillCircle(g, Color.FromArgb(230, Color.White), cx - lamp * 0.2f, cy - lamp * 0.25f, lamp * 0.38f);
-                }
+                PaintLamp(g, x + lamp, Height / 2f + drop, lamp);
                 x += lampRoom;
             }
             Theme.Draw(g, Text, Font, new Rectangle(x, drop, Math.Max(1, Width - x - Theme.S(2)), Height), ink);
+        }
+
+        private void PaintLamp(Graphics g, float cx, float cy, float lamp)
+        {
+            // On the red face of a lit REC key, the lamp burns nearly white.
+            Color light = !redLamp ? Glow : lit ? Color.FromArgb(0xFF, 0xD8, 0xDA) : RadioDisplay.RedOn;
+            if (lit)
+            {
+                Theme.FillCircle(g, Color.FromArgb(46, light), cx, cy, lamp + Theme.S(3f));
+                Theme.FillCircle(g, Color.FromArgb(80, light), cx, cy, lamp + Theme.S(1.5f));
+            }
+            Theme.FillCircle(g, Color.FromArgb(0x04, 0x09, 0x10), cx, cy, lamp + Theme.S(1f));
+            Theme.FillCircle(g, lit ? light : (redLamp ? RadioDisplay.RedOff : Color.FromArgb(0x24, 0x33, 0x25)), cx, cy, lamp);
+            if (lit)
+            {
+                Theme.FillCircle(g, Color.FromArgb(230, Color.White), cx - lamp * 0.2f, cy - lamp * 0.25f, lamp * 0.38f);
+            }
+        }
+
+        // A player's key: a triangle to play, two bars to pause, a triangle
+        // to a bar for the recording before or after.
+        private void PaintPicture(Graphics g, Color ink, int drop)
+        {
+            float side = Math.Max(Theme.S(8f), Math.Min(Math.Min(Width * 0.5f, Height * 0.46f), Theme.S(18f)));
+            float cx = Width / 2f, cy = Height / 2f + drop;
+            float half = side / 2f;
+            using (var fill = new SolidBrush(ink))
+            {
+                switch (picture)
+                {
+                    case KeyPicture.Play:
+                        g.FillPolygon(fill, new[] { new PointF(cx - half * 0.70f, cy - half), new PointF(cx + half * 0.90f, cy), new PointF(cx - half * 0.70f, cy + half) });
+                        break;
+                    case KeyPicture.Pause:
+                        g.FillRectangle(fill, cx - half * 0.78f, cy - half, half * 0.56f, side);
+                        g.FillRectangle(fill, cx + half * 0.22f, cy - half, half * 0.56f, side);
+                        break;
+                    case KeyPicture.Back:
+                        g.FillRectangle(fill, cx - half * 0.95f, cy - half * 0.85f, half * 0.30f, half * 1.70f);
+                        g.FillPolygon(fill, new[] { new PointF(cx + half * 0.95f, cy - half * 0.85f), new PointF(cx - half * 0.55f, cy), new PointF(cx + half * 0.95f, cy + half * 0.85f) });
+                        break;
+                    case KeyPicture.Forward:
+                        g.FillRectangle(fill, cx + half * 0.65f, cy - half * 0.85f, half * 0.30f, half * 1.70f);
+                        g.FillPolygon(fill, new[] { new PointF(cx - half * 0.95f, cy - half * 0.85f), new PointF(cx + half * 0.55f, cy), new PointF(cx - half * 0.95f, cy + half * 0.85f) });
+                        break;
+                }
+            }
+        }
+
+        // The Listen key: a loudspeaker seen from the side, with the two
+        // waves it sends out. The waves are lit while sound arrives, faint
+        // while none does, and give way to a cross when this PC cannot play it.
+        private void PaintSpeaker(Graphics g, Color ink, int drop)
+        {
+            // Drawn in a square of 20 units, as large as the key allows, in
+            // its middle.
+            float side = Math.Max(Theme.S(8f), Math.Min(Math.Min(Width - Theme.S(8f), Height - Theme.S(3f)), Theme.S(20f)));
+            float u = side / 20f;
+            float left = (Width - side) / 2f;
+            float top = (Height - side) / 2f + drop;
+            Func<float, float, PointF> at = (x, y) => new PointF(left + x * u, top + y * u);
+            using (var fill = new SolidBrush(ink))
+            {
+                g.FillPolygon(fill, new[] { at(1f, 7.5f), at(4.5f, 7.5f), at(9.5f, 3.5f), at(9.5f, 16.5f), at(4.5f, 12.5f), at(1f, 12.5f) });
+            }
+            if (trouble)
+            {
+                using (var pen = new Pen(Theme.Amber, Math.Max(1.4f, 1.8f * u)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    g.DrawLine(pen, at(12.5f, 7.5f), at(17.5f, 12.5f));
+                    g.DrawLine(pen, at(17.5f, 7.5f), at(12.5f, 12.5f));
+                }
+                return;
+            }
+            Color waves = sounding ? Glow : Color.FromArgb(lit ? 70 : 150, ink);
+            using (var pen = new Pen(waves, Math.Max(1.2f, 1.6f * u)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                PointF c = at(9.5f, 10f);
+                float near = 3.6f * u, far = 7f * u;
+                g.DrawArc(pen, c.X - near, c.Y - near, near * 2f, near * 2f, -42, 84);
+                g.DrawArc(pen, c.X - far, c.Y - far, far * 2f, far * 2f, -42, 84);
+            }
         }
     }
 }

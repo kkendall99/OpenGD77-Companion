@@ -1,11 +1,13 @@
 // OpenGD77 Companion. Copyright (C) 2026 KD7YCX. Under the OpenGD77 licence:
 // see license.txt. No commercial use.
 //
-// A conversation, drawn the way a phone shows one: what the other station
-// said on the left, what was sent from here on the right in green, each with
-// its time under it and, for a message sent, what became of it. A message not
-// yet seen is amber. The newest is at the bottom and the view stays there as
-// messages arrive, unless it has been scrolled up to read. A message can have
+// A conversation, set out the way a phone sets one out: what the other
+// station said on the left, on a white slip; what was sent from here on the
+// right, on a slip in the light of the radio's display; each slip square, with
+// an edge and a bar along its outer side, its time under it and, for a message
+// sent, what became of it. A message not yet seen is amber. The newest is at
+// the bottom and the view stays there as messages arrive, unless it has been
+// scrolled up to read. A message can have
 // a small button under it ("Stop trying", while it is still going out): a
 // real button, so that Tab reaches it and a click is Windows' own. What the
 // Messages page's search found is marked in yellow, as with a highlighter:
@@ -482,13 +484,13 @@ namespace OpenGD77Companion
 
                 Rectangle box = b.Box;
                 box.Y -= top;
-                Color ground = b.Mine ? Theme.GreenSoft : (b.Fresh ? Theme.AmberSoft : Theme.Page);
+                Color ground = b.Mine ? Theme.LitSoft : (b.Fresh ? Theme.AmberSoft : Theme.Well);
+                Color edge = b.Mine ? Theme.LitEdge : (b.Fresh ? Theme.Mix(Theme.AmberSoft, Theme.AmberInk, 0.45f) : Theme.Mix(Theme.Line, Theme.LineStrong, 0.45f));
+                Color bar = b.Mine ? Theme.LitStrong : (b.Fresh ? Theme.Amber : Theme.LineStrong);
                 Theme.Smooth(g);
-                Theme.FillRound(g, ground, box, Theme.S(14f));
-                if (b.Fresh)
-                {
-                    Theme.StrokeRound(g, Theme.Amber, box, Theme.S(14f));
-                }
+                Theme.FillRound(g, ground, box, Theme.Corner);
+                Theme.StrokeRound(g, edge, box, Theme.Corner, Theme.EdgeWidth);
+                Theme.Fill(g, bar, new Rectangle(b.Mine ? box.Right - Theme.S(4) : box.X, box.Y, Theme.S(4), box.Height));
                 if (b.Lines != null)
                 {
                     PaintMarked(g, b, new Rectangle(box.X + padX, box.Y + padY, box.Width - padX * 2 + Theme.S(2), box.Height - padY * 2));
@@ -528,21 +530,24 @@ namespace OpenGD77Companion
                     }
                     int x0 = r.X + Advance(b.Text.Substring(line.Start, from - line.Start), font);
                     int x1 = r.X + Advance(b.Text.Substring(line.Start, to - line.Start), font);
-                    Theme.FillRound(g, Theme.Found, new RectangleF(x0 - Theme.S(2), y, x1 - x0 + Theme.S(4), lineHeight), Theme.S(4f));
+                    Theme.FillRound(g, Theme.Found, new RectangleF(x0 - Theme.S(2), y, x1 - x0 + Theme.S(4), lineHeight), Theme.S(1f));
                 }
                 Theme.Draw(g, text, font, new Rectangle(r.X, y, Math.Max(r.Width, Theme.Measure(text, font).Width + Theme.S(2)), lineHeight), Theme.Text, Theme.Plain | TextFormatFlags.SingleLine);
                 y += lineHeight;
             }
         }
 
-        // "Today", between two hairlines.
+        // "Today", on a small plate in the middle of a line across.
         private void PaintDay(Graphics g, string day, Rectangle r)
         {
-            int width = Theme.Measure(day, Theme.Label).Width;
-            int x = r.X + (r.Width - width) / 2, y = r.Y + r.Height / 2;
-            Theme.Hairline(g, Theme.Line, r.X + Theme.S(16), y, x - Theme.S(12));
-            Theme.Hairline(g, Theme.Line, x + width + Theme.S(12), y, r.Right - Theme.S(16));
-            Theme.Draw(g, day, Theme.Label, new Rectangle(x, r.Y, width + Theme.S(2), r.Height), Theme.TextMuted);
+            int width = Theme.LegendWidth(day), padX = Theme.S(10), height = Theme.LegendHeight + Theme.S(8);
+            int y = r.Y + r.Height / 2;
+            Theme.Hairline(g, Theme.Line, r.X + Theme.S(16), y, r.Right - Theme.S(16));
+            var plate = new Rectangle(r.X + (r.Width - width) / 2 - padX, y - height / 2, width + padX * 2, height);
+            Theme.Smooth(g);
+            Theme.FillRound(g, Theme.Legend, plate, Theme.Corner);
+            Theme.StrokeRound(g, Theme.Line, plate, Theme.Corner, Theme.EdgeWidth);
+            Theme.DrawLegend(g, day, plate, Theme.TextSoft, 0);
         }
 
         private void PaintEmpty(Graphics g, Rectangle r)

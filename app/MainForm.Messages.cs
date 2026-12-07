@@ -3,7 +3,8 @@
 //
 // The Messages page: the conversations on the left, the most recent first;
 // the one picked on the right, set out as a phone sets out a conversation
-// (ChatView.cs), with a box to write in. The Messenger (core) does the work:
+// (ChatView.cs), under a strip that names it and over a strip with the boxes
+// to write in. The Messenger (core) does the work:
 // acknowledging, sending again until answered. A message still going out has
 // a "Stop trying" button under it; a conversation is deleted with the button
 // over it, a right-click on its row, or the Delete key. A search box over the
@@ -48,7 +49,7 @@ namespace OpenGD77Companion
             messagesPage = NewPage();
 
             // Left: who.
-            var left = new Card { Dock = DockStyle.Left, Width = S(300), Padding = new Padding(S(10)) };
+            var left = new Card { Dock = DockStyle.Left, Width = S(300) };
             messagesPage.Resize += (s, e) =>
             {
                 int width = (messagesPage.Width < S(900)) ? S(250) : S(300);
@@ -79,7 +80,6 @@ namespace OpenGD77Companion
             {
                 Dock = DockStyle.Fill,
                 ShowHeader = false,
-                Lines = false,
                 RowHeight = S(64),
                 AccessibleName = "Conversations",
                 EmptyText = "No conversations yet.",
@@ -101,20 +101,30 @@ namespace OpenGD77Companion
             rowMenu.Opening += (s, e) => e.Cancel = SelectedPeer() == null;
             conversations.ContextMenuStrip = rowMenu;
             conversations.RowDelete += row => AskDeleteConversation(SelectedPeer());
-            var saveAll = new FlatButton { Text = "Save all as CSV...", Icon = Glyph.Download, Dock = DockStyle.Bottom, Height = S(40) };
+            var saveAll = new FlatButton { Text = "Save all as CSV...", Icon = Glyph.Download, Dock = DockStyle.Fill };
             saveAll.Click += (s, e) => SaveMessagesCsv();
+            // Over the list and under it, a strip each: the key that starts a
+            // message and the search; the key that saves.
+            int pad = S(10);
+            var over = new Panel { Dock = DockStyle.Top, Height = pad + newMessage.Height + pad + messageSearch.Height + pad, BackColor = Theme.Legend, Padding = new Padding(pad) };
+            over.Paint += (s, e) => Theme.Hairline(e.Graphics, Theme.LineStrong, 0, over.Height - Theme.EdgeWidth, over.Width);
+            over.Resize += (s, e) => over.Invalidate();
+            over.Controls.Add(messageSearch);
+            over.Controls.Add(new Panel { Dock = DockStyle.Top, Height = pad, BackColor = Theme.Legend });
+            over.Controls.Add(newMessage);
+            var under = new Panel { Dock = DockStyle.Bottom, Height = pad + S(40) + pad, BackColor = Theme.Legend, Padding = new Padding(pad) };
+            under.Paint += (s, e) => Theme.Hairline(e.Graphics, Theme.LineStrong, 0, 0, under.Width);
+            under.Resize += (s, e) => under.Invalidate();
+            under.Controls.Add(saveAll);
             left.Controls.Add(conversations);
-            left.Controls.Add(Gap(DockStyle.Top, S(8), true));
-            left.Controls.Add(messageSearch);
-            left.Controls.Add(Gap(DockStyle.Top, S(10), true));
-            left.Controls.Add(newMessage);
-            left.Controls.Add(Gap(DockStyle.Bottom, S(8), true));
-            left.Controls.Add(saveAll);
-            TabOrder(newMessage, messageSearch, conversations, saveAll);
+            left.Controls.Add(over);
+            left.Controls.Add(under);
+            TabOrder(newMessage, messageSearch);
+            TabOrder(over, conversations, under);
 
             // Right: the conversation, and the box to write in.
             Card right = FillCard();
-            var titleBar = new Panel { Dock = DockStyle.Top, Height = S(54), BackColor = Theme.Surface };
+            var titleBar = new Panel { Dock = DockStyle.Top, Height = S(54), BackColor = Theme.Legend };
             conversationTitleBar = titleBar;
             conversationTitle = Words.Line("Pick a conversation on the left, or press New message.", Theme.Heading, Theme.Text);
             deleteConversation = new FlatButton { Text = "Delete conversation", Kind = ButtonKind.Quiet, Icon = Glyph.Trash, Height = S(38), Visible = false };
@@ -122,7 +132,7 @@ namespace OpenGD77Companion
             titleBar.Controls.Add(conversationTitle);
             titleBar.Controls.Add(deleteConversation);
             titleBar.Resize += (s, e) => PlaceConversationTitle();
-            titleBar.Paint += (s, e) => Theme.Hairline(e.Graphics, Theme.Line, S(8), titleBar.Height - 1, titleBar.Width - S(8));
+            titleBar.Paint += (s, e) => Theme.Hairline(e.Graphics, Theme.LineStrong, 0, titleBar.Height - Theme.EdgeWidth, titleBar.Width);
             conversation = new ChatView { Dock = DockStyle.Fill, EmptyGlyph = Glyph.Chat };
             conversation.ActionClicked += b => StopMessage(b.Tag as ChatMessage);
             // What the menu is about is taken when it opens: by the time an
@@ -150,9 +160,9 @@ namespace OpenGD77Companion
             };
             conversation.ContextMenuStrip = messageMenu;
 
-            var write = new Panel { Dock = DockStyle.Bottom, Height = S(96), BackColor = Theme.Surface };
-            TextLabel toLabel = Words.Line("To", Theme.Small, Theme.TextSoft);
-            TextLabel textLabel = Words.Line("Message", Theme.Small, Theme.TextSoft);
+            var write = new Panel { Dock = DockStyle.Bottom, Height = S(96), BackColor = Theme.Legend };
+            TextLabel toLabel = Words.Legend("To");
+            TextLabel textLabel = Words.Legend("Message");
             messageLeft = Words.Line("", Theme.Small, Theme.TextMuted);
             messageLeft.AlignRight = true;
             messageTo = new InputBox { Cue = "Callsign", Height = S(44) };
@@ -187,7 +197,7 @@ namespace OpenGD77Companion
             };
             messageSend = new FlatButton { Text = "Send", Kind = ButtonKind.Primary, Icon = Glyph.Send, Font = Theme.BodyBold, Height = S(44), Width = S(124) };
             messageSend.Click += (s, e) => SendMessageNow();
-            write.Paint += (s, e) => Theme.Hairline(e.Graphics, Theme.Line, S(8), 0, write.Width - S(8));
+            write.Paint += (s, e) => Theme.Hairline(e.Graphics, Theme.LineStrong, 0, 0, write.Width);
             write.Resize += (s, e) =>
             {
                 int pad = S(10), labels = S(10), boxes = S(38), labelHeight = S(24);
@@ -199,7 +209,7 @@ namespace OpenGD77Companion
                 int x = messageTo.Right + S(10);
                 messageText.SetBounds(x, boxes, Math.Max(S(80), messageSend.Left - S(10) - x), S(44));
                 toLabel.SetBounds(pad + S(2), labels, messageTo.Width - S(4), labelHeight);
-                textLabel.SetBounds(x + S(2), labels, S(70), labelHeight);
+                textLabel.SetBounds(x + S(2), labels, S(84), labelHeight);
                 int leftAt = Math.Max(textLabel.Right + S(4), messageText.Right - S(220));
                 messageLeft.SetBounds(leftAt, labels, Math.Max(0, messageText.Right - S(2) - leftAt), labelHeight);
                 write.Invalidate(); // the line over it is as wide as the panel
@@ -242,7 +252,7 @@ namespace OpenGD77Companion
         private void PlaceConversationTitle()
         {
             Panel bar = conversationTitleBar;
-            int right = bar.Width - S(12);
+            int right = bar.Width - S(16);
             if (deleteOffered)
             {
                 string words = (bar.Width < S(520)) ? "Delete" : "Delete conversation";
@@ -254,7 +264,7 @@ namespace OpenGD77Companion
                 deleteConversation.Location = new Point(bar.Width - S(8) - deleteConversation.Width, (bar.Height - S(2) - deleteConversation.Height) / 2);
                 right = deleteConversation.Left - S(8);
             }
-            conversationTitle.SetBounds(S(12), 0, Math.Max(0, right - S(12)), bar.Height - S(2));
+            conversationTitle.SetBounds(S(16), 0, Math.Max(0, right - S(16)), bar.Height - S(2));
             bar.Invalidate(); // the line under it is as wide as the bar
         }
 
@@ -316,7 +326,7 @@ namespace OpenGD77Companion
                 string count = n.ToString(CultureInfo.InvariantCulture) + " new";
                 tagWidth = Theme.TagWidth(count);
                 Theme.Smooth(g);
-                Theme.Tag(g, count, new Rectangle(right - tagWidth, second.Y, tagWidth + 1, second.Height), Theme.Amber, Theme.OnAmber);
+                Theme.Tag(g, count, new Rectangle(right - tagWidth, second.Y, tagWidth, second.Height), Theme.Amber, Theme.OnAmber);
                 tagWidth += S(8);
             }
             else if (found.Count > 0)
@@ -324,7 +334,7 @@ namespace OpenGD77Companion
                 string count = found.Count.ToString(CultureInfo.InvariantCulture) + " found";
                 tagWidth = Theme.TagWidth(count);
                 Theme.Smooth(g);
-                Theme.Tag(g, count, new Rectangle(right - tagWidth, second.Y, tagWidth + 1, second.Height), Tone.Blue);
+                Theme.Tag(g, count, new Rectangle(right - tagWidth, second.Y, tagWidth, second.Height), Tone.Blue);
                 tagWidth += S(8);
             }
             Font font = (n > 0) ? Theme.SmallBold : Theme.Small;
@@ -403,7 +413,7 @@ namespace OpenGD77Companion
                     break; // past the end of what the line shows
                 }
                 x1 = Math.Min(x1, right);
-                Theme.FillRound(g, Theme.Found, new RectangleF(x0 - S(2), y, x1 - x0 + S(4), height), Theme.S(4f));
+                Theme.FillRound(g, Theme.Found, new RectangleF(x0 - S(2), y, x1 - x0 + S(4), height), Theme.S(1f));
             }
         }
 

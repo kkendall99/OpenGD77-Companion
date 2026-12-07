@@ -2,7 +2,7 @@
 // licence: see license.txt. No commercial use.
 //
 // Section 9: messages, settings, CSV, and what the radio says about its zones
-// and channels, without the radio. And the parts of section 10 that talk to
+// and channels, without the radio. And the parts of section 11 that talk to
 // the firmware about channels and messages (ChannelConversation,
 // MessageConversation), run from Conversations() once it has connected.
 
@@ -1065,7 +1065,7 @@ namespace OpenGD77Companion.Tests
         }
 
         // ------------------------------------------------------------------
-        // Section 10, with the firmware
+        // Section 11, with the firmware
 
         private static void ChannelConversation(SimRig r)
         {

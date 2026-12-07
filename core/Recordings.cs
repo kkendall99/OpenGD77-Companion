@@ -1,0 +1,818 @@
+// OpenGD77 Companion. Copyright (C) 2026 KD7YCX. Under the OpenGD77 licence:
+// see license.txt. No commercial use.
+//
+// The Audio page's recorder: every time the radio's squelch opens, what it
+// hears is kept as a sound file (docs/development.md, 7.3, version 1.10).
+//
+// The radio sends its sound only while its speaker is on for the receiver
+// (FM: the squelch is open, and the tone is right on a channel with a tone
+// squelch) or a DMR call plays (4.7). So a stretch of frames is one opening
+// of the squelch: it begins with the first frame and ends when none has come
+// for EndAfterMs. Three things here, none of which knows about Windows:
+//
+//   SoundRecorder  frames to recordings, on the link's thread. Each is shaped
+//                  as the Listen key plays it (SoundShaper: the tone squelch's
+//                  hum taken off, the loudness levelled), at full volume, and
+//                  written as a plain WAV file: 8000 samples a second, 16
+//                  bits, one channel, which every PC plays.
+//   RecordingList  the recordings kept, oldest first, in Recordings\ in the
+//                  data folder with recordings.txt saying what each one is.
+//                  On the window's thread.
+//   ClipPlayer     one recording played through the PC's sound device, on the
+//                  link's thread like the Listen key's sound.
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+
+namespace OpenGD77Companion.Core
+{
+    public sealed class Recording
+    {
+        public string File = "";        // its name in the Recordings folder
+        public DateTime StartUtc;
+        public string Channel = "";     // the channel's name as the radio said it, or VFO A / VFO B
+        public long FrequencyHz;
+        public string Mode = "";        // FM, FMN or DMR
+        public int Ms;                  // how long
+
+        // "0:07", "12:40", "1:02:03".
+        public static string LengthText(int ms)
+        {
+            int s = (Math.Max(0, ms) + 500) / 1000;
+            if (s >= 3600)
+            {
+                return (s / 3600).ToString(CultureInfo.InvariantCulture) + ":" + (s / 60 % 60).ToString("00", CultureInfo.InvariantCulture) + ":" + (s % 60).ToString("00", CultureInfo.InvariantCulture);
+            }
+            return (s / 60).ToString(CultureInfo.InvariantCulture) + ":" + (s % 60).ToString("00", CultureInfo.InvariantCulture);
+        }
+
+        // "144.390", "462.5625": three places, four when the fourth is needed.
+        public static string FrequencyText(long hz)
+        {
+            if (hz <= 0)
+            {
+                return "";
+            }
+            string text = (hz / 1000000.0).ToString("0.0000", CultureInfo.InvariantCulture);
+            return text.EndsWith("0", StringComparison.Ordinal) ? text.Substring(0, text.Length - 1) : text;
+        }
+    }
+
+    // ----------------------------------------------------------------------
+
+    // Which recordings the Audio page lists: all of them, those of one saved
+    // channel (by its name), or those made on the VFO in DMR, or in FM on VHF
+    // or on UHF.
+    public enum RecordingFilterKind { All, Dmr, Vhf, Uhf, Channel }
+
+    public static class RecordingFilter
+    {
+        public const long UhfFromHz = 300000000;   // the MD-9600's VHF is 136-174 MHz, its UHF 400-480
+
+        // Made on the VFO: the radio names it VFO A or VFO B.
+        public static bool IsVfo(string channel)
+        {
+            return channel == "VFO A" || channel == "VFO B";
+        }
+
+        // DMR, VHF or UHF, for the VFO in that mode on that frequency.
+        public static RecordingFilterKind ForVfo(bool dmr, long hz)
+        {
+            return dmr ? RecordingFilterKind.Dmr : (hz < UhfFromHz) ? RecordingFilterKind.Vhf : RecordingFilterKind.Uhf;
+        }
+
+        public static bool Matches(RecordingFilterKind kind, string channel, Recording r)
+        {
+            switch (kind)
+            {
+                case RecordingFilterKind.All:
+                    return true;
+                case RecordingFilterKind.Channel:
+                    return string.Equals(r.Channel, channel, StringComparison.Ordinal);
+                default:
+                    return IsVfo(r.Channel) && ForVfo(r.Mode == "DMR", r.FrequencyHz) == kind;
+            }
+        }
+    }
+
+    // ----------------------------------------------------------------------
+
+    public static class Wav
+    {
+        // A WAV file of 16-bit samples, one channel, 8000 a second.
+        public static void Write(string path, short[] samples, int count)
+        {
+            using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+            using (var w = new BinaryWriter(file))
+            {
+                int bytes = count * 2;
+                w.Write(Encoding.ASCII.GetBytes("RIFF"));
+                w.Write(36 + bytes);
+                w.Write(Encoding.ASCII.GetBytes("WAVE"));
+                w.Write(Encoding.ASCII.GetBytes("fmt "));
+                w.Write(16);
+                w.Write((short)1);                         // PCM
+                w.Write((short)1);                         // one channel
+                w.Write(SoundFrame.Rate);
+                w.Write(SoundFrame.Rate * 2);
+                w.Write((short)2);
+                w.Write((short)16);
+                w.Write(Encoding.ASCII.GetBytes("data"));
+                w.Write(bytes);
+                var buffer = new byte[bytes];
+                Buffer.BlockCopy(samples, 0, buffer, 0, bytes);
+                w.Write(buffer);
+            }
+        }
+
+        // The samples of a file Write made. Null, and problem says why, for
+        // anything else: another rate, two channels, 8 bits.
+        public static short[] Read(string path, out string problem)
+        {
+            problem = null;
+            try
+            {
+                byte[] b = System.IO.File.ReadAllBytes(path);
+                if (b.Length < 12 || Encoding.ASCII.GetString(b, 0, 4) != "RIFF" || Encoding.ASCII.GetString(b, 8, 4) != "WAVE")
+                {
+                    problem = "it is not a sound file";
+                    return null;
+                }
+                bool format = false;
+                int at = 12;
+                while (at + 8 <= b.Length)
+                {
+                    string id = Encoding.ASCII.GetString(b, at, 4);
+                    int size = BitConverter.ToInt32(b, at + 4);
+                    int body = at + 8;
+                    if (size < 0)
+                    {
+                        break;
+                    }
+                    if (id == "fmt " && size >= 16 && body + 16 <= b.Length)
+                    {
+                        format = BitConverter.ToInt16(b, body) == 1 && BitConverter.ToInt16(b, body + 2) == 1 &&
+                                 BitConverter.ToInt32(b, body + 4) == SoundFrame.Rate && BitConverter.ToInt16(b, body + 14) == 16;
+                    }
+                    else if (id == "data")
+                    {
+                        if (!format)
+                        {
+                            problem = "it is not a recording this program made";
+                            return null;
+                        }
+                        int bytes = Math.Min(size, b.Length - body) & ~1;
+                        var samples = new short[bytes / 2];
+                        Buffer.BlockCopy(b, body, samples, 0, bytes);
+                        return samples;
+                    }
+                    at = body + size + (size & 1);
+                }
+                problem = "it holds no sound";
+                return null;
+            }
+            catch (Exception e)
+            {
+                problem = e.Message;
+                return null;
+            }
+        }
+    }
+
+    // ----------------------------------------------------------------------
+
+    public sealed class SoundRecorder
+    {
+        public const int EndAfterMs = 1500;        // no sound for this long: the squelch has closed, and the recording ends
+        public const int PauseMs = 200;            // no sound for this long inside a recording: as much silence is put in its place
+        public const int ShortestMs = 500;         // shorter: the squelch only clicked open, never kept
+        public const int LongestMs = 10 * 60000;   // a recording this long is ended, and the next one begun
+        public const int PacketMostMs = 3000;      // no longer than this, with a packet decoded in it: it was the packet
+        public const int RelabelMs = 1000;         // the radio moves channel this soon after a recording began: it is the new channel's
+        public const int MostLostFrames = 25;      // frames the radio or the cable lost, filled with silence up to this many
+
+        private readonly IClock clock;
+        private readonly string folder;
+        private readonly SoundShaper shaper = new SoundShaper { Volume = SoundShaper.VolumeMax };
+        private readonly short[] frameSamples = new short[SoundFrame.Samples];
+        private short[] samples = new short[SoundFrame.Rate * 30];
+        private int count;
+        private bool on;
+        private bool going;
+        private bool packet;
+        private long lastFrameAt;
+        private int lastNumber;
+        private Recording current;
+
+        public SoundRecorder(string folder, IClock clock)
+        {
+            this.folder = folder;
+            this.clock = clock;
+        }
+
+        // A recording kept, its file written.
+        public event Action<Recording> Finished;
+        public event Action<string> Detail;
+
+        // Off: the recording going on is ended and kept, and frames are passed over.
+        public bool On
+        {
+            get { return on; }
+            set
+            {
+                if (on && !value)
+                {
+                    Finish();
+                }
+                on = value;
+            }
+        }
+
+        // A short recording with an APRS packet decoded in it is not kept.
+        public bool SkipPackets { get; set; } = true;
+
+        // Shorter than this, a recording is not kept (the Audio page's
+        // "Shortest to keep"); never less than ShortestMs.
+        public int ShortestKeptMs { get; set; } = ShortestMs;
+
+        public bool Soften
+        {
+            get { return shaper.Soften; }
+            set { shaper.Soften = value; }
+        }
+
+        // A recording is being made now: the squelch is open.
+        public bool Going { get { return going; } }
+
+        public int Ms { get { return (int)((long)count * 1000 / SoundFrame.Rate); } }
+
+        public string Channel { get { return going ? current.Channel : ""; } }
+
+        public long FrequencyHz { get { return going ? current.FrequencyHz : 0; } }
+
+        // A frame from the radio, and where the radio is.
+        public void Take(SoundFrame frame, RadioStatus radio)
+        {
+            if (!on || frame == null)
+            {
+                return;
+            }
+            long now = clock.NowMs;
+            long hz = (radio != null) ? radio.FrequencyHz : 0;
+            if (going && hz != current.FrequencyHz)
+            {
+                if (Ms < RelabelMs)
+                {
+                    // A scan that has stopped on a channel: its sound may come a
+                    // moment before the radio says where it is.
+                    Label(current, frame, radio);
+                }
+                else
+                {
+                    Finish();
+                }
+            }
+
+            if (!going)
+            {
+                going = true;
+                packet = false;
+                count = 0;
+                current = new Recording { StartUtc = DateTime.UtcNow };
+                Label(current, frame, radio);
+                shaper.Start();
+            }
+            else
+            {
+                int lost = (frame.Number - lastNumber - 1) & 0xFF;
+                long quiet = now - lastFrameAt;
+                if (lost > 0 && lost <= MostLostFrames)
+                {
+                    Silence(lost * SoundFrame.Samples);
+                }
+                else if (quiet >= PauseMs)
+                {
+                    // The squelch closed for a moment and opened again.
+                    shaper.Paused();
+                    shaper.Start();
+                    Silence((int)Math.Min(quiet, EndAfterMs) * SoundFrame.Rate / 1000);
+                }
+            }
+
+            shaper.Shape(frame, frameSamples);
+            Append(frameSamples, SoundFrame.Samples);
+            lastNumber = frame.Number;
+            lastFrameAt = now;
+            if (Ms >= LongestMs)
+            {
+                Finish();
+            }
+        }
+
+        // The radio decoded an APRS packet.
+        public void PacketHeard()
+        {
+            if (going)
+            {
+                packet = true;
+            }
+        }
+
+        // Each pass of the link's thread.
+        public void Tick()
+        {
+            if (going && clock.NowMs - lastFrameAt >= EndAfterMs)
+            {
+                Finish();
+            }
+        }
+
+        private static void Label(Recording r, SoundFrame frame, RadioStatus radio)
+        {
+            r.FrequencyHz = (radio != null) ? radio.FrequencyHz : 0;
+            r.Channel = (radio != null) ? radio.ChannelName : "";
+            r.Mode = (frame.Source == SoundSource.Dmr) ? "DMR" : (radio != null && radio.IsFm) ? radio.ModeText : "FM";
+        }
+
+        private void Silence(int n)
+        {
+            Room(n);
+            Array.Clear(samples, count, n);
+            count += n;
+        }
+
+        private void Append(short[] from, int n)
+        {
+            Room(n);
+            Array.Copy(from, 0, samples, count, n);
+            count += n;
+        }
+
+        private void Room(int n)
+        {
+            if (count + n > samples.Length)
+            {
+                Array.Resize(ref samples, Math.Max(samples.Length * 2, count + n));
+            }
+        }
+
+        private void Finish()
+        {
+            if (!going)
+            {
+                return;
+            }
+            going = false;
+            shaper.Paused();
+            int ms = Ms;
+            if (ms < Math.Max(ShortestMs, ShortestKeptMs) || (packet && SkipPackets && ms <= PacketMostMs))
+            {
+                return;
+            }
+            current.Ms = ms;
+            try
+            {
+                Directory.CreateDirectory(folder);
+                string name = FileName(current);
+                Wav.Write(Path.Combine(folder, name), samples, count);
+                current.File = name;
+                RecordingList.Append(folder, current); // here, not by the window: one ended as the program closes is kept too
+            }
+            catch (Exception e)
+            {
+                Detail?.Invoke("A recording could not be saved in " + folder + ": " + e.Message);
+                return;
+            }
+            Recording done = current;
+            current = null;
+            if (samples.Length > SoundFrame.Rate * 120)
+            {
+                samples = new short[SoundFrame.Rate * 30]; // a long one is not held on to
+            }
+            Finished?.Invoke(done);
+        }
+
+        // "2026-12-06 18-42-07 APRS.wav": the time on this PC, then the channel,
+        // so that the folder reads well by itself.
+        private string FileName(Recording r)
+        {
+            var name = new StringBuilder();
+            foreach (char c in r.Channel ?? "")
+            {
+                if (char.IsLetterOrDigit(c) || c == ' ' || c == '-' || c == '_' || c == '.')
+                {
+                    name.Append(c);
+                }
+            }
+            string channel = name.ToString().Trim().TrimEnd('.');
+            if (channel.Length > 24)
+            {
+                channel = channel.Substring(0, 24).Trim();
+            }
+            string stem = r.StartUtc.ToLocalTime().ToString("yyyy-MM-dd HH-mm-ss", CultureInfo.InvariantCulture) + ((channel.Length > 0) ? " " + channel : "");
+            string file = stem + ".wav";
+            for (int n = 2; System.IO.File.Exists(Path.Combine(folder, file)); n++)
+            {
+                file = stem + " (" + n.ToString(CultureInfo.InvariantCulture) + ").wav";
+            }
+            return file;
+        }
+    }
+
+    // ----------------------------------------------------------------------
+
+    public sealed class RecordingList
+    {
+        public const string FolderName = "Recordings";
+        public const string IndexName = "recordings.txt";
+
+        // recordings.txt is written by the recorder on the link's thread and
+        // by the window when one is deleted.
+        private static readonly object indexGate = new object();
+
+        private readonly List<Recording> items = new List<Recording>();   // oldest first
+
+        public RecordingList(string dataFolder)
+        {
+            Folder = Path.Combine(dataFolder, FolderName);
+        }
+
+        public string Folder { get; private set; }
+
+        public List<Recording> Items { get { return new List<Recording>(items); } }
+
+        public int Count { get { return items.Count; } }
+
+        public string PathOf(Recording r)
+        {
+            return Path.Combine(Folder, r.File);
+        }
+
+        // The list as recordings.txt has it, leaving out any whose file has
+        // gone. Null, or why it could not be read.
+        public string Load()
+        {
+            items.Clear();
+            string index = Path.Combine(Folder, IndexName);
+            try
+            {
+                string[] lines;
+                lock (indexGate)
+                {
+                    if (!System.IO.File.Exists(index))
+                    {
+                        return null;
+                    }
+                    lines = System.IO.File.ReadAllLines(index, Encoding.UTF8);
+                }
+                var gone = new List<string>();
+                foreach (string line in lines)
+                {
+                    Recording r = Parse(line);
+                    if (r == null)
+                    {
+                        continue;
+                    }
+                    if (!System.IO.File.Exists(PathOf(r)))
+                    {
+                        gone.Add(r.File);
+                        continue;
+                    }
+                    items.Add(r);
+                }
+                items.Sort((a, b) => a.StartUtc.CompareTo(b.StartUtc));
+                return (gone.Count > 0) ? Remove(gone) : null;
+            }
+            catch (Exception e)
+            {
+                return e.Message;
+            }
+        }
+
+        // A recording the recorder has written, and already put in the file.
+        public void Add(Recording r)
+        {
+            items.Add(r);
+        }
+
+        // Its line in recordings.txt, from the recorder.
+        public static void Append(string folder, Recording r)
+        {
+            lock (indexGate)
+            {
+                System.IO.File.AppendAllText(Path.Combine(folder, IndexName), Line(r) + "\r\n", Encoding.UTF8);
+            }
+        }
+
+        // The file and its line. Null, or why the file could not be deleted.
+        public string Delete(Recording r)
+        {
+            try
+            {
+                string path = PathOf(r);
+                if (System.IO.File.Exists(path))
+                {
+                    System.IO.File.Delete(path);
+                }
+            }
+            catch (Exception e)
+            {
+                return e.Message;
+            }
+            items.Remove(r);
+            return Remove(new List<string> { r.File });
+        }
+
+        // Several at once, recordings.txt written once: how many went.
+        // problem: null, or why the first that stayed could not be deleted.
+        public int Delete(ICollection<Recording> list, out string problem)
+        {
+            problem = null;
+            var gone = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Recording r in list)
+            {
+                try
+                {
+                    string path = PathOf(r);
+                    if (System.IO.File.Exists(path))
+                    {
+                        System.IO.File.Delete(path);
+                    }
+                    gone.Add(r.File);
+                }
+                catch (Exception e)
+                {
+                    problem = problem ?? e.Message;
+                }
+            }
+            if (gone.Count > 0)
+            {
+                items.RemoveAll(r => gone.Contains(r.File));
+                string written = Remove(new List<string>(gone));
+                problem = problem ?? written;
+            }
+            return gone.Count;
+        }
+
+        // Every recording made before then; how many went.
+        public int DeleteOlderThan(DateTime utc)
+        {
+            var gone = new List<string>();
+            foreach (Recording r in items.ToArray())
+            {
+                if (r.StartUtc >= utc)
+                {
+                    continue;
+                }
+                try
+                {
+                    System.IO.File.Delete(PathOf(r));
+                    items.Remove(r);
+                    gone.Add(r.File);
+                }
+                catch (Exception)
+                {
+                    // In use, perhaps: tried again next time.
+                }
+            }
+            if (gone.Count > 0)
+            {
+                Remove(gone);
+            }
+            return gone.Count;
+        }
+
+        // The lines of those files taken out of recordings.txt; the rest kept
+        // as the file has them, a line the recorder has just added included.
+        private string Remove(List<string> files)
+        {
+            try
+            {
+                lock (indexGate)
+                {
+                    string index = Path.Combine(Folder, IndexName);
+                    if (!System.IO.File.Exists(index))
+                    {
+                        return null;
+                    }
+                    var names = new HashSet<string>(files, StringComparer.OrdinalIgnoreCase);
+                    var kept = new List<string>();
+                    foreach (string line in System.IO.File.ReadAllLines(index, Encoding.UTF8))
+                    {
+                        int tab = line.IndexOf('\t');
+                        if (line.Length > 0 && !names.Contains((tab >= 0) ? line.Substring(0, tab) : line))
+                        {
+                            kept.Add(line);
+                        }
+                    }
+                    System.IO.File.WriteAllLines(index, kept.ToArray(), Encoding.UTF8);
+                }
+                return null;
+            }
+            catch (Exception e)
+            {
+                return e.Message;
+            }
+        }
+
+        // The file, when it began (UTC), the frequency, the mode, how long,
+        // and last the channel's name, which may hold spaces.
+        private static string Line(Recording r)
+        {
+            return string.Join("\t", new[]
+            {
+                r.File,
+                r.StartUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture),
+                r.FrequencyHz.ToString(CultureInfo.InvariantCulture),
+                r.Mode,
+                r.Ms.ToString(CultureInfo.InvariantCulture),
+                (r.Channel ?? "").Replace('\t', ' '),
+            });
+        }
+
+        private static Recording Parse(string line)
+        {
+            string[] f = line.Split('\t');
+            DateTime start;
+            long hz;
+            int ms;
+            if (f.Length < 6 || f[0].Length == 0 || f[0].IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                !DateTime.TryParseExact(f[1], "yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out start) ||
+                !long.TryParse(f[2], NumberStyles.None, CultureInfo.InvariantCulture, out hz) ||
+                !int.TryParse(f[4], NumberStyles.None, CultureInfo.InvariantCulture, out ms))
+            {
+                return null;
+            }
+            return new Recording { File = f[0], StartUtc = start, FrequencyHz = hz, Mode = f[3], Ms = ms, Channel = f[5] };
+        }
+    }
+
+    // ----------------------------------------------------------------------
+
+    public sealed class ClipPlayer
+    {
+        public const int AheadMs = 240;        // handed to the device ahead of what is heard
+        public const int CloseAfterMs = 4000;  // the device is let go this long after the playing stopped
+
+        private readonly ISoundDevice device;
+        private readonly IClock clock;
+        private readonly short[] block = new short[SoundFrame.Samples];
+        private short[] clip;
+        private int written;          // samples handed to the device
+        private int from;             // where the sound handed over since the device was last emptied began
+        private bool playing;
+        private long stoppedAt;
+        private int volume = SoundShaper.VolumeDefault;
+
+        public ClipPlayer(ISoundDevice device, IClock clock)
+        {
+            this.device = device;
+            this.clock = clock;
+        }
+
+        // The file of the recording played or paused; null when none.
+        public string Key { get; private set; }
+
+        public bool Playing { get { return playing; } }
+
+        public int LengthMs { get { return (clip == null) ? 0 : (int)((long)clip.Length * 1000 / SoundFrame.Rate); } }
+
+        public int PositionMs
+        {
+            get
+            {
+                if (clip == null)
+                {
+                    return 0;
+                }
+                int ms = (int)((long)written * 1000 / SoundFrame.Rate) - (playing ? device.QueuedMs : 0);
+                return Math.Max((int)((long)from * 1000 / SoundFrame.Rate), Math.Min(LengthMs, ms));
+            }
+        }
+
+        // Why it cannot be played; null when nothing is wrong.
+        public string Problem { get; private set; }
+
+        // The recording played to its end, with its key.
+        public event Action<string> Ended;
+
+        public int Volume
+        {
+            get { return volume; }
+            set { volume = Math.Max(0, Math.Min(SoundShaper.VolumeMax, value)); }
+        }
+
+        public void Play(string key, short[] samples, int fromMs)
+        {
+            Empty();
+            Key = key;
+            clip = samples ?? new short[0];
+            written = from = Math.Max(0, Math.Min(clip.Length, (int)((long)fromMs * SoundFrame.Rate / 1000)));
+            playing = true;
+            Problem = null;
+        }
+
+        // Stops where it is: Play with the same samples and PositionMs goes on.
+        public void Pause()
+        {
+            if (!playing)
+            {
+                return;
+            }
+            int at = PositionMs;
+            Empty();
+            written = from = (int)((long)at * SoundFrame.Rate / 1000);
+            playing = false;
+            stoppedAt = clock.NowMs;
+        }
+
+        // Goes on from where Pause left it.
+        public void Resume()
+        {
+            if (clip != null && !playing)
+            {
+                playing = true;
+                Problem = null;
+            }
+        }
+
+        public void Stop()
+        {
+            Empty();
+            playing = false;
+            clip = null;
+            Key = null;
+            stoppedAt = clock.NowMs;
+        }
+
+        // To that place in the recording, playing or paused.
+        public void Seek(int ms)
+        {
+            if (clip == null)
+            {
+                return;
+            }
+            bool was = playing;
+            Empty();
+            written = from = Math.Max(0, Math.Min(clip.Length, (int)((long)ms * SoundFrame.Rate / 1000)));
+            playing = was;
+        }
+
+        // What was handed over and not yet heard is thrown away.
+        private void Empty()
+        {
+            if (device.IsOpen)
+            {
+                device.Close();
+            }
+        }
+
+        public void Tick()
+        {
+            if (!playing)
+            {
+                if (device.IsOpen && clock.NowMs - stoppedAt >= CloseAfterMs)
+                {
+                    device.Close();
+                }
+                return;
+            }
+            string problem;
+            if (!device.IsOpen && !device.Open(out problem))
+            {
+                Problem = problem;
+                playing = false;
+                stoppedAt = clock.NowMs;
+                return;
+            }
+            double loud = (volume <= 0) ? 0.0 : Math.Pow(10.0, (volume - SoundShaper.VolumeMax) * 3.0 / 20.0);
+            while (written < clip.Length && device.QueuedMs < AheadMs)
+            {
+                int n = Math.Min(block.Length, clip.Length - written);
+                for (int i = 0; i < n; i++)
+                {
+                    block[i] = (short)Math.Round(clip[written + i] * loud);
+                }
+                if (!device.Write(block, n, out problem))
+                {
+                    Problem = problem;
+                    Empty();
+                    playing = false;
+                    stoppedAt = clock.NowMs;
+                    return;
+                }
+                written += n;
+            }
+            if (written >= clip.Length && device.QueuedMs <= 0)
+            {
+                playing = false;
+                written = from = 0;   // pressed again, it plays from the start
+                stoppedAt = clock.NowMs;
+                Ended?.Invoke(Key);
+            }
+        }
+    }
+}

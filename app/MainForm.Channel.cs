@@ -30,6 +30,7 @@ namespace OpenGD77Companion
     {
         private Panel channelPage;
         private Card tuneCard;
+        private readonly int[] tuneRules = new int[2];   // where the lines between the card's three groups are
         private InputBox tuneBox;
         private FlatButton tuneButton;
         private Segmented tuneMode;
@@ -86,7 +87,7 @@ namespace OpenGD77Companion
 
             // The radio set by hand: a frequency, the mode, the squelch.
             tuneCard = new Card { Dock = DockStyle.Top, Height = S(92), Padding = new Padding(0) };
-            TextLabel frequencyCaption = Words.Line("Frequency", Theme.Small, Theme.TextMuted);
+            TextLabel frequencyCaption = Words.Legend("Frequency");
             tuneBox = new InputBox { TabIndex = 0 };
             tuneBox.Cue = "449.545";
             tuneBox.Box.MaxLength = 18;
@@ -95,20 +96,22 @@ namespace OpenGD77Companion
             TextLabel mhz = Words.Line("MHz", Theme.Body, Theme.TextSoft);
             tuneButton = new FlatButton { Text = "Tune", Kind = ButtonKind.Primary, Font = Theme.BodyBold, Height = S(40), TabIndex = 1, AccessibleName = "Tune the radio to this frequency" };
             tuneButton.FitWidth();
-            TextLabel modeCaption = Words.Line("Mode", Theme.Small, Theme.TextMuted);
+            TextLabel modeCaption = Words.Legend("Mode");
             tuneMode = new Segmented { TabIndex = 2, AccessibleName = "Mode" };
             tuneMode.SetChoices(RadioSettings.Modes, 0);
             tuneMode.Follow(-1);
-            TextLabel squelchCaption = Words.Line("Squelch", Theme.Small, Theme.TextMuted);
+            TextLabel squelchCaption = Words.Legend("Squelch");
             tuneSquelch = new Slider { TabIndex = 3, AccessibleName = "Squelch" };
             tuneSquelch.SetRange(RadioSettings.SquelchMin, RadioSettings.SquelchMax);
             tuneSquelchText = Words.Line("", Theme.BodyBold, Theme.Text);
             tuneCard.Controls.AddRange(new Control[] { frequencyCaption, tuneBox, mhz, tuneButton, modeCaption, tuneMode, squelchCaption, tuneSquelch, tuneSquelchText });
             tuneCard.Resize += (s, e) =>
             {
-                // Three groups in a row, each under its word. In a narrow
-                // window they stand closer, and the squelch's track is shorter.
-                int gap = S((tuneCard.Width < S(860)) ? 16 : 30);
+                // Three groups in a row, each under its legend, with a line
+                // between each two as a front panel has between its sections.
+                // In a narrow window they stand closer, and the squelch's
+                // track is shorter.
+                int gap = S((tuneCard.Width < S(860)) ? 20 : 36);
                 int caption = S(13), row = S(37), high = S(40);
                 int x = S(18);
                 int boxWidth = S(124);
@@ -117,15 +120,24 @@ namespace OpenGD77Companion
                 tuneBox.SetBounds(x, row, boxWidth, high);
                 mhz.SetBounds(tuneBox.Right + S(8), row, mhzWidth, high);
                 tuneButton.Location = new Point(mhz.Right + S(8), row);
+                tuneRules[0] = tuneButton.Right + gap / 2;
                 x = tuneButton.Right + gap;
                 modeCaption.SetBounds(x, caption, tuneMode.Width, S(20));
                 tuneMode.Location = new Point(x, row);
+                tuneRules[1] = tuneMode.Right + gap / 2;
                 x = tuneMode.Right + gap;
                 int figure = Math.Max(Theme.Measure("100%", Theme.BodyBold).Width, Theme.Measure(NoSquelchText, Theme.BodyBold).Width) + S(4);
                 int track = Math.Max(S(70), Math.Min(S(300), tuneCard.Width - x - S(10) - figure - S(18)));
                 squelchCaption.SetBounds(x, caption, track, S(20));
                 tuneSquelch.SetBounds(x, row, track, high);
                 tuneSquelchText.SetBounds(tuneSquelch.Right + S(10), row, figure, high);
+            };
+            tuneCard.Paint += (s, e) =>
+            {
+                foreach (int x in tuneRules)
+                {
+                    Theme.Upright(e.Graphics, Theme.Line, x, S(12), tuneCard.Height - S(12));
+                }
             };
             tuneBox.Box.TextChanged += (s, e) =>
             {
@@ -188,15 +200,11 @@ namespace OpenGD77Companion
 
             // Left: the zones.
             var left = new Card { Dock = DockStyle.Left, Width = S(270) };
-            TextLabel zonesLabel = Words.Line("Zones", Theme.Heading, Theme.Text);
-            zonesLabel.Dock = DockStyle.Top;
-            zonesLabel.Height = S(40);
-            zonesLabel.Padding = new Padding(S(18), 0, 0, 0);
+            var zonesLabel = new LegendStrip { Text = "Zones" };
             zoneList = new DataList
             {
                 Dock = DockStyle.Fill,
                 ShowHeader = false,
-                Lines = false,
                 AccessibleName = "Zones",
                 KeepSelection = true,   // a click under the last zone must not leave no zone picked
             };
@@ -209,7 +217,7 @@ namespace OpenGD77Companion
                 }
                 RadioStatus radio = ConnectedRadio();
                 bool here = radio != null && zones[row].Number == radio.Zone;
-                return new Cell { Text = zones[row].Name, Bold = here, After = here ? "now" : null, AfterTone = Tone.Green };
+                return new Cell { Text = zones[row].Name, Bold = here, After = here ? "now" : null, AfterTone = Tone.Lit };
             };
             zoneList.SelectedIndexChanged += (s, e) =>
             {
@@ -233,13 +241,16 @@ namespace OpenGD77Companion
                 OneClick = true,
             };
             channelList.Add("Name", S(250)).Keep = true;
-            channelList.Add("Frequency (MHz)", S(160), right: true);
+            // The six are 830 wide, a little under the list in a window of the
+            // size the program opens at. Each is as wide as its heading and its
+            // tag need in a small window at 150%, where capitals take most room.
+            channelList.Add("Frequency (MHz)", S(166), right: true);
             channelList.Add("Offset", S(100), right: true);
-            channelList.Add("Mode", S(90));
-            channelList.Add("APRS", S(90));
-            channelList.Add("Transmit", S(140), fill: true);
+            channelList.Add("Mode", S(80));
+            channelList.Add("APRS", S(84));
+            channelList.Add("Transmit", S(150), fill: true);
             channelList.CellAt = ChannelCell;
-            channelList.LookAt = row => new RowLook { Tone = IsCurrentChannel(row) ? Tone.Green : Tone.None };
+            channelList.LookAt = row => new RowLook { Tone = IsCurrentChannel(row) ? Tone.Lit : Tone.None };
             channelList.RowClicked += SwitchToRow;
             channelList.RowActivated += SwitchToRow;
             right.Controls.Add(channelList);
@@ -306,13 +317,13 @@ namespace OpenGD77Companion
             switch (column)
             {
                 case 0:
-                    return new Cell { Text = c.Name, Bold = true, After = now ? "on now" : null, AfterTone = Tone.Green };
+                    return new Cell { Text = c.Name, Bold = true, After = now ? "on now" : null, AfterTone = Tone.Lit };
                 case 1:
                     return new Cell { Text = c.RxText, Bold = now };
                 case 2:
                     return new Cell { Text = c.OffsetText, Soft = true };
                 case 3:
-                    return new Cell { Text = c.ModeText, Tag = c.IsFm ? Tone.Grey : Tone.Violet };
+                    return new Cell { Text = c.ModeText, Tag = c.IsFm ? Tone.Grey : Tone.Teal };
                 case 4:
                     return c.HasAprs ? new Cell { Text = "APRS", Tag = Tone.Blue } : default(Cell);
                 default:
@@ -539,9 +550,33 @@ namespace OpenGD77Companion
                 return;
             }
             channelsOf[zone] = list;
+            if (zone == AllChannelsZone())
+            {
+                OnSavedChannelsListed(list);
+            }
             DoneReading();
             // The zone picked may have changed while the radio answered.
             ShowChannelsOfSelectedZone();
+        }
+
+        // The number of the All Channels zone (the radio lists it last), or
+        // MinValue before the zones are read.
+        private int AllChannelsZone()
+        {
+            return (zones != null && zones.Count > 0) ? zones[zones.Count - 1].Number : int.MinValue;
+        }
+
+        // The channels of All Channels, for the Audio page's filter: asked for
+        // by themselves once the zone picked here has been read.
+        private void AskAllChannels()
+        {
+            int all = AllChannelsZone();
+            if (all == int.MinValue || channelsOf.ContainsKey(all) || worker == null)
+            {
+                return;
+            }
+            askingChannelsOf = all;
+            worker.RequestChannels(all);
         }
 
         private RadioChannel SelectedChannel()
@@ -1173,6 +1208,10 @@ namespace OpenGD77Companion
                     if (picked != null && !channelsOf.ContainsKey(picked.Number))
                     {
                         ShowChannelsOfSelectedZone();
+                    }
+                    else
+                    {
+                        AskAllChannels();
                     }
                 }
             }

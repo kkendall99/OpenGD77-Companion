@@ -2,11 +2,12 @@
 // see license.txt. No commercial use.
 //
 // The small parts the pages are built from, each drawn here in the window's
-// own look (Theme.cs) instead of Windows' standard grey: a button, a box to
-// type in, a switch, a choice of two or three, a choice from a list, a card
-// to put things on, and the slim scroll bar the lists use. They keep what the
-// standard ones give for free: the keyboard (Tab, Space, Enter, the arrows), a
-// mark around the one the keyboard is on, and a name for screen readers.
+// own look (Theme.cs) instead of Windows' standard grey: a key to press, a box
+// to type in, a slide switch, a bank of keys of which one is in, a fader, a
+// choice from a list, a panel to put things on with the strip that names it,
+// and the scroll bar the lists use. They keep what the standard ones give for
+// free: the keyboard (Tab, Space, Enter, the arrows), a mark around the one
+// the keyboard is on, and a name for screen readers.
 
 using System;
 using System.Drawing;
@@ -17,13 +18,14 @@ namespace OpenGD77Companion
 {
     internal enum ButtonKind
     {
-        Primary,    // the one thing this page is for: green
-        Secondary,  // white, with a line round it
+        Primary,    // the one thing this page is for: a dark key
+        Secondary,  // a light key
         Quiet,      // words only, until the pointer is on it
     }
 
-    // A button. Height and width are the caller's; WidthFor() says how wide
-    // its words need it.
+    // A button, drawn as a key: a face lit from above inside an edge, that
+    // goes in when pressed. Height and width are the caller's; WidthFor() says
+    // how wide its words need it.
     internal sealed class FlatButton : Button
     {
         private bool hover;
@@ -78,43 +80,63 @@ namespace OpenGD77Companion
             g.Clear((Parent != null) ? Parent.BackColor : Theme.Page);
             Theme.Smooth(g);
             var r = new RectangleF(0, 0, Width, Height);
-            float radius = Theme.S(8f);
+            bool pressed = down && Enabled;
 
-            Color back, ink, line = Color.Empty;
+            Color ink;
             if (!Enabled)
             {
-                back = (Kind == ButtonKind.Quiet) ? Color.Empty : Theme.GreySoft;
                 ink = Theme.Disabled;
+                if (Kind != ButtonKind.Quiet)
+                {
+                    Theme.Key(g, r, Theme.GreySoft, Theme.GreySoft, Theme.Line, 0);
+                }
             }
             else if (Kind == ButtonKind.Primary)
             {
-                back = down ? Theme.GreenDeep : (hover ? Theme.GreenBright : Theme.Green);
-                ink = Theme.OnGreen;
+                ink = Theme.OnInk;
+                if (pressed)
+                {
+                    Theme.Key(g, r, Theme.OnKeyTop, Theme.MainKeyBottom, Theme.MainKeyEdge, 0);
+                }
+                else
+                {
+                    Theme.Key(g, r, hover ? Theme.MainKeyTopHover : Theme.MainKeyTop, hover ? Theme.MainKeyBottomHover : Theme.MainKeyBottom, Theme.MainKeyEdge, 60);
+                }
             }
             else if (Kind == ButtonKind.Secondary)
             {
-                back = down ? Theme.GreySoft : (hover ? Theme.Hover : Theme.Surface);
                 ink = Theme.Text;
-                line = hover ? Theme.TextMuted : Theme.LineStrong;
+                if (pressed)
+                {
+                    Theme.Key(g, r, Theme.KeyDown, Theme.KeyBottom, Theme.TextSoft, 0);
+                }
+                else
+                {
+                    Theme.Key(g, r, Theme.KeyTop, hover ? Theme.KeyBottomHover : Theme.KeyBottom, hover ? Theme.TextSoft : Theme.LineStrong, 255);
+                }
             }
             else
             {
-                back = down ? Theme.GreySoft : (hover ? Theme.Hover : Color.Empty);
                 ink = Theme.BlueInk;
-            }
-
-            if (!back.IsEmpty)
-            {
-                Theme.FillRound(g, back, r, radius);
-            }
-            if (!line.IsEmpty)
-            {
-                Theme.StrokeRound(g, line, r, radius);
+                if (pressed || hover)
+                {
+                    Theme.FillRound(g, pressed ? Theme.KeyDown : Theme.Hover, r, Theme.Corner);
+                    Theme.StrokeRound(g, Theme.Line, r, Theme.Corner, Theme.EdgeWidth);
+                }
             }
             if (Focused && ShowFocusCues)
             {
-                Theme.StrokeRound(g, Theme.Blue, r, radius, Theme.S(2f));
+                float ring = Theme.S(2f);
+                Theme.StrokeRound(g, Theme.Blue, r, Theme.Corner, ring);
+                if (Kind == ButtonKind.Primary && Enabled)
+                {
+                    // Blue on a dark blue key hardly shows: a light line inside it does.
+                    Theme.StrokeRound(g, Theme.OnInk, new RectangleF(r.X + ring, r.Y + ring, r.Width - ring * 2f, r.Height - ring * 2f), 0f, Theme.EdgeWidth);
+                }
             }
+
+            // A key that is down sits a little lower.
+            int drop = pressed ? Math.Max(1, Theme.S(1)) : 0;
 
             // The picture, the words, the arrow: together, in the middle.
             Size text = Theme.Measure(Text, Font);
@@ -128,21 +150,22 @@ namespace OpenGD77Companion
             int x = (Width - total) / 2;
             if (icon > 0)
             {
-                Icons.Draw(g, Icon, new RectangleF(x, (Height - icon) / 2f, icon, icon), ink, 2f);
+                Icons.Draw(g, Icon, new RectangleF(x, (Height - icon) / 2f + drop, icon, icon), ink, 2f);
                 x += icon + gap;
             }
-            Theme.Draw(g, Text, Font, new Rectangle(x, 0, Math.Max(0, textWidth), Height - Theme.S(1)), ink);
+            Theme.Draw(g, Text, Font, new Rectangle(x, drop, Math.Max(0, textWidth), Height - Theme.S(1)), ink);
             x += textWidth + gap;
             if (chevron > 0)
             {
-                Icons.Draw(g, Glyph.ChevronDown, new RectangleF(x, (Height - chevron) / 2f, chevron, chevron), Enabled ? Theme.TextMuted : Theme.Disabled, 2.4f);
+                Icons.Draw(g, Glyph.ChevronDown, new RectangleF(x, (Height - chevron) / 2f + drop, chevron, chevron), Enabled ? Theme.TextSoft : Theme.Disabled, 2.4f);
             }
         }
     }
 
     // A box to type one line in: Windows' own text box (so the keyboard, the
     // clipboard and other languages' ways of typing all work as ever), inside
-    // a rounded frame that turns blue while it is being typed in.
+    // a frame drawn here: white, set into the panel with a hard edge, which
+    // turns blue while it is being typed in.
     internal sealed class InputBox : Control
     {
         public TextBox Box { get; }
@@ -170,7 +193,7 @@ namespace OpenGD77Companion
             {
                 BorderStyle = BorderStyle.None,
                 Font = Theme.Body,
-                BackColor = Theme.Surface,
+                BackColor = Theme.Well,
                 ForeColor = Theme.Text,
             };
             Box.GotFocus += (s, e) => Invalidate();
@@ -252,7 +275,7 @@ namespace OpenGD77Companion
         protected override void OnEnabledChanged(EventArgs e)
         {
             base.OnEnabledChanged(e);
-            Box.BackColor = Enabled ? Theme.Surface : Theme.Page;
+            Box.BackColor = Enabled ? Theme.Well : Theme.GreySoft;
             Invalidate();
         }
 
@@ -262,15 +285,18 @@ namespace OpenGD77Companion
             g.Clear((Parent != null) ? Parent.BackColor : Theme.Page);
             Theme.Smooth(g);
             var r = new RectangleF(0, 0, Width, Height);
-            float radius = Theme.S(8f);
-            Theme.FillRound(g, Enabled ? Theme.Surface : Theme.Page, r, radius);
+            float radius = Theme.Corner;
+            Theme.FillRound(g, Enabled ? Theme.Well : Theme.GreySoft, r, radius);
             if (Box.Focused)
             {
                 Theme.StrokeRound(g, Theme.Blue, r, radius, Theme.S(2f));
             }
             else
             {
-                Theme.StrokeRound(g, Theme.LineStrong, r, radius);
+                // Set in: a shadow under its upper edge.
+                int edge = Theme.EdgeWidth;
+                Theme.Hairline(g, Theme.Mix(Enabled ? Theme.Well : Theme.GreySoft, Theme.LineStrong, 0.28f), edge, edge, Width - edge);
+                Theme.StrokeRound(g, Enabled ? Theme.LineStrong : Theme.Line, r, radius, edge);
             }
             if (Icon != Glyph.None)
             {
@@ -280,7 +306,9 @@ namespace OpenGD77Companion
         }
     }
 
-    // A switch with its words beside it: on (green, the knob at the right) or off.
+    // A slide switch with its words beside it. On: the slide at the right, and
+    // ON lit in the display's light where it was. Off: the slide at the left,
+    // and OFF.
     internal sealed class Toggle : Control
     {
         private bool on;
@@ -313,9 +341,11 @@ namespace OpenGD77Companion
             }
         }
 
+        private static int SwitchWidth { get { return Theme.S(58); } }
+
         public void FitWidth()
         {
-            Width = Theme.S(46) + Theme.S(12) + Theme.Measure(Text, Font).Width + Theme.S(6);
+            Width = Theme.S(2) + SwitchWidth + Theme.S(12) + Theme.Measure(Text, Font).Width + Theme.S(6);
         }
 
         protected override void OnTextChanged(EventArgs e)
@@ -355,24 +385,39 @@ namespace OpenGD77Companion
             Graphics g = e.Graphics;
             g.Clear((Parent != null) ? Parent.BackColor : Theme.Surface);
             Theme.Smooth(g);
-            float w = Theme.S(46f), h = Theme.S(26f);
-            var track = new RectangleF(Theme.S(2f), (Height - h) / 2f, w, h);
-            Color back = on ? (hover ? Theme.GreenDeep : Theme.Green) : (hover ? Theme.TextMuted : Theme.Disabled);
-            Theme.FillRound(g, back, track, h / 2f);
-            float knob = h - Theme.S(6f);
-            float kx = on ? track.Right - knob - Theme.S(3f) : track.X + Theme.S(3f);
-            Theme.FillCircle(g, Color.White, kx + knob / 2f, track.Y + h / 2f, knob / 2f);
+            int w = SwitchWidth, h = Theme.S(26);
+            var track = new Rectangle(Theme.S(2), (Height - h) / 2, w, h);
+            int slide = Theme.S(22), inset = Theme.S(3);
+            var knob = new Rectangle(on ? track.Right - inset - slide : track.X + inset, track.Y + inset, slide, h - inset * 2);
+            var word = on
+                ? Rectangle.FromLTRB(track.X + inset, track.Y, knob.X, track.Bottom)
+                : Rectangle.FromLTRB(knob.Right, track.Y, track.Right - inset, track.Bottom);
+            if (on)
+            {
+                Theme.Key(g, track, Theme.OnKeyTop, Theme.OnKeyBottom, Theme.OnKeyEdge, 0);
+                Theme.DrawLegend(g, "On", word, Enabled ? Theme.Lit : Theme.Disabled, 0);
+            }
+            else
+            {
+                Theme.Key(g, track, Theme.Slot, Theme.Mix(Theme.Slot, Theme.Surface, 0.35f), hover ? Theme.TextSoft : Theme.LineStrong, 0);
+                Theme.DrawLegend(g, "Off", word, Enabled ? Theme.TextSoft : Theme.Disabled, 0);
+            }
+            // The slide: a small key, with two ridges for the finger.
+            Theme.Key(g, knob, Theme.KeyTop, hover ? Theme.KeyBottomHover : Theme.KeyBottom, on ? Theme.OnKeyEdge : Theme.TextSoft, 255);
+            int ridge = Theme.S(3), middle = knob.X + knob.Width / 2;
+            Theme.Upright(g, Theme.LineStrong, middle - ridge, knob.Y + Theme.S(5), knob.Bottom - Theme.S(5));
+            Theme.Upright(g, Theme.LineStrong, middle + ridge - Theme.EdgeWidth, knob.Y + Theme.S(5), knob.Bottom - Theme.S(5));
             if (Focused && ShowFocusCues)
             {
-                Theme.StrokeRound(g, Theme.Blue, RectangleF.Inflate(track, Theme.S(2f), Theme.S(2f)), h / 2f + Theme.S(2f), Theme.S(2f));
+                Theme.StrokeRound(g, Theme.Blue, RectangleF.Inflate(track, Theme.S(2f), Theme.S(2f)), Theme.Corner + Theme.S(2f), Theme.S(2f));
             }
             int x = (int)(track.Right + Theme.S(12));
             Theme.Draw(g, Text, Font, new Rectangle(x, 0, Width - x, Height), Enabled ? Theme.Text : Theme.Disabled);
         }
     }
 
-    // One of a few, side by side: the chosen one stands out as a white key on
-    // a grey ground.
+    // One of a few, side by side: a bank of keys set in a slot. The chosen
+    // one is in: dark, with its lamp lit.
     internal sealed class Segmented : Control
     {
         private string[] choices = new string[0];
@@ -518,28 +563,55 @@ namespace OpenGD77Companion
             g.Clear((Parent != null) ? Parent.BackColor : Theme.Surface);
             Theme.Smooth(g);
             var all = new RectangleF(0, 0, Width, Height);
-            Theme.FillRound(g, Theme.GreySoft, all, Theme.S(10f));
-            for (int i = 0; i < choices.Length; i++)
+            Theme.FillRound(g, Enabled ? Theme.Slot : Theme.GreySoft, all, Theme.Corner);
+            Theme.StrokeRound(g, Enabled ? Theme.LineStrong : Theme.Line, all, Theme.Corner, Theme.EdgeWidth);
+            int edge = Theme.EdgeWidth;
+            // The chosen key last: each key shares its edge with the one
+            // before it, and the dark key's edge is the one that shows.
+            for (int pass = 0; pass < 2; pass++)
             {
-                Rectangle key = Key(i);
-                if (i == selected)
+                for (int i = 0; i < choices.Length; i++)
                 {
-                    Theme.FillRound(g, Theme.Surface, key, Theme.S(7f));
-                    Theme.StrokeRound(g, Theme.LineStrong, key, Theme.S(7f));
+                    bool chosen = i == selected;
+                    if (chosen != (pass == 1))
+                    {
+                        continue;
+                    }
+                    Rectangle key = Key(i);
+                    if (i > 0)
+                    {
+                        key = Rectangle.FromLTRB(key.X - edge, key.Y, key.Right, key.Bottom);
+                    }
+                    Color ink;
+                    if (!Enabled)
+                    {
+                        Theme.Key(g, key, chosen ? Theme.Slot : Theme.GreySoft, chosen ? Theme.Slot : Theme.GreySoft, Theme.Line, 0);
+                        ink = chosen ? Theme.TextMuted : Theme.Disabled;
+                    }
+                    else if (chosen)
+                    {
+                        Theme.Key(g, key, Theme.OnKeyTop, Theme.OnKeyBottom, Theme.OnKeyEdge, 0);
+                        Theme.Lamp(g, key.X + Theme.S(11f), key.Y + key.Height / 2f, Theme.S(3f), true);
+                        ink = Theme.OnInk;
+                    }
+                    else
+                    {
+                        Theme.Key(g, key, Theme.KeyTop, (i == hover) ? Theme.KeyBottomHover : Theme.KeyBottom, Theme.LineStrong, 255);
+                        ink = (i == hover) ? Theme.Text : Theme.TextSoft;
+                    }
+                    Theme.DrawCentre(g, choices[i], Font, Key(i), ink);
                 }
-                Color ink = !Enabled ? Theme.Disabled : (i == selected) ? Theme.Text : ((i == hover) ? Theme.Text : Theme.TextSoft);
-                Theme.DrawCentre(g, choices[i], Font, key, ink);
             }
             if (Focused && ShowFocusCues)
             {
-                Theme.StrokeRound(g, Theme.Blue, all, Theme.S(10f), Theme.S(2f));
+                Theme.StrokeRound(g, Theme.Blue, all, Theme.Corner, Theme.S(2f));
             }
         }
     }
 
-    // A knob on a track, for a whole number between two others: dragged, or
-    // put where the track is clicked, or moved a step with the arrow keys.
-    // Left is the least.
+    // A fader, for a whole number between two others: a cap on a slot, over a
+    // scale of ten parts. Dragged, or put where the slot is clicked, or moved
+    // a step with the arrow keys. Left is the least.
     //
     // It is never disabled for what changes from moment to moment (the squelch
     // of a radio that is on a DMR channel now and an FM one the next): then it
@@ -597,7 +669,7 @@ namespace OpenGD77Companion
         }
 
         // Shows a value that was set somewhere else (on the radio): nobody is
-        // told. Not while the knob is being dragged.
+        // told. Not while the cap is being dragged.
         public void Follow(int shown)
         {
             shown = Math.Max(minimum, Math.Min(maximum, shown));
@@ -608,7 +680,7 @@ namespace OpenGD77Companion
             }
         }
 
-        private int Knob { get { return Theme.S(9); } }
+        private int Knob { get { return Theme.S(8); } }      // half the cap's width
 
         private float KnobX(int of)
         {
@@ -752,29 +824,44 @@ namespace OpenGD77Companion
             }
             Theme.Smooth(g);
             bool live = ready && Enabled;
-            float middle = Height / 2f;
-            float thick = Theme.S(6f);
-            float left = Theme.S(2) + Knob, right = Width - Theme.S(2) - Knob;
-            float at = KnobX(value);
+            int middle = Height / 2 - Theme.S(2);
+            int thick = Theme.S(6);
+            int left = Theme.S(2) + Knob, right = Width - Theme.S(2) - Knob;
+            int at = (int)Math.Round(KnobX(value));
 
-            // The track, and the part of it up to the knob.
-            Theme.FillRound(g, Theme.GreySoft, new RectangleF(left - thick / 2f, middle - thick / 2f, right - left + thick, thick), thick / 2f);
+            // The slot, and the part of it up to the cap.
+            var slot = new RectangleF(left - thick / 2f, middle - thick / 2f, right - left + thick, thick);
+            Theme.FillRound(g, live ? Theme.Slot : Theme.GreySoft, slot, Theme.Corner);
             if (live && at > left)
             {
-                Theme.FillRound(g, Theme.Blue, new RectangleF(left - thick / 2f, middle - thick / 2f, at - left + thick, thick), thick / 2f);
+                Theme.FillRound(g, Theme.MainKeyBottom, new RectangleF(slot.X, slot.Y, at - slot.X, thick), Theme.Corner);
+            }
+            Theme.StrokeRound(g, live ? Theme.LineStrong : Theme.Line, slot, Theme.Corner, Theme.EdgeWidth);
+
+            // The scale under it: ten parts, the ends and the middle longer.
+            int scaleTop = middle + thick / 2 + Theme.S(5);
+            for (int i = 0; i <= 10; i++)
+            {
+                int x = left + (int)Math.Round((right - left) * i / 10.0) - Theme.EdgeWidth / 2;
+                Theme.Upright(g, live ? Theme.LineStrong : Theme.Line, x, scaleTop, scaleTop + Theme.S((i % 5 == 0) ? 6 : 3));
             }
 
-            // The knob: white, with an edge; larger under the hand.
-            float r = Knob - ((dragging || (hover && live)) ? 0f : Theme.S(1f));
+            // The cap: a key standing across the slot, with a line where it points.
+            bool held = dragging || (hover && live);
+            var cap = new RectangleF(at - Knob, middle - Theme.S(13), Knob * 2, Theme.S(26));
             if (live)
             {
-                Theme.FillCircle(g, Color.FromArgb(28, Theme.Text), at, middle + Theme.S(1f), r + Theme.S(1f));
+                Theme.Key(g, cap, Theme.KeyTop, held ? Theme.KeyBottomHover : Theme.KeyBottom, held ? Theme.Text : Theme.TextSoft, 255);
             }
-            Theme.FillCircle(g, live ? Theme.Blue : Theme.LineStrong, at, middle, r);
-            Theme.FillCircle(g, live ? Theme.Surface : Theme.Page, at, middle, r - Math.Max(2f, Theme.S(dragging ? 3f : 2.5f)));
+            else
+            {
+                Theme.Key(g, cap, Theme.GreySoft, Theme.GreySoft, Theme.Disabled, 0);
+            }
+            Theme.Upright(g, live ? Theme.MainKeyBottom : Theme.Disabled, at - Theme.EdgeWidth / 2, (int)cap.Y + Theme.S(5), (int)cap.Bottom - Theme.S(5));
             if (Focused && ShowFocusCues)
             {
-                Theme.StrokeRound(g, Theme.Blue, new RectangleF(1, 1, Width - 2, Height - 2), Theme.S(8f), Theme.S(2f));
+                int inset = Theme.EdgeWidth;
+                Theme.StrokeRound(g, Theme.Blue, new RectangleF(inset, inset, Width - inset * 2, Height - inset * 2), Theme.Corner, Theme.S(2f));
             }
         }
     }
@@ -815,6 +902,22 @@ namespace OpenGD77Companion
             get { return selected; }
         }
 
+        // A line in the menu under this choice; -1 for none.
+        public int RuleAfter { get; set; } = -1;
+
+        // Small words at the right of a choice in the menu (a count); null or "" for none.
+        public Func<int, string> NoteAt { get; set; }
+
+        // Picks a choice as the program's doing: SelectedIndexChanged is not raised.
+        public void Choose(int index)
+        {
+            if (index >= 0 && index < choices.Length)
+            {
+                selected = index;
+                button.Text = choices[index];
+            }
+        }
+
         private void Open()
         {
             ContextMenuStrip menu = Menus.Make();
@@ -822,6 +925,10 @@ namespace OpenGD77Companion
             menu.ShowCheckMargin = true;
             for (int i = 0; i < choices.Length; i++)
             {
+                if (i == RuleAfter + 1 && i > 0)
+                {
+                    menu.Items.Add(new ToolStripSeparator());
+                }
                 int index = i;
                 ToolStripMenuItem item = Menus.Add(menu, choices[i], () =>
                 {
@@ -833,27 +940,33 @@ namespace OpenGD77Companion
                     }
                 });
                 item.Checked = i == selected;
+                string note = (NoteAt != null) ? NoteAt(i) : null;
+                if (!string.IsNullOrEmpty(note))
+                {
+                    item.ShortcutKeyDisplayString = note;
+                }
             }
             menu.Closed += (s, e) => BeginInvoke((Action)menu.Dispose);
             menu.Show(this, new Point(0, Height + Theme.S(2)));
         }
     }
 
-    // A white card with rounded corners, on the page's grey: what a page puts
-    // its lists and settings on. What goes inside is placed within Padding,
-    // which keeps square things clear of the round corners.
+    // A panel: a flat plate with a hard edge, lying on the case's grey. What a
+    // page puts its lists and settings on. What goes inside is placed within
+    // Padding, which is the edge's width unless the page says otherwise, so
+    // that a list or a strip in it reaches the edge.
     internal class Card : Panel
     {
         public Card()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = Theme.Surface;
-            Padding = new Padding(Theme.S(6));
+            Padding = new Padding(Theme.EdgeWidth);
         }
 
         public Color Ground { get; set; } = Theme.Page;      // what shows outside the corners
         public Color Fill { get; set; } = Theme.Surface;
-        public Color Edge { get; set; } = Theme.Line;
+        public Color Edge { get; set; } = Theme.LineStrong;
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
@@ -861,13 +974,52 @@ namespace OpenGD77Companion
             g.Clear(Ground);
             Theme.Smooth(g);
             var r = new RectangleF(0, 0, Width, Height);
-            Theme.FillRound(g, Fill, r, Theme.S(12f));
-            Theme.StrokeRound(g, Edge, r, Theme.S(12f));
+            Theme.FillRound(g, Fill, r, Theme.Corner);
+            Theme.StrokeRound(g, Edge, r, Theme.Corner, Theme.EdgeWidth);
         }
     }
 
-    // The scroll bar of the lists: a slim rounded thumb that thickens under
-    // the pointer. Value runs from 0 to Total - Page.
+    // The strip across the top of a panel that names it, in small capitals.
+    internal sealed class LegendStrip : Control
+    {
+        public LegendStrip()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+            BackColor = Theme.Legend;
+            Dock = DockStyle.Top;
+            Height = High;
+            AccessibleRole = AccessibleRole.StaticText;
+        }
+
+        // As high as the strip of headings over a list (DataList), so that two
+        // panels side by side line up.
+        public static int High { get { return Theme.S(34); } }
+
+        protected override void OnTextChanged(EventArgs e)
+        {
+            base.OnTextChanged(e);
+            AccessibleName = Text;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(BackColor);
+            int edge = Theme.EdgeWidth;
+            // A small square before the words, as a section is marked on a panel.
+            int mark = Theme.S(7), left = Theme.S(18);
+            Theme.Fill(g, Theme.MainKeyBottom, new Rectangle(left, (Height - edge - mark) / 2, mark, mark));
+            left += mark + Theme.S(9);
+            Theme.DrawLegend(g, Text, new Rectangle(left, 0, Math.Max(0, Width - left - Theme.S(18)), Height - edge), Theme.TextSoft);
+            Theme.Hairline(g, Theme.LineStrong, 0, Height - edge, Width);
+        }
+    }
+
+    // The scroll bar of the lists: a square thumb in a track of its own, that
+    // darkens under the pointer. Value runs from 0 to Total - Page.
     internal sealed class SlimScroll : Control
     {
         private readonly bool across;
@@ -1014,14 +1166,22 @@ namespace OpenGD77Companion
             {
                 return;
             }
-            Theme.Smooth(g);
-            bool strong = hover || dragging;
-            float thick = Theme.S(strong ? 10f : 6f);
-            float start = ThumbStart + Theme.S(2f), length = ThumbLength - Theme.S(4f);
-            RectangleF thumb = across
-                ? new RectangleF(start, (Height - thick) / 2f, length, thick)
-                : new RectangleF((Width - thick) / 2f, start, thick, length);
-            Theme.FillRound(g, dragging ? Theme.TextMuted : (hover ? Theme.Disabled : Theme.LineStrong), thumb, thick / 2f);
+            // The track, with a line along the side the list is on.
+            Theme.Fill(g, Theme.Hover, ClientRectangle);
+            if (across)
+            {
+                Theme.Hairline(g, Theme.Line, 0, 0, Width);
+            }
+            else
+            {
+                Theme.Upright(g, Theme.Line, 0, 0, Height);
+            }
+            int inset = Theme.S(3);
+            int start = ThumbStart + inset, length = ThumbLength - inset * 2;
+            Rectangle thumb = across
+                ? new Rectangle(start, inset + Theme.EdgeWidth, length, Height - inset * 2 - Theme.EdgeWidth)
+                : new Rectangle(inset + Theme.EdgeWidth, start, Width - inset * 2 - Theme.EdgeWidth, length);
+            Theme.Fill(g, dragging ? Theme.TextSoft : (hover ? Theme.LineStrong : Theme.Mix(Theme.LineStrong, Theme.Hover, 0.35f)), thumb);
         }
     }
 
@@ -1029,12 +1189,25 @@ namespace OpenGD77Companion
     // (Theme.Draw), so that they are measured and drawn alike everywhere.
     // One line, cut short with "..." when it does not fit; or wrapped
     // (Words.Wrapping), and then as tall as its words need and no wider than
-    // Widest.
+    // Widest; or a legend (Words.Legend): small capitals, over the thing they
+    // name.
     internal sealed class TextLabel : Control
     {
         private readonly bool wrap;
         private int widest = int.MaxValue;
         private bool alignRight;
+        private bool legend;
+
+        // One line, in small capitals (Theme.DrawLegend).
+        public bool Legend
+        {
+            get { return legend; }
+            set
+            {
+                legend = value;
+                Invalidate();
+            }
+        }
 
         public TextLabel(bool wrap)
         {
@@ -1130,6 +1303,11 @@ namespace OpenGD77Companion
                 return;
             }
             var r = new Rectangle(Padding.Left, 0, Width - Padding.Left - Padding.Right, Height);
+            if (legend)
+            {
+                Theme.DrawLegend(g, Text, r, ink, alignRight ? 1 : -1);
+                return;
+            }
             Theme.Draw(g, Text, Font, r, ink, alignRight ? (Theme.OneLine | TextFormatFlags.Right) : Theme.OneLine);
         }
     }
@@ -1145,6 +1323,18 @@ namespace OpenGD77Companion
                 ForeColor = color,
                 Text = text,
                 Height = font.Height + Theme.S(6),
+            };
+        }
+
+        // Small capitals over the thing they name.
+        public static TextLabel Legend(string text)
+        {
+            return new TextLabel(false)
+            {
+                Legend = true,
+                ForeColor = Theme.TextSoft,
+                Text = text,
+                Height = Theme.LegendHeight + Theme.S(6),
             };
         }
 
@@ -1232,7 +1422,7 @@ namespace OpenGD77Companion
                 Control one = c;
                 if (!(one is Panel))
                 {
-                    // Not the cards themselves: a card can be taller than the window.
+                    // Not the panels themselves: a panel can be taller than the window.
                     one.Enter += (s, e) => Show(one);
                 }
                 Follow(one);

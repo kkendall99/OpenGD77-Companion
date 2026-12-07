@@ -12,8 +12,8 @@
 // Everything it shows is invented, and it keeps its files apart from the real
 // program's (a folder of its own under the temporary folder). It reaches into
 // the window by name (reflection) to press what a person would press, so the
-// program itself carries nothing for the preview beyond LinkWorker.PortsFor
-// and Program.DataFolder.
+// program itself carries nothing for the preview beyond LinkWorker.PortsFor,
+// LinkWorker.SoundFor and Program.DataFolder.
 
 using System;
 using System.Collections.Generic;
@@ -26,14 +26,59 @@ using OpenGD77Companion.Core;
 
 namespace OpenGD77Companion.Preview
 {
+    // A sound output that plays to nobody, in real time; or one that will
+    // not open, for the picture of that.
+    internal sealed class PretendSound : ISoundDevice
+    {
+        private readonly System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+        private long playedUntil;
+
+        public volatile string Fails;
+
+        public bool IsOpen { get; private set; }
+
+        public bool Open(out string problem)
+        {
+            problem = Fails;
+            IsOpen = problem == null;
+            playedUntil = watch.ElapsedMilliseconds;
+            return IsOpen;
+        }
+
+        public string Close()
+        {
+            IsOpen = false;
+            return null;
+        }
+
+        public int QueuedMs
+        {
+            get { return IsOpen ? (int)Math.Max(0, playedUntil - watch.ElapsedMilliseconds) : 0; }
+        }
+
+        public bool Write(short[] samples, int count, out string problem)
+        {
+            problem = Fails;
+            if (!IsOpen || problem != null)
+            {
+                problem = problem ?? "not open";
+                return false;
+            }
+            playedUntil = Math.Max(playedUntil, watch.ElapsedMilliseconds) + count * 1000 / SoundFrame.Rate;
+            return true;
+        }
+    }
+
     internal static class PreviewProgram
     {
         private const string Me = "KD7YCX-7";
+        private static readonly PretendSound sound = new PretendSound();
 
         private static MainForm form;
         private static PretendRadio radio;
         private static string folder;
         private static bool stay;
+        private static string only;       // --only audio: just the Audio page's pictures
         private static readonly Random random = new Random(7);
 
         [STAThread]
@@ -44,6 +89,10 @@ namespace OpenGD77Companion.Preview
                 if (args[i] == "--stay")
                 {
                     stay = true;
+                }
+                else if (args[i] == "--only" && i + 1 < args.Length)
+                {
+                    only = args[++i];
                 }
                 else if (args[i] == "--scale" && i + 1 < args.Length)
                 {
@@ -72,6 +121,8 @@ namespace OpenGD77Companion.Preview
             radio = new PretendRadio { State = Pretend.Unplugged };
             radio.Answering.Add("W7ABC-9");
             LinkWorker.PortsFor = detail => radio;
+            LinkWorker.SoundFor = () => sound;
+            LinkWorker.ClipSoundFor = () => new PretendSound();
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -198,6 +249,28 @@ namespace OpenGD77Companion.Preview
 
         private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
+        // Moves a page so that the panel one of its controls is in starts at
+        // the top: in a narrow window the panels are in one column, and the
+        // one a picture is about is further down.
+        private static void BringPanelUp(string field)
+        {
+            Control inside = Get<Control>(field);
+            Control panel = inside.Parent;
+            Control p = panel;
+            while (p != null && !(p is ScrollArea))
+            {
+                p = p.Parent;
+            }
+            var area = p as ScrollArea;
+            if (area == null)
+            {
+                throw new InvalidOperationException(field + " is not on a page that scrolls");
+            }
+            object bar = typeof(ScrollArea).GetField("bar", Hidden).GetValue(area);
+            Rectangle r = area.Content.RectangleToClient(panel.RectangleToScreen(panel.ClientRectangle));
+            typeof(SlimScroll).GetProperty("Value").SetValue(bar, Math.Max(0, r.Top - Theme.S(12)), null);
+        }
+
         private static T Get<T>(string field) where T : class
         {
             FieldInfo f = typeof(MainForm).GetField(field, Hidden);
@@ -235,6 +308,13 @@ namespace OpenGD77Companion.Preview
 
         private static void Play()
         {
+            if (only == "audio")
+            {
+                PlayAudio();
+                Run();
+                return;
+            }
+
             // No radio yet: the cable is out.
             After(1600, () => Shot("01-looking"));
             After(100, () => radio.State = Pretend.Working);
@@ -492,7 +572,7 @@ namespace OpenGD77Companion.Preview
             });
             After(3000, () =>
             {
-                radio.LinkVersion = 5;
+                radio.LinkVersion = 6;
                 radio.State = Pretend.Working;
             });
 
@@ -695,6 +775,94 @@ namespace OpenGD77Companion.Preview
                 Page("heardPage");
             });
 
+            // Listen: the tall key at the right of the panel. Pressed, its
+            // lamp is lit; while somebody talks the loudspeaker's waves are.
+            After(300, () => PressKey(RadioDisplay.KeyListen));
+            After(900, () => Shot("67-listen-on"));
+            After(100, () =>
+            {
+                radio.Talking = true;
+                radio.Signal(-82, true);
+            });
+            After(900, () => Shot("68-listen-sound-arriving"));
+
+            // The volume knob over the Listen key: dragged up two steps, the
+            // picture taken with the button still down (the display shows
+            // VOL); let go, the meter is back a moment later; turned to Off
+            // by the wheel; and back to 8 with the keys.
+            After(300, () =>
+            {
+                // In one step: the preview moves the pointer away before each,
+                // and a move without the button would end the drag.
+                DragKnob(0);
+                DragKnob(-Theme.S(7) * 2 - Theme.S(3));
+            });
+            After(400, () => Shot("68b-volume-turning"));
+            After(100, () => DragKnob(int.MinValue));
+            After(2200, () => Shot("68c-volume-set"));
+            After(100, () => WheelKnob(-KnobTurn.Notch * 12));
+            After(400, () => Shot("68d-volume-off"));
+            After(2000, () => Knob().Step(8));
+            After(100, () => Page("settingsPage"));
+            After(300, () => BringPanelUp("listenSwitch"));
+            After(300, () => Shot("69-listen-settings"));
+            After(100, () => Page("detailsPage"));
+            After(600, () => Shot("70-listen-details"));
+            After(100, () =>
+            {
+                Page("heardPage");
+                before = form.Size;
+                form.Size = form.MinimumSize;
+            });
+            After(600, () => Shot("71-listen-narrow"));
+            After(100, () => Page("settingsPage"));
+            After(300, () => BringPanelUp("listenSwitch"));
+            After(300, () => Shot("72-listen-settings-narrow"));
+            After(100, () =>
+            {
+                Page("heardPage");
+                form.Size = new Size(Theme.S(1180), Theme.S(620));
+            });
+            After(600, () => Shot("73-listen-short-window"));
+            After(100, () => form.Size = before);
+
+            // A DMR call is heard the same way.
+            After(100, () => radio.GoTo("Phoenix DMR", "Local 9"));
+            After(1500, () => Shot("74-listen-dmr-call"));
+            After(100, () => radio.GoTo("All FM", "Shaw Butte"));
+
+            // This PC cannot play it: a cross on the key, and a sentence.
+            After(1200, () =>
+            {
+                PressKey(RadioDisplay.KeyListen);
+                sound.Fails = SoundOut.NoOutput;
+            });
+            After(900, () => PressKey(RadioDisplay.KeyListen));
+            After(1500, () => Shot("75-listen-no-sound-output"));
+            After(100, () =>
+            {
+                sound.Fails = null;
+                radio.Talking = false;
+                radio.Signal(PretendRadio.Floor, false);
+            });
+            After(900, () => PressKey(RadioDisplay.KeyListen));
+            After(1500, () => Shot("76-listen-off"));
+
+            // Firmware from before the radio's sound: the key is dim, and
+            // pressing it says what is needed.
+            After(100, () => radio.State = Pretend.Unplugged);
+            After(3000, () =>
+            {
+                radio.LinkVersion = 5;
+                radio.State = Pretend.Working;
+            });
+            After(4500, () => PressKey(RadioDisplay.KeyListen));
+            After(900, () => Shot("77-listen-needs-newer-firmware"));
+            After(100, () => Page("settingsPage"));
+            After(300, () => BringPanelUp("listenSwitch"));
+            After(300, () => Shot("78-listen-settings-older-firmware"));
+            After(100, () => Page("heardPage"));
+
             After(300, () =>
             {
                 if (!stay)
@@ -712,6 +880,67 @@ namespace OpenGD77Companion.Preview
                 air.Start();
             });
 
+            Run();
+        }
+
+        // The Audio page: REC pressed, somebody talks three times (each a
+        // recording), and one of them played.
+        private static void PlayAudio()
+        {
+            After(300, () => radio.State = Pretend.Working);
+            After(5000, () => Page("audioPage"));
+            After(600, () => Shot("audio-01-empty"));
+            After(100, () => Get<AudioDeck>("deck").RecordKey.PerformClick());
+            After(1500, () => Shot("audio-02-armed"));
+            for (int i = 0; i < 3; i++)
+            {
+                int talk = 2500 + i * 1700;
+                int dbm = -78 - i * 6;
+                After(200, () =>
+                {
+                    radio.Talking = true;
+                    radio.Signal(dbm, true);
+                });
+                if (i == 1)
+                {
+                    After(1600, () => Shot("audio-03-recording"));
+                    After(talk - 1600, () => { });
+                }
+                else
+                {
+                    After(talk, () => { });
+                }
+                After(1, () =>
+                {
+                    radio.Talking = false;
+                    radio.Signal(PretendRadio.Floor, false);
+                });
+                After(2200, () => { });
+            }
+            After(500, () => Shot("audio-04-list"));
+            After(100, () =>
+            {
+                Get<DataList>("recordingsView").SelectedIndex = 1;
+                Get<AudioDeck>("deck").PlayKey.PerformClick();
+            });
+            After(1700, () => Shot("audio-05-playing"));
+            After(100, () => Get<AudioDeck>("deck").PlayKey.PerformClick());
+            After(500, () => Shot("audio-06-paused"));
+            After(100, () => { Do("TickRecording", 0, false); Do("TickRecording", 2, false); });
+            After(400, () => Shot("audio-07-ticked"));
+            After(100, () => Do("TickAll"));
+            After(400, () => Shot("audio-08-all-ticked"));
+            After(300, () =>
+            {
+                if (!stay)
+                {
+                    form.Close();
+                }
+            });
+        }
+
+        private static void Run()
+        {
             var timer = new Timer();
             int at = 0;
             timer.Tick += (s, e) =>
@@ -742,7 +971,7 @@ namespace OpenGD77Companion.Preview
         }
 
         // The keys on the radio's panel in the band: 0 Scan, 1 Nuisance, 2 Continue,
-        // RadioDisplay.KeyUp and KeyDown for the channel.
+        // RadioDisplay.KeyUp and KeyDown for the channel, KeyListen for the sound.
         private static RadioKey Key(int which)
         {
             HeaderBar band = Get<HeaderBar>("header");
@@ -752,6 +981,44 @@ namespace OpenGD77Companion.Preview
                 throw new InvalidOperationException("HeaderBar has no field keys");
             }
             return ((RadioKey[])f.GetValue(band))[which];
+        }
+
+        // The volume knob over the Listen key.
+        private static VolumeKnob Knob()
+        {
+            HeaderBar band = Get<HeaderBar>("header");
+            FieldInfo f = typeof(HeaderBar).GetField("knob", Hidden);
+            if (f == null)
+            {
+                throw new InvalidOperationException("HeaderBar has no field knob");
+            }
+            return (VolumeKnob)f.GetValue(band);
+        }
+
+        // A drag on the knob through its own mouse handling, as Windows would
+        // send it: 0 presses the button at the knob's middle, another number
+        // moves the pointer that far up (less than 0) or down from there with
+        // the button held, and int.MinValue lets go.
+        private static void DragKnob(int dy)
+        {
+            VolumeKnob knob = Knob();
+            if (!knob.Visible)
+            {
+                Console.Error.WriteLine("The knob is not in the band to be turned.");
+                return;
+            }
+            int x = knob.Width / 2, y = knob.Height / 2;
+            string what = (dy == 0) ? "OnMouseDown" : (dy == int.MinValue) ? "OnMouseUp" : "OnMouseMove";
+            var e = new MouseEventArgs(MouseButtons.Left, (dy == int.MinValue) ? 0 : 1, x, (dy == 0 || dy == int.MinValue) ? y : y + dy, 0);
+            MethodInfo m = typeof(VolumeKnob).GetMethod(what, Hidden);
+            m.Invoke(knob, new object[] { e });
+        }
+
+        private static void WheelKnob(int delta)
+        {
+            VolumeKnob knob = Knob();
+            MethodInfo m = typeof(VolumeKnob).GetMethod("OnMouseWheel", Hidden);
+            m.Invoke(knob, new object[] { new HandledMouseEventArgs(MouseButtons.None, 0, knob.Width / 2, knob.Height / 2, delta) });
         }
 
         private static void PressKey(int which)

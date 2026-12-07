@@ -5,13 +5,17 @@
 // the radio, in large type: connected (green; the callsign, and beside it the
 // radio's front panel: two lights and a display with the channel, the
 // frequency and the signal meter, RadioDisplay.cs, and beside the display
-// two keys for channel up and down and three that work the radio's scan,
-// RadioKey.cs; the mode and the power on the display are clicked to change
-// them), looking for the radio
+// two keys for channel up and down, three that work the radio's scan and
+// one, Listen, that plays what the radio hears on this PC, RadioKey.cs, with
+// the volume knob for that sound over it, VolumeKnob.cs; the
+// mode and the power on the display are clicked to change them), looking for
+// the radio
 // (grey-blue, its mark sweeping), or something to put right (amber, with the
 // sentence that says what). The mark at its left beats once for every packet
 // the radio hears, and at the right a strip of bars shows how many packets
-// came in each of the last thirty minutes. Under that, the pages' tabs.
+// came in each of the last thirty minutes. Under that, the pages' tabs: the
+// one chosen is a plate of the page's own grey, lit along its upper edge in
+// the display's light, that breaks through the dark line the band ends in.
 
 using System;
 using System.Collections.Generic;
@@ -30,7 +34,7 @@ namespace OpenGD77Companion
         public string Text = "";
         public Glyph Icon;
         public string Badge = "";       // "52", "2 new"; "" for none
-        public Tone BadgeTone;          // Amber stands out; anything else is quiet
+        public Tone BadgeTone;          // Amber and Red stand out; anything else is quiet
         internal Rectangle Bounds;
     }
 
@@ -50,13 +54,20 @@ namespace OpenGD77Companion
         private readonly RadioDisplay display = new RadioDisplay();
         private Rectangle displayBox;                      // where the radio's panel is drawn; empty when it is not
         private bool hoverDisplay;
-        private readonly RadioKey[] keys = new RadioKey[RadioDisplay.Keys];   // Scan, Nuisance, Continue, channel up and down: on the panel, beside its glass
+        private readonly RadioKey[] keys = new RadioKey[RadioDisplay.Keys];   // Scan, Nuisance, Continue, channel up and down, Listen: on the panel, beside its glass
         private bool keysShown;
         private string keysState;                          // what the keys were last drawn for; null before the first time
         private readonly long[] keyActedAt = { Clock.LongAgo, Clock.LongAgo, Clock.LongAgo }; // when each scan key's press last went to the radio
         private int hoverFlag;                             // the flag on the glass the pointer is over: RadioDisplay.FlagMode, FlagPower or none
         private int pressedFlag;                           // and the one the mouse's button went down on
         private long keyTurnedAt = Clock.LongAgo;          // when the Scan key last changed between SCAN and STOP
+        private long listenActedAt = Clock.LongAgo;        // when a press of the Listen key last switched the sound
+        private string listenState;                        // what the Listen key was last drawn for; null before the first time
+        private readonly VolumeKnob knob = new VolumeKnob(); // the volume of the radio's sound on this PC, over the Listen key
+        private bool listenCan, listenOn;                  // as SetListen last said, for the knob's words
+        private string knobTip;                            // what the knob's tip last said
+        private long volumeUntil = Clock.LongAgo;          // the display shows the volume until then, and while the knob is held
+        public const int VolumeShownMs = 1500;
         private int[] perMinute = new int[Minutes];
         private DateTime lastMinute = DateTime.MinValue;   // the minute the last bar stands for, local time
         private int hoverBar = -1;
@@ -78,6 +89,13 @@ namespace OpenGD77Companion
 
         // The channel-up key (true) or the channel-down key was pressed.
         public event Action<bool> StepAsked;
+
+        // The Listen key was pressed. Raised for a dim key as well. The
+        // answer is true when the press switched the sound on or off.
+        public event Func<bool> ListenAsked;
+
+        // The volume knob was turned: the new volume, 0 to 10.
+        public event Action<int> VolumeTurned;
 
         // The mode on the glass, or the power beside it, was clicked: the
         // next one round is wanted.
@@ -101,21 +119,38 @@ namespace OpenGD77Companion
             for (int i = 0; i < keys.Length; i++)
             {
                 int which = i;
-                bool step = i >= RadioDisplay.ScanKeys;
+                bool step = i == RadioDisplay.KeyUp || i == RadioDisplay.KeyDown;
+                bool listen = i == RadioDisplay.KeyListen;
                 keys[i] = new RadioKey
                 {
                     Text = RadioDisplay.KeyWords[i],
                     AccessibleName = RadioDisplay.KeyNames[i],
                     HasLamp = i == 0,
+                    Speaker = listen,
                     Arrow = (i == RadioDisplay.KeyUp) ? 1 : (i == RadioDisplay.KeyDown) ? -1 : 0,
                     EveryClick = step,
-                    // Tab goes through them as they stand, left to right.
-                    TabIndex = step ? i - RadioDisplay.ScanKeys : i + (RadioDisplay.Keys - RadioDisplay.ScanKeys),
+                    // Tab goes through them as they stand, left to right:
+                    // the two channel keys, the three for the scan, Listen.
+                    TabIndex = step ? i - RadioDisplay.KeyUp : listen ? RadioDisplay.Keys - 1 : i + 2,
                 };
                 keys[i].Click += (s, e) => OnKey(which);
                 keys[i].PointerPressed += () => KeyboardLeaving?.Invoke();
                 Controls.Add(keys[i]);
             }
+            knob.TabIndex = RadioDisplay.Keys; // after Listen
+            knob.Turned += v =>
+            {
+                ShowKnobTip();
+                VolumeTurned?.Invoke(v);
+            };
+            knob.Touched += () =>
+            {
+                volumeUntil = Clock.Now + VolumeShownMs;
+                ShowVolume();
+            };
+            knob.PointerPressed += () => KeyboardLeaving?.Invoke();
+            Controls.Add(knob);
+            ShowKnobTip();
             SetTimer();
         }
 
@@ -138,12 +173,26 @@ namespace OpenGD77Companion
         // channel, two quick ones are two.
         private void OnKey(int which)
         {
+            long now = Clock.Now;
+            if (which == RadioDisplay.KeyListen)
+            {
+                // On and off again by a double-click with an unsteady hand
+                // would be nothing done, as with the Scan key.
+                if (now - listenActedAt >= SystemInformation.DoubleClickTime + Theme.KeyRestMs)
+                {
+                    Func<bool> wanted = ListenAsked;
+                    if (wanted != null && wanted())
+                    {
+                        listenActedAt = now;
+                    }
+                }
+                return;
+            }
             if (which >= RadioDisplay.ScanKeys)
             {
                 StepAsked?.Invoke(which == RadioDisplay.KeyUp);
                 return;
             }
-            long now = Clock.Now;
             if (now - keyActedAt[which] < SystemInformation.DoubleClickTime + Theme.KeyRestMs)
             {
                 return;
@@ -233,6 +282,20 @@ namespace OpenGD77Companion
         }
 
         private string model;
+
+        // Recording is switched on, and the radio can be recorded: the REC
+        // flag on the display.
+        public void SetRecordOn(bool on)
+        {
+            if (display.RecordOn != on)
+            {
+                display.RecordOn = on;
+                if (PanelShown)
+                {
+                    Invalidate(displayBox);
+                }
+            }
+        }
 
         // The radio as it last described itself; null when not connected.
         public void SetRadio(RadioStatus r)
@@ -327,6 +390,70 @@ namespace OpenGD77Companion
                 : "Continue: goes on with the scan, and keeps the channel in it.\n" + whenStopped);
         }
 
+        // The volume as set on the Settings page, or at the start: the knob
+        // shows it, and nobody is told.
+        public void SetVolume(int volume)
+        {
+            knob.Follow(volume);
+            ShowKnobTip();
+            ShowVolume();
+        }
+
+        // The display shows the volume while the knob is held and for a
+        // moment after it was last handled.
+        private void ShowVolume()
+        {
+            bool shown = knob.Held || Clock.Now < volumeUntil;
+            if (display.ShowVolume(knob.Value, shown) && PanelShown)
+            {
+                Invalidate(displayBox);
+            }
+            SetTimer();
+        }
+
+        private void ShowKnobTip()
+        {
+            string level = (knob.Value <= 0) ? "Off" : knob.Value.ToString(CultureInfo.InvariantCulture) + " of " + SoundShaper.VolumeMax.ToString(CultureInfo.InvariantCulture);
+            string text = "Volume of the radio's sound on this PC: " + level + ".\nDrag up or down, or turn the mouse wheel over it."
+                        + (!listenCan ? "\nListening to the radio on this PC needs newer firmware on the radio."
+                           : !listenOn ? "\nThe sound plays while Listen, the key under it, is on." : "");
+            if (text != knobTip)
+            {
+                knobTip = text;
+                tip.SetToolTip(knob, text);
+            }
+        }
+
+        // The Listen key as things stand: can the radio's firmware send its
+        // sound (dim when not), is it wanted (the knob's dots), is sound arriving
+        // now (the loudspeaker's waves), and why this PC cannot play it or the
+        // radio will not send it (a cross; null when nothing is wrong).
+        // Called many times a second: nothing is drawn unless it changes.
+        public void SetListen(bool can, bool on, bool flowing, string problem)
+        {
+            string state = (can ? "c" : "") + (on ? "o" : "") + (flowing ? "f" : "") + "|" + (problem ?? "");
+            if (state == listenState)
+            {
+                return;
+            }
+            listenState = state;
+            RadioKey key = keys[RadioDisplay.KeyListen];
+            key.Ready = can;
+            key.Lit = can && on;
+            key.Sounding = can && on && flowing && problem == null;
+            key.Trouble = can && on && problem != null;
+            key.AccessibleName = (can && on) ? "Stop listening" : "Listen";
+            tip.SetToolTip(key, !can ? "Listening to the radio on this PC needs newer firmware on the radio."
+                : !on ? "Listen: play what the radio hears, FM or DMR, on this PC's speakers.\nThe knob above sets the volume."
+                : (problem != null) ? "The radio's sound cannot be played: " + problem + ".\nPress to stop listening."
+                : "Listening: what the radio hears is played on this PC. Press to stop.\nThe knob above sets the volume.");
+            listenCan = can;
+            listenOn = on;
+            knob.Ready = can;
+            knob.Lit = can && on;
+            ShowKnobTip();
+        }
+
         // The keys where the panel has room for them, and out of the way when
         // the panel is not in the band.
         private void PlaceKeys()
@@ -352,6 +479,12 @@ namespace OpenGD77Companion
                     }
                     keys[i].Plate = displayBox;
                 }
+                Rectangle knobBox = display.KnobBox(displayBox, compact);
+                if (knob.Bounds != knobBox)
+                {
+                    knob.Bounds = knobBox;
+                }
+                knob.Plate = displayBox;
             }
             if (show == keysShown)
             {
@@ -362,19 +495,21 @@ namespace OpenGD77Companion
             {
                 // A key that goes away with the keyboard would hand it to
                 // whatever comes first: the window says where it goes.
+                bool focused = knob.Focused;
                 foreach (RadioKey key in keys)
                 {
-                    if (key.Focused)
-                    {
-                        KeyboardLeaving?.Invoke();
-                        break;
-                    }
+                    focused |= key.Focused;
+                }
+                if (focused)
+                {
+                    KeyboardLeaving?.Invoke();
                 }
             }
             foreach (RadioKey key in keys)
             {
                 key.Visible = show;
             }
+            knob.Visible = show;
         }
 
         // Where the panel and its keys are, worked out whenever something
@@ -436,7 +571,7 @@ namespace OpenGD77Companion
 
         private void SetTimer()
         {
-            if (Pulsing || (PanelShown && display.Moving))
+            if (Pulsing || (PanelShown && (display.Moving || display.VolumeShown)))
             {
                 beat.Interval = 33;
                 beat.Enabled = true;
@@ -458,6 +593,10 @@ namespace OpenGD77Companion
             if (display.Step(Environment.TickCount) && PanelShown)
             {
                 Invalidate(displayBox);
+            }
+            if (display.VolumeShown)
+            {
+                ShowVolume(); // the volume gives the row back to the meter a moment after the knob was let go
             }
 
             bool wasPulsing = pulseAt != Clock.LongAgo;
@@ -883,12 +1022,14 @@ namespace OpenGD77Companion
             }
         }
 
-        // The program's mark: a point sending out waves, on a rounded square.
+        // The program's mark: a point sending out waves, on a square lamp of
+        // the kind a control panel has, lit green while the radio is connected.
         private void PaintMark(Graphics g, RectangleF box)
         {
             Theme.Smooth(g);
             Color ink;
-            float radius = box.Width * 15f / 54f;
+            float radius = Theme.S(4f);
+            float line = Math.Max(1f, Theme.S(1f));
             if (state == BandState.Connected)
             {
                 // The beat: a ring that grows out of the mark and fades.
@@ -897,7 +1038,7 @@ namespace OpenGD77Companion
                     float t = Math.Max(0f, Math.Min(1f, (Clock.Now - pulseAt) / 900f));
                     float grow = Theme.S(13f) * (1f - (1f - t) * (1f - t));
                     using (var pen = new Pen(Color.FromArgb((int)(200 * (1f - t)), Theme.GreenBright), Theme.S(2.5f)))
-                    using (GraphicsPath ring = Theme.RoundPath(RectangleF.Inflate(box, grow, grow), radius + grow))
+                    using (GraphicsPath ring = Theme.RoundPath(RectangleF.Inflate(box, grow, grow), radius + grow / 2f))
                     {
                         g.DrawPath(pen, ring);
                     }
@@ -907,11 +1048,17 @@ namespace OpenGD77Companion
                 {
                     g.FillPath(fill, path);
                 }
+                using (var light = new SolidBrush(Color.FromArgb(110, Color.White)))
+                {
+                    g.FillRectangle(light, box.X + radius, box.Y + line, box.Width - radius * 2f, line);
+                }
+                Theme.StrokeRound(g, Color.FromArgb(0x08, 0x4F, 0x33), box, radius, line);
                 ink = Theme.OnGreen;
             }
             else if (state == BandState.Attention)
             {
                 Theme.FillRound(g, Theme.Amber, box, radius);
+                Theme.StrokeRound(g, Color.FromArgb(0x7A, 0x4C, 0x00), box, radius, line);
                 ink = Theme.OnAmber;
             }
             else
@@ -949,7 +1096,7 @@ namespace OpenGD77Companion
             int h = Theme.Caps.Height;
             Theme.Smooth(g);
             Theme.FillCircle(g, color, x + Theme.S(4.5f), y + h / 2f + Theme.S(0.5f), Theme.S(4f));
-            Theme.Draw(g, word, Theme.Caps, new Rectangle(x + Theme.S(15), y, TextWidth - Theme.S(15), h), color);
+            Theme.DrawLegend(g, word, new Rectangle(x + Theme.S(15), y, TextWidth - Theme.S(15), h), color);
             return h;
         }
 
@@ -986,7 +1133,7 @@ namespace OpenGD77Companion
             int wordWidth = 0;
             foreach (string word in new[] { model ?? "CONNECTED", "SCANNING", "NO APRS ON DMR" })
             {
-                wordWidth = Math.Max(wordWidth, Theme.Measure(word, Theme.Caps).Width);
+                wordWidth = Math.Max(wordWidth, Theme.LegendWidth(word));
             }
             int left = x + Math.Max(callWidth, Theme.S(15) + wordWidth) + gap;
             int withStrip = rightEdge - ActivityWidth - Theme.S(24) - left;
@@ -1054,8 +1201,8 @@ namespace OpenGD77Companion
             Theme.Draw(g, under, Theme.Small, new Rectangle(rest, ty + topHeight, restWidth, underHeight), Theme.OnInkMuted);
         }
 
-        // How many packets came in each of the last thirty minutes: one quiet
-        // bar a minute, this minute's in green, and the total beside them.
+        // How many packets came in each of the last thirty minutes: one quiet,
+        // square bar a minute, this minute's in green, and the total beside them.
         private void PaintActivity(Graphics g, Rectangle r)
         {
             int total = 0, most = 4;
@@ -1065,10 +1212,10 @@ namespace OpenGD77Companion
                 most = Math.Max(most, n);
             }
 
-            int caption = Theme.Small.Height, figure = Theme.Title.Height;
+            int caption = Theme.LegendHeight + Theme.S(2), figure = Theme.Title.Height;
             int block = caption + Theme.S(6) + Theme.S(34);
             int y = Math.Max(Theme.S(10), (r.Height - block) / 2);
-            Theme.DrawRight(g, "Packets heard, last 30 minutes", Theme.Small, new Rectangle(r.X, y, r.Width, caption), Theme.OnInkMuted);
+            Theme.DrawLegend(g, "Packets heard, last 30 minutes", new Rectangle(r.X, y, r.Width, caption), Theme.OnInkMuted, 1);
             y += caption + Theme.S(6);
 
             string count = total.ToString("N0", CultureInfo.CurrentCulture);
@@ -1096,12 +1243,10 @@ namespace OpenGD77Companion
                 }
                 float height = Math.Max(Theme.S(4f), (barsHeight - Theme.S(2f)) * n / most);
                 float x = left + step * i;
-                Color color = (i == hoverBar) ? Theme.OnInkSoft : ((i == Minutes - 1) ? Theme.Green : Theme.InkBar);
-                // Round at the top, square on the line it stands on.
-                Theme.FillRound(g, color, new RectangleF(x, baseline - height, barWidth, height), Theme.S(2f));
+                Color color = (i == hoverBar) ? Theme.OnInkSoft : ((i == Minutes - 1) ? Theme.GreenBright : Theme.InkBar);
                 using (var brush = new SolidBrush(color))
                 {
-                    g.FillRectangle(brush, x, baseline - height / 2f, barWidth, height / 2f);
+                    g.FillRectangle(brush, x, baseline - height, barWidth, height);
                 }
             }
         }
@@ -1109,50 +1254,65 @@ namespace OpenGD77Companion
         private void PaintTabs(Graphics g)
         {
             PlaceTabs();
+            int edge = Theme.EdgeWidth, lit = Theme.S(3);
+            // The band ends in a dark line. The chosen tab breaks through it:
+            // it is part of the page under it.
+            Theme.Fill(g, Theme.InkEdge, new Rectangle(0, Height - edge, Width, edge));
+            int plateTop = Height - TabsHeight + Theme.S(8);
             for (int i = 0; i < tabs.Count; i++)
             {
                 HeaderTab t = tabs[i];
                 Rectangle r = t.Bounds;
                 bool on = i == selected, under = i == hoverTab;
-                Theme.Smooth(g);
-                if (under && !on)
+                var plate = Rectangle.FromLTRB(r.X, plateTop, r.Right, r.Bottom);
+                if (on)
                 {
-                    Theme.FillRound(g, Theme.InkRaised, new RectangleF(r.X + Theme.S(2), r.Y + Theme.S(5), r.Width - Theme.S(4), r.Height - Theme.S(13)), Theme.S(8f));
+                    Theme.Fill(g, Theme.Page, plate);
+                    Theme.Fill(g, Theme.Lit, new Rectangle(plate.X, plate.Y, plate.Width, lit));
                 }
-                Color ink = on ? Theme.OnInk : (under ? Theme.OnInkSoft : Theme.OnInkMuted);
+                else if (under)
+                {
+                    Theme.Fill(g, Theme.InkRaised, Rectangle.FromLTRB(plate.X, plate.Y, plate.Right, plate.Bottom - edge));
+                    Theme.Fill(g, Theme.InkLine, new Rectangle(plate.X, plate.Y, plate.Width, edge));
+                }
+                var inside = Rectangle.FromLTRB(plate.X, plate.Y + lit, plate.Right, plate.Bottom - edge);
+                Color ink = on ? Theme.Text : (under ? Theme.OnInk : Theme.OnInkMuted);
                 int x = r.X + tabPad;
-                int mid = r.Y + (r.Height - Theme.S(4)) / 2;
+                int mid = inside.Y + inside.Height / 2;
                 if (tabsHaveIcons)
                 {
                     int side = Theme.S(19);
-                    Icons.Draw(g, t.Icon, new RectangleF(x, mid - side / 2f, side, side), on ? Theme.GreenBright : ink, 1.9f);
+                    Icons.Draw(g, t.Icon, new RectangleF(x, mid - side / 2f, side, side), on ? Theme.MainKeyBottom : ink, 1.9f);
                     x += side + Theme.S(8);
                 }
                 int words = Theme.Measure(t.Text, Theme.BodyBold).Width;
-                Theme.Draw(g, t.Text, Theme.BodyBold, new Rectangle(x, r.Y, words + Theme.S(2), r.Height - Theme.S(4)), ink);
+                Theme.Draw(g, t.Text, Theme.BodyBold, new Rectangle(x, inside.Y, words + Theme.S(2), inside.Height), ink);
                 x += words + Theme.S(8);
                 if (t.Badge.Length > 0)
                 {
                     Theme.Smooth(g);
-                    var tag = new Rectangle(x, r.Y, Theme.TagWidth(t.Badge) + 1, r.Height - Theme.S(4));
+                    var tag = new Rectangle(x, inside.Y, Theme.TagWidth(t.Badge), inside.Height);
                     if (t.BadgeTone == Tone.Amber)
                     {
                         Theme.Tag(g, t.Badge, tag, Theme.Amber, Theme.OnAmber);
                     }
+                    else if (t.BadgeTone == Tone.Red)
+                    {
+                        Theme.Tag(g, t.Badge, tag, Theme.Red, Color.White); // the Audio page recording now
+                    }
+                    else if (on)
+                    {
+                        Theme.Tag(g, t.Badge, tag, Theme.Surface, Theme.TextSoft);
+                    }
                     else
                     {
-                        Theme.Tag(g, t.Badge, tag, on ? Theme.InkLine : Theme.InkRaised, on ? Theme.OnInk : Theme.OnInkMuted);
+                        Theme.Tag(g, t.Badge, tag, Theme.InkRaised, Theme.OnInkSoft);
                     }
-                }
-                if (on)
-                {
-                    Theme.Smooth(g);
-                    Theme.FillRound(g, Theme.Green, new RectangleF(r.X + Theme.S(8), r.Bottom - Theme.S(4), r.Width - Theme.S(16), Theme.S(4f)), Theme.S(2f));
                 }
             }
             if (showVersion)
             {
-                Theme.DrawRight(g, Version, Theme.Small, new Rectangle(Width / 2, Height - TabsHeight, Width / 2 - Theme.S(24), TabsHeight - Theme.S(4)), Theme.OnInkMuted);
+                Theme.DrawRight(g, Version, Theme.Small, new Rectangle(Width / 2, plateTop + lit, Width / 2 - Theme.S(24), Height - edge - plateTop - lit), Theme.OnInkMuted);
             }
         }
     }

@@ -15,9 +15,9 @@ namespace OpenGD77Companion
     {
         None,
         // The pages.
-        Tower, Chat, Stack, Radio, Sliders, Pulse,
+        Tower, Chat, Stack, Radio, Sliders, Pulse, Speaker,
         // Things to press.
-        Search, Download, Plus, Send, Refresh, Check, Warning, Folder, Copy, ChevronDown, Close, Trash,
+        Search, Download, Plus, Send, Refresh, Check, Warning, Folder, Copy, ChevronDown, Close, Trash, Play,
         // What a station is.
         Car, Home, Cloud, Person, Plane, Pin, Wave, Envelope, Boat,
     }
@@ -77,15 +77,18 @@ namespace OpenGD77Companion
             }
         }
 
-        // A glyph on a round, softly coloured ground: what a station is.
+        // A glyph on a small square plate with an edge, softly coloured: what
+        // a station is.
         public static void DrawChip(Graphics g, Glyph glyph, Tone tone, RectangleF box)
         {
             GraphicsState state = g.Save();
             Theme.Smooth(g);
             float r = Math.Min(box.Width, box.Height) / 2f;
-            Theme.FillCircle(g, Theme.Soft(tone), box.X + box.Width / 2f, box.Y + box.Height / 2f, r);
+            var plate = new RectangleF(box.X + box.Width / 2f - r, box.Y + box.Height / 2f - r, r * 2f, r * 2f);
+            Theme.FillRound(g, Theme.Soft(tone), plate, Theme.Corner);
+            Theme.StrokeRound(g, Theme.Mix(Theme.Soft(tone), Theme.InkOf(tone), 0.38f), plate, Theme.Corner, Theme.EdgeWidth);
             g.Restore(state);
-            float inset = r * 0.42f;
+            float inset = r * 0.40f;
             Draw(g, glyph, RectangleF.Inflate(box, -inset, -inset), Theme.InkOf(tone), 2.1f);
         }
 
@@ -199,6 +202,20 @@ namespace OpenGD77Companion
 
                 case Glyph.Pulse:
                     Lines(g, pen, 2.5f, 12.5f, 7, 12.5f, 9.8f, 5.5f, 14, 19, 16.8f, 12.5f, 21.5f, 12.5f);
+                    break;
+
+                case Glyph.Speaker:
+                    Closed(g, pen, 3.5f, 9, 7.5f, 9, 12.5f, 4.5f, 12.5f, 19.5f, 7.5f, 15, 3.5f, 15);
+                    Arc(g, pen, 12.5f, 12, 4.2f, -45, 90);
+                    Arc(g, pen, 12.5f, 12, 8.2f, -45, 90);
+                    break;
+
+                case Glyph.Play:
+                    using (var path = new GraphicsPath())
+                    {
+                        path.AddPolygon(new[] { P(7, 4.5f), P(19.5f, 12), P(7, 19.5f) });
+                        g.FillPath(brush, path);
+                    }
                     break;
 
                 case Glyph.Search:

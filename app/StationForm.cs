@@ -4,7 +4,7 @@
 // One station: where it last was, and every packet of it kept, the newest
 // first. Opened by a double-click on the Heard or Packets page; kept up to
 // date while open. One window per station. It has the main window's look: a
-// dark band with the callsign, then white cards.
+// dark band with the callsign, then panels.
 
 using System;
 using System.Collections.Generic;
@@ -95,7 +95,7 @@ namespace OpenGD77Companion
                 EmptyText = "Nothing from this station is kept.",
             };
             list.Add("Time", S(160));
-            list.Add("Kind", S(130));
+            list.Add("Kind", S(146));      // THIRD PARTY, in a small window
             list.Add("Where", S(170));
             list.Add("Through", S(110));
             list.Add("Details", S(220), fill: true);
@@ -162,6 +162,7 @@ namespace OpenGD77Companion
             {
                 g.FillRectangle(ground, 0, 0, band.Width, band.Height);
             }
+            Theme.Fill(g, Theme.InkEdge, new Rectangle(0, band.Height - Theme.EdgeWidth, band.Width, Theme.EdgeWidth));
             int side = S(48);
             Icons.DrawChip(g, picture, pictureTone, new RectangleF(S(20), (band.Height - side) / 2f, side, side));
             int x = S(20) + side + S(16);

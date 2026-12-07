@@ -85,6 +85,16 @@ namespace OpenGD77Companion.Tests
             Command('S', Encoding.ASCII.GetBytes(keyValue));
         }
 
+        // The radio hears a tone for so long, with its speaker on: on its FM
+        // channel, or as the sound of a DMR call (mode=DMR first). The radio's
+        // main loop runs meanwhile, and the PC collects what it sends.
+        public void Tone(bool dmr, int hz, int ms, int amplitude)
+        {
+            string text = hz.ToString(System.Globalization.CultureInfo.InvariantCulture) + "," + ms.ToString(System.Globalization.CultureInfo.InvariantCulture) + "," +
+                          amplitude.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Command(dmr ? 'D' : 'N', Encoding.ASCII.GetBytes(text));
+        }
+
         private void Command(char type, byte[] data)
         {
             byte[] head = { (byte)type, (byte)(data.Length & 0xFF), (byte)(data.Length >> 8) };

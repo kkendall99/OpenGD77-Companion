@@ -2,8 +2,9 @@
 // see license.txt. No commercial use.
 //
 // Larger parts the pages share: a notice (a sentence on a coloured ground,
-// with a picture that says which kind), a row of figures each under its name,
-// and the picture and colour that stand for what a station is.
+// with a bar of its colour at the left and a picture that says which kind), a
+// row of figures each under its name, and the picture and colour that stand
+// for what a station is.
 
 using System;
 using System.Collections.Generic;
@@ -54,7 +55,7 @@ namespace OpenGD77Companion
             }
         }
 
-        private int Left0 { get { return (plain ? 0 : Theme.S(14)) + ((tone == Tone.None) ? 0 : Theme.S(20) + Theme.S(10)); } }
+        private int Left0 { get { return (plain ? 0 : Theme.S(18)) + ((tone == Tone.None) ? 0 : Theme.S(20) + Theme.S(10)); } }
 
         // How high it would be with these words, at the width it has and in
         // the tone it has: for a caller that must know before it says them
@@ -95,9 +96,15 @@ namespace OpenGD77Companion
             Theme.Smooth(g);
             if (!plain)
             {
-                Theme.FillRound(g, Theme.Soft(tone), new RectangleF(0, 0, Width, Height), Theme.S(10f));
+                var all = new RectangleF(0, 0, Width, Height);
+                Theme.FillRound(g, Theme.Soft(tone), all, Theme.Corner);
+                Theme.StrokeRound(g, Theme.Mix(Theme.Soft(tone), Theme.InkOf(tone), 0.38f), all, Theme.Corner, Theme.EdgeWidth);
+                if (tone != Tone.None)
+                {
+                    Theme.Fill(g, Theme.Strong(tone), new Rectangle(0, 0, Theme.S(5), Height));
+                }
             }
-            int x = plain ? 0 : Theme.S(14);
+            int x = plain ? 0 : Theme.S(18);
             Color ink = (tone == Tone.None) ? Theme.TextSoft : Theme.InkOf(tone);
             int words = Theme.MeasureWrapped(Text, Font, Math.Max(Theme.S(60), Width - Left0 - Theme.S(14)));
             int top = plain ? Theme.S(1) : Math.Max(Theme.S(6), (Height - words) / 2);
@@ -112,8 +119,9 @@ namespace OpenGD77Companion
         }
     }
 
-    // Figures, each under its name, side by side and on to the next line when
-    // the window is narrow: the top of the Details page.
+    // Figures, each under its name in small capitals, side by side with a
+    // line between each two, and on to the next line when the window is
+    // narrow: the top of the Details page.
     internal sealed class Facts : Control
     {
         private List<KeyValuePair<string, string>> facts = new List<KeyValuePair<string, string>>();
@@ -166,12 +174,12 @@ namespace OpenGD77Companion
         private int Place(Graphics g)
         {
             int padX = Theme.S(14), gap = Theme.S(34), rowGap = Theme.S(12);
-            int nameHeight = Theme.Small.Height, valueHeight = Theme.BodyBold.Height;
+            int nameHeight = Theme.LegendHeight + Theme.S(4), valueHeight = Theme.BodyBold.Height;
             int rowHeight = nameHeight + valueHeight;
             int x = padX, y = Theme.S(8);
             foreach (var f in facts)
             {
-                int w = Math.Max(Theme.Measure(f.Key, Theme.Small).Width, Theme.Measure(f.Value, Theme.BodyBold).Width) + Theme.S(2);
+                int w = Math.Max(Theme.LegendWidth(f.Key), Theme.Measure(f.Value, Theme.BodyBold).Width) + Theme.S(2);
                 w = Math.Min(w, Math.Max(Theme.S(60), Width - padX * 2));
                 if (x > padX && x + w > Width - padX)
                 {
@@ -180,7 +188,11 @@ namespace OpenGD77Companion
                 }
                 if (g != null)
                 {
-                    Theme.Draw(g, f.Key, Theme.Small, new Rectangle(x, y, w, nameHeight), Theme.TextMuted);
+                    if (x > padX)
+                    {
+                        Theme.Upright(g, Theme.Line, x - gap / 2, y + Theme.S(2), y + rowHeight - Theme.S(2));
+                    }
+                    Theme.DrawLegend(g, f.Key, new Rectangle(x, y, w, nameHeight), Theme.TextMuted);
                     Theme.Draw(g, f.Value, Theme.BodyBold, new Rectangle(x, y + nameHeight, w, valueHeight), Theme.Text);
                 }
                 x += w + gap;
@@ -195,11 +207,11 @@ namespace OpenGD77Companion
         }
     }
 
-    // What stands for a station in a list: a small round picture. A car for
-    // anything on wheels, a house for a station at home, a cloud for weather,
-    // a mast for digipeaters and gateways. APRS says what a station is with
-    // two characters in its position (the "symbol"); this reads the common
-    // ones. Colour: blue for stations, violet for weather, grey for the
+    // What stands for a station in a list: a small picture on a square plate.
+    // A car for anything on wheels, a house for a station at home, a cloud for
+    // weather, a mast for digipeaters and gateways. APRS says what a station
+    // is with two characters in its position (the "symbol"); this reads the
+    // common ones. Colour: blue for stations, teal for weather, grey for the
     // network's own machinery, amber for a message to this station.
     internal static class StationLook
     {
@@ -223,7 +235,7 @@ namespace OpenGD77Companion
         {
             if (weather || (p != null && p.SymbolCode == '_'))
             {
-                tone = Tone.Violet;
+                tone = Tone.Teal;
                 return Glyph.Cloud;
             }
             if (p == null)
@@ -266,7 +278,7 @@ namespace OpenGD77Companion
             }
             if (kind == "Weather")
             {
-                return Tone.Violet;
+                return Tone.Teal;
             }
             return Tone.Grey;
         }

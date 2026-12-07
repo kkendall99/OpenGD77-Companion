@@ -60,9 +60,9 @@ namespace OpenGD77Companion
             };
             heard.Add("Station", S(170), sortable: true).Keep = true;
             heard.Add("Heard", S(130), sortable: true);
-            heard.Add("What it sent", S(170), sortable: true);
-            heard.Add("Distance", S(104), right: true, sortable: true);
-            heard.Add("Direction", S(110), sortable: true);
+            heard.Add("What it sent", S(186), sortable: true);   // wide enough for MESSAGE FOR YOU in a small window, where columns narrow
+            heard.Add("Distance", S(124), right: true, sortable: true);   // these two: the heading and the arrow of the sort,
+            heard.Add("Direction", S(130), sortable: true);               // in a small window at 150%
             heard.Add("Through", S(120), sortable: true);
             heard.Add("Details", S(240), fill: true, sortable: true);
             heard.CellAt = HeardCell;

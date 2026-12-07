@@ -29,6 +29,24 @@ namespace OpenGD77Companion.Core
         public bool SoundOnMessage { get; set; } = true;
         public bool FlashOnMessage { get; set; } = true;
 
+        // What the radio is playing, played on this PC as well (the Listen key
+        // on the radio's panel); how loud, 0 to 10; and whether FM is softened
+        // (de-emphasis: the receiver's sound comes to the PC without it).
+        public bool Listen { get; set; }
+        public int Volume { get; set; } = SoundShaper.VolumeDefault;
+        public bool SoftenFm { get; set; } = true;
+
+        // The Audio page: each opening of the squelch kept as a recording;
+        // short ones that were an APRS packet left out; ones shorter than
+        // this many seconds not kept; recordings older than this many days
+        // deleted, 0 for never; and how loud the recordings play, 0 to 10
+        // (the deck's knob, apart from the Listen key's volume).
+        public bool Record { get; set; }
+        public bool RecordSkipPackets { get; set; } = true;
+        public int RecordShortestSeconds { get; set; } = 1;
+        public int KeepRecordingsDays { get; set; } = 30;
+        public int PlaybackVolume { get; set; } = SoundShaper.VolumeDefault;
+
         // Where this station is, for distances, when the radio does not say:
         // typed in by the person. NaN when not given.
         public double MyLatitude { get; set; } = double.NaN;
@@ -76,6 +94,42 @@ namespace OpenGD77Companion.Core
                     case "FlashOnMessage":
                         s.FlashOnMessage = value != "0";
                         break;
+                    case "Listen":
+                        s.Listen = value == "1";
+                        break;
+                    case "Record":
+                        s.Record = value == "1";
+                        break;
+                    case "RecordSkipPackets":
+                        s.RecordSkipPackets = value != "0";
+                        break;
+                    case "RecordShortestSeconds":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n <= 3600)
+                        {
+                            s.RecordShortestSeconds = n;
+                        }
+                        break;
+                    case "PlaybackVolume":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n <= SoundShaper.VolumeMax)
+                        {
+                            s.PlaybackVolume = n;
+                        }
+                        break;
+                    case "KeepRecordingsDays":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n))
+                        {
+                            s.KeepRecordingsDays = n;
+                        }
+                        break;
+                    case "Volume":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n <= SoundShaper.VolumeMax)
+                        {
+                            s.Volume = n;
+                        }
+                        break;
+                    case "SoftenFm":
+                        s.SoftenFm = value != "0";
+                        break;
                     case "MyLatitude":
                         if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out d) && Math.Abs(d) <= 90)
                         {
@@ -108,6 +162,14 @@ namespace OpenGD77Companion.Core
                 "HideAfterHours=" + HideAfterHours.ToString(CultureInfo.InvariantCulture),
                 "SoundOnMessage=" + (SoundOnMessage ? "1" : "0"),
                 "FlashOnMessage=" + (FlashOnMessage ? "1" : "0"),
+                "Listen=" + (Listen ? "1" : "0"),
+                "Volume=" + Volume.ToString(CultureInfo.InvariantCulture),
+                "SoftenFm=" + (SoftenFm ? "1" : "0"),
+                "Record=" + (Record ? "1" : "0"),
+                "RecordSkipPackets=" + (RecordSkipPackets ? "1" : "0"),
+                "RecordShortestSeconds=" + RecordShortestSeconds.ToString(CultureInfo.InvariantCulture),
+                "KeepRecordingsDays=" + KeepRecordingsDays.ToString(CultureInfo.InvariantCulture),
+                "PlaybackVolume=" + PlaybackVolume.ToString(CultureInfo.InvariantCulture),
                 "MyLatitude=" + (double.IsNaN(MyLatitude) ? "" : MyLatitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "MyLongitude=" + (double.IsNaN(MyLongitude) ? "" : MyLongitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "NextMessageNumber=" + NextMessageNumber.ToString(CultureInfo.InvariantCulture),

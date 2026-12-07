@@ -55,7 +55,7 @@ namespace OpenGD77Companion
             packetList.Add("Time", S(160));
             packetList.Add("From", S(130)).Keep = true;
             packetList.Add("Through", S(120));
-            packetList.Add("Kind", S(140));
+            packetList.Add("Kind", S(146));      // THIRD PARTY, in a small window
             packetList.Add("Where", S(150));
             packetList.Add("Details", S(260), fill: true);
             packetList.CellAt = PacketCell;

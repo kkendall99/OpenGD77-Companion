@@ -40,7 +40,7 @@ docker run --rm -e DISPLAY="$display" \
     -v "$here/fonts.conf":/etc/fonts/local.conf:ro \
     -v "$here/bin/Release/net48":/app:ro \
     -v "$out":/shots \
-    mono:6.12 mono /app/OpenGD77-Companion-Preview.exe --scale "$scale" /shots 2>&1 \
+    mono:6.12 mono /app/OpenGD77-Companion-Preview.exe --scale "$scale" ${PREVIEW_ONLY:+--only "$PREVIEW_ONLY"} /shots 2>&1 \
     | grep -v -e "Gtk not found" -e "X locale modifiers" || true
 
 [ -z "$started" ] || kill "$started"

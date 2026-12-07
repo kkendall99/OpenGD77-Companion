@@ -6,11 +6,19 @@
 // window on the window's thread, and everything the window asks of it (a
 // frame to send, the zones, a change of channel) waits in a queue for the
 // link's next pass: the window never waits for the link (README trap 16).
+//
+// What the radio is playing is played from here too (core/Sound.cs): its
+// frames go from the link to the player on this thread, fifty a second, and
+// never by way of the window, which may be busy drawing. The Audio page's
+// recorder takes the same frames, and its recordings are played from here
+// as well (core/Recordings.cs): while one plays, the radio's live sound is
+// not, so that the two are not heard over each other.
 
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 using OpenGD77Companion.Core;
@@ -28,6 +36,19 @@ namespace OpenGD77Companion
         public long PacketsReceived;
         public long FramesSent;
         public int Waiting;           // frames of ours the radio has not yet answered for
+        public bool Listening;        // the radio's sound is wanted on this PC
+        public bool SoundFlowing;     // and is arriving now
+        public string SoundProblem;   // why it cannot be played here; null when nothing is wrong
+        public string ListenRefusal;  // why the radio would not send it; null when it has not refused
+        public bool RecordingNow;     // the squelch is open and a recording is being made
+        public string RecordingChannel;
+        public long RecordingHz;
+        public int RecordingMs;
+        public string ClipKey;        // the file of the recording playing or paused; null when none
+        public bool ClipPlaying;
+        public int ClipPositionMs;
+        public int ClipLengthMs;
+        public string ClipProblem;    // why a recording cannot be played here; null when nothing is wrong
     }
 
     public sealed class LinkWorker : IDisposable
@@ -36,6 +57,11 @@ namespace OpenGD77Companion
 
         private readonly Control ui;
         private readonly Connection link;
+        private readonly SoundPlayer player;
+        private readonly SoundRecorder recorder;
+        private readonly ClipPlayer clip;
+        private bool listenOn, recordOn;
+        private bool clipWasPlaying;
         private readonly object gate = new object();
         private readonly Thread thread;
         private volatile bool stopping;
@@ -51,6 +77,8 @@ namespace OpenGD77Companion
         public event Action<int, int, string> SelectFinished;
         public event Action<string, string> ScanFinished;
         public event Action<string, string, string> SetFinished;
+        public event Action<Recording> RecordingMade;
+        public event Action<string> ClipEnded;
 
         // The PC's serial ports, given where to report how it found their
         // names. The preview (companion/preview) puts a pretend radio here, so
@@ -62,11 +90,34 @@ namespace OpenGD77Companion
             return ports;
         };
 
+        // This PC's sound output. The preview puts one here that plays nothing.
+        internal static Func<ISoundDevice> SoundFor = () => new SoundOut();
+
+        // The same, for playing a recording: a device of its own.
+        internal static Func<ISoundDevice> ClipSoundFor = () => new SoundOut();
+
         public LinkWorker(Control ui)
         {
             this.ui = ui;
             IPortSystem ports = PortsFor(text => Post(() => Detail?.Invoke(text)));
-            link = new Connection(ports, new StopwatchClock());
+            var time = new StopwatchClock();
+            link = new Connection(ports, time);
+            player = new SoundPlayer(SoundFor(), time);
+            player.Detail += text => Post(() => Detail?.Invoke(text));
+            recorder = new SoundRecorder(Path.Combine(Program.DataFolder, RecordingList.FolderName), time);
+            recorder.Detail += text => Post(() => Detail?.Invoke(text));
+            recorder.Finished += r => Post(() => RecordingMade?.Invoke(r));
+            clip = new ClipPlayer(ClipSoundFor(), time);
+            clip.Ended += key => Post(() => ClipEnded?.Invoke(key));
+            link.SoundReceived += frame =>
+            {
+                if (!clip.Playing)
+                {
+                    player.Take(frame);
+                }
+                recorder.Take(frame, link.Radio);
+            };
+            link.PacketReceived += (frame, bytes) => recorder.PacketHeard();
 
             link.Detail += text => Post(() => Detail?.Invoke(text));
             link.StatusChanged += () =>
@@ -215,6 +266,80 @@ namespace OpenGD77Companion
             });
         }
 
+        // Whether the radio's sound is played on this PC: the radio is asked
+        // to send it, now or when it is next found, and what comes is played.
+        public void Listen(bool on)
+        {
+            commands.Enqueue(() =>
+            {
+                listenOn = on;
+                link.Listen(listenOn || recordOn);
+                player.On = on;
+            });
+        }
+
+        // Whether each opening of the squelch is recorded: the radio is asked
+        // for its sound for that as well. Off: a recording going on is kept.
+        // Shorter than shortestMs, a recording is not kept.
+        public void Record(bool on, bool skipPackets, int shortestMs)
+        {
+            commands.Enqueue(() =>
+            {
+                recorder.SkipPackets = skipPackets;
+                recorder.ShortestKeptMs = shortestMs;
+                if (recordOn != on)
+                {
+                    recordOn = on;
+                    recorder.On = on;
+                    link.Listen(listenOn || recordOn);
+                }
+            });
+        }
+
+        // A recording, played from fromMs; samples as Wav.Read gave them.
+        public void PlayClip(string key, short[] samples, int fromMs)
+        {
+            commands.Enqueue(() => clip.Play(key, samples, fromMs));
+        }
+
+        public void PauseClip()
+        {
+            commands.Enqueue(() => clip.Pause());
+        }
+
+        public void ResumeClip()
+        {
+            commands.Enqueue(() => clip.Resume());
+        }
+
+        public void StopClip()
+        {
+            commands.Enqueue(() => clip.Stop());
+        }
+
+        public void SeekClip(int ms)
+        {
+            commands.Enqueue(() => clip.Seek(ms));
+        }
+
+        // How loud, 0 to SoundShaper.VolumeMax, and whether FM's treble is
+        // taken down.
+        public void SetSound(int volume, bool soften)
+        {
+            commands.Enqueue(() =>
+            {
+                player.Volume = volume;
+                player.Soften = soften;
+                recorder.Soften = soften;
+            });
+        }
+
+        // How loud the recordings play, 0 to SoundShaper.VolumeMax.
+        public void SetClipVolume(int volume)
+        {
+            commands.Enqueue(() => clip.Volume = volume);
+        }
+
         // The link as it stood after its last pass. Taken without waiting for
         // the link's thread, which may be in a slow port lookup or a write:
         // the window must never wait for it. Null before the first pass.
@@ -236,6 +361,19 @@ namespace OpenGD77Companion
                 PacketsReceived = link.PacketsReceived,
                 FramesSent = link.FramesSent,
                 Waiting = link.Waiting,
+                Listening = link.Listening,
+                SoundFlowing = player.Flowing,
+                SoundProblem = player.Problem,
+                ListenRefusal = link.ListenRefusal,
+                RecordingNow = recorder.Going,
+                RecordingChannel = recorder.Channel,
+                RecordingHz = recorder.FrequencyHz,
+                RecordingMs = recorder.Ms,
+                ClipKey = clip.Key,
+                ClipPlaying = clip.Playing,
+                ClipPositionMs = clip.PositionMs,
+                ClipLengthMs = clip.LengthMs,
+                ClipProblem = clip.Problem,
             };
         }
 
@@ -253,6 +391,18 @@ namespace OpenGD77Companion
                             command();
                         }
                         link.Tick();
+                        if (link.State != LinkPhase.Connected)
+                        {
+                            player.Forget(); // the next radio's frames are numbered anew
+                        }
+                        player.Tick();
+                        recorder.Tick();
+                        clip.Tick();
+                        if (clipWasPlaying && !clip.Playing)
+                        {
+                            player.Forget(); // the frames passed over meanwhile are not frames lost
+                        }
+                        clipWasPlaying = clip.Playing;
                         latest = Take();
                     }
                 }
@@ -296,6 +446,9 @@ namespace OpenGD77Companion
             {
                 try
                 {
+                    player.On = false; // the sound output is let go
+                    recorder.On = false; // a recording going on is kept
+                    clip.Stop();
                     link.Close();
                 }
                 finally

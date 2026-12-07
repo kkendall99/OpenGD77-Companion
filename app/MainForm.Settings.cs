@@ -23,6 +23,9 @@ namespace OpenGD77Companion
         private ScrollArea settingsArea;
         private TextLabel radioPlace;
         private InputBox typedPlace;
+        private Toggle listenSwitch;
+        private Slider volumeSlider;      // the same volume as the knob over the Listen key
+        private TextLabel volumeText;
 
         // Each card says, for a width, where its things go and how tall it is.
         private readonly Dictionary<Card, Func<int, int>> settingsLayouts = new Dictionary<Card, Func<int, int>>();
@@ -32,7 +35,7 @@ namespace OpenGD77Companion
             settingsPage = NewPage();
             settingsPage.Padding = new Padding(0);
             settingsArea = new ScrollArea { Dock = DockStyle.Fill };
-            int left = S(22), first = S(58), foot = S(22);
+            int left = S(22), first = LegendStrip.High + S(20), foot = S(22);
 
             // Units
             Card units = SettingsCard("Distances and weather");
@@ -90,6 +93,55 @@ namespace OpenGD77Companion
             alerts.Controls.Add(sound);
             alerts.Controls.Add(flash);
             settingsLayouts[alerts] = width => flash.Bottom + foot;
+
+            // The radio's sound
+            Card listen = SettingsCard("The radio's sound on this PC");
+            listenSwitch = new Toggle { Text = "Play what the radio hears", Checked = settings.Listen, Location = new Point(left, first) };
+            listenSwitch.FitWidth();
+            listenSwitch.CheckedChanged += (s, e) =>
+            {
+                if (listenSwitch.Checked != settings.Listen)
+                {
+                    SetListening(listenSwitch.Checked);
+                }
+            };
+            TextLabel volumeLabel = Words.Line("Volume", Theme.Body, Theme.Text);
+            volumeLabel.Width = Theme.Measure(volumeLabel.Text, Theme.Body).Width + S(8);
+            var volume = new Slider { AccessibleName = "Volume of the radio's sound" };
+            volumeSlider = volume;
+            volume.SetRange(0, SoundShaper.VolumeMax);
+            volume.Follow(settings.Volume);
+            volumeText = Words.Line(VolumeWord(settings.Volume), Theme.BodyBold, Theme.Text);
+            volumeText.Width = Theme.Measure("10", Theme.BodyBold).Width + S(8);
+            var soften = new Toggle { Text = "Soften FM sound (takes the treble down)", Checked = settings.SoftenFm };
+            soften.FitWidth();
+            volume.ValueChanged += (s, e) => SetVolume(volume.Value);
+            soften.CheckedChanged += (s, e) =>
+            {
+                settings.SoftenFm = soften.Checked;
+                SoundChanged();
+            };
+            TextLabel listenNote = Note("The same switch as the Listen key beside the display, and the same volume as the knob over it. FM and DMR, on the speakers or headphones Windows uses. It needs firmware " + Connection.FirmwareForSound +
+                                        " on the radio. The radio's own speaker plays as before: turn the radio's volume down if the two are in one room. " +
+                                        "If FM voices sound dull, switch Soften off.");
+            listen.Controls.Add(listenSwitch);
+            listen.Controls.Add(volumeLabel);
+            listen.Controls.Add(volume);
+            listen.Controls.Add(volumeText);
+            listen.Controls.Add(soften);
+            listen.Controls.Add(listenNote);
+            settingsLayouts[listen] = width =>
+            {
+                int y = listenSwitch.Bottom + S(12);
+                volumeLabel.SetBounds(left, y, volumeLabel.Width, S(40));
+                int track = Math.Max(S(120), Math.Min(S(260), width - left * 2 - volumeLabel.Width - S(8) - S(10) - volumeText.Width));
+                volume.SetBounds(volumeLabel.Right + S(8), y, track, S(40));
+                volumeText.SetBounds(volume.Right + S(10), y, volumeText.Width, S(40));
+                soften.Location = new Point(left, volume.Bottom + S(12));
+                listenNote.Widest = width - left * 2;
+                listenNote.Location = new Point(left, soften.Bottom + S(10));
+                return listenNote.Bottom + foot;
+            };
 
             // This station's place
             Card place = SettingsCard("Where this station is, for distances and directions");
@@ -186,8 +238,8 @@ namespace OpenGD77Companion
             };
 
             // Two columns in a wide window, one in a narrow one.
-            Card[] all = { units, old, alerts, place, folder };
-            Card[] leftColumn = { units, old, alerts }, rightColumn = { place, folder };
+            Card[] all = { units, old, alerts, listen, place, folder };
+            Card[] leftColumn = { units, old, alerts }, rightColumn = { listen, place, folder };
             foreach (Card card in all)
             {
                 settingsArea.Content.Controls.Add(card);
@@ -222,15 +274,42 @@ namespace OpenGD77Companion
             return y - gap;
         }
 
-        // A card with its title, for the things under one heading.
+        // A panel named by the strip across its top, for the things under
+        // one heading.
         private Card SettingsCard(string title)
         {
-            var card = new Card { Padding = new Padding(0) };
-            TextLabel heading = Words.Line(title, Theme.Heading, Theme.Text);
-            heading.SetBounds(S(22), S(16), S(800), S(30));
-            card.Controls.Add(heading);
-            card.Resize += (s, e) => heading.Width = Math.Max(0, card.Width - S(44));
+            var card = new Card();
+            card.Controls.Add(new LegendStrip { Text = title });
             return card;
+        }
+
+        // The volume, from the fader here or the knob in the band: kept, given
+        // to the sound, and shown on both.
+        private void SetVolume(int volume)
+        {
+            volume = Math.Max(0, Math.Min(SoundShaper.VolumeMax, volume));
+            settings.Volume = volume;
+            if (volumeSlider != null)
+            {
+                volumeSlider.Follow(volume);
+                volumeText.Text = VolumeWord(volume);
+            }
+            header.SetVolume(volume);
+            SoundChanged();
+        }
+
+        private void SoundChanged()
+        {
+            SaveSettings();
+            if (worker != null)
+            {
+                worker.SetSound(settings.Volume, settings.SoftenFm);
+            }
+        }
+
+        private static string VolumeWord(int volume)
+        {
+            return (volume <= 0) ? "Off" : volume.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         // Smaller, quieter words under a setting: what it means.

@@ -45,17 +45,20 @@ namespace OpenGD77Companion.Tests
             PositionTests.Run();
             Section("9. Messages, settings, CSV, and the radio's zones and channels");
             CompanionChecks();
+            Section("10. The radio's sound: decoding, filtering, levelling, playing, and asking for it; the volume knob");
+            SoundChecks();
+            KnobChecks();
 
             // The firmware's source: beside this repository in the maintainer's
             // workspace, or where OPENGD77_FIRMWARE says (a clone of
-            // OpenGD77-MD9600-KD7YCX). Without it, section 10 is not run, and
+            // OpenGD77-MD9600-KD7YCX). Without it, section 11 is not run, and
             // the last line says so; when it is there and will not build, that
             // is a failure.
             string root = FindRoot();
             string notRun = null;
             if (root == null)
             {
-                notRun = "Section 10 not run: the firmware's source was not found. Clone https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX " +
+                notRun = "Section 11 not run: the firmware's source was not found. Clone https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX " +
                          "and set OPENGD77_FIRMWARE to its folder.";
                 Console.WriteLine(notRun);
             }
@@ -68,7 +71,7 @@ namespace OpenGD77Companion.Tests
                 }
                 else
                 {
-                    Section("10. Conversations with the firmware (radiosim)");
+                    Section("11. Conversations with the firmware (radiosim)");
                     Conversations(sim);
                 }
             }
@@ -712,6 +715,7 @@ namespace OpenGD77Companion.Tests
                 ScanConversation(r);
                 SettingsConversation(r);
                 MessageConversation(r);
+                SoundConversation(r);
                 MeterConversation(r); // the last: it ends by closing the program's end of the link
 
                 Check(r.Sim.Errors.Count == 0, "no errors inside the simulated radio: " + string.Join("; ", r.Sim.Errors) + "\n" + r.Sim.Stderr);
