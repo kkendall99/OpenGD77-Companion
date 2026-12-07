@@ -35,9 +35,9 @@ Across the top of the window is a copy of the radio's display. It shows what the
 - **The loudspeaker key** (Listen) plays what the radio hears on the PC. The **knob** over it is the volume: drag it up or down, or turn the mouse wheel over it.
 - **PTT**, at the far right: hold it down to talk on the radio from this PC, on FM or DMR. The radio transmits as if its own PTT were held, with its talk timer and time-out, and the key turns red. What it sends, a microphone or a sound file (MP3 or WAV), is set on the Settings page. A key pressed on the radio ends it at once.
 
-| Transmitting | Scanning, stopped on a channel | Listening on the PC |
+| Talking from the PC (PTT) | Scanning, stopped on a channel | Listening on the PC |
 |---|---|---|
-| ![Transmitting: the red TX light and the power](docs/screenshots/display-transmitting.png) | ![Scanning: SCAN on the display and the STOP key lit](docs/screenshots/display-scanning.png) | ![Listening: the loudspeaker key and the knob lit](docs/screenshots/display-listening.png) |
+| ![Transmitting from the PTT key: the red TX light, the power, and PTT lit red](docs/screenshots/display-transmitting.png) | ![Scanning: SCAN on the display and the STOP key lit](docs/screenshots/display-scanning.png) | ![Listening: the loudspeaker key and the knob lit](docs/screenshots/display-listening.png) |
 
 ### Heard
 
@@ -72,7 +72,7 @@ Every packet the radio heard, as it was heard: when, from whom, through which di
 
 The radio's zones and channels, and the radio set by hand.
 
-![The Channel page: the zones on the left, their channels on the right, and the frequency, mode and squelch at the top](docs/screenshots/channel.png)
+![The Channel page: the frequency, mode and squelch in the bar at the top, the zones on the left, and their channels on the right with the Scan-skip boxes](docs/screenshots/channel.png)
 
 - Pick a zone on the left. **One click on a channel** puts the radio on it. The channel it is on is marked **ON NOW**.
 - **Frequency**: type one (for example 446.000) and press **Tune**. The radio goes to it on its VFO, simplex. The arrows beside it go up or down 0.01 MHz a click (0.1 MHz with Shift held).
