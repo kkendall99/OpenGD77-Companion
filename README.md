@@ -1,8 +1,11 @@
 # OpenGD77 Companion
 
-A Windows program for APRS with an OpenGD77 radio, over the radio's USB cable. The radio does the radio work: it hears and decodes the packets, and transmits. The program gives it a big screen and a keyboard. It can also play what the radio hears on the PC's speakers, record it, and work the radio's channels and scan from the PC.
+A Windows program for APRS with your radio, over the radio's USB cable. The radio does the radio work: it hears and decodes the packets, and transmits. The program gives it a big screen and a keyboard. It can also play what the radio hears on the PC's speakers, record it, and work the radio's channels and scan from the PC.
 
-For now it works with one radio: the **TYT MD-9600** running the [KD7YCX Edition firmware](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX). More OpenGD77 radios are meant to follow.
+> [!IMPORTANT]
+> **It works with one radio so far: the TYT MD-9600.** Support for more radios is on the way.
+>
+> **The radio must run our firmware, the [KD7YCX Edition](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX/releases).** It does not work with TYT's own firmware, or with the standard OpenGD77 firmware: the link between the radio and the PC is only in the KD7YCX Edition. Flash the radio with it first ([how to](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX#installing)).
 
 ![The Heard page: every station the radio hears, with how far away it is and in which direction](docs/screenshots/heard.png)
 
@@ -100,8 +103,11 @@ Records what the radio hears, every time the squelch opens, and plays it back.
 
 ## What you need
 
+You need all of these. Without the KD7YCX Edition firmware on the radio, the program cannot talk to it.
+
 - A PC with **Windows 10** (version 1903 or later) or **Windows 11**. Nothing else to install.
-- A **TYT MD-9600** with the **KD7YCX Edition firmware, version 1.3 or later**. Get it from the [firmware's releases](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX/releases). Version 1.2 works too, but without the sound: Listen and the Audio page need 1.3.
+- A **TYT MD-9600**. No other radio works with the program yet; more are on the way.
+- **Our firmware on it: the KD7YCX Edition, version 1.3 or later.** Get it from the [firmware's releases](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX/releases). TYT's own firmware and the standard OpenGD77 firmware will not work. Version 1.2 of the KD7YCX Edition works too, but without the sound: Listen and the Audio page need 1.3.
 - The radio's **USB cable**, and the **OpenGD77 driver** that the OpenGD77 CPS installs. If you have flashed the firmware from this PC, you already have it.
 
 ## Installing
