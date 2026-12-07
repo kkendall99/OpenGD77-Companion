@@ -953,6 +953,8 @@ Windows shows "Windows protected your PC" for an unsigned program downloaded fro
 
 The program needs firmware with the USB link. The firmware's release v1.2, published with 1.7 on 6 December 2026, is the first to have it.
 
+**1.11 published 7 December 2026** (tag `v1.11` at `9efe7cd`) with the firmware's v1.4 (link version 8), after the user ran both on their PC and radio ("no issues"). The 1.11 staged that morning (`89d7f30`) was never published; it is kept in `release/superseded-v1.11-staged-20261207-morning/`.
+
 ---
 
 ## 10. Progress
