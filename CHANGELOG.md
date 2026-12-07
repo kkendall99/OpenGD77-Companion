@@ -2,6 +2,15 @@
 
 Every version needs the TYT MD-9600 to run the [KD7YCX Edition firmware](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX) with the USB link, version 1.2 or later. Where a version of the program uses something newer in the link, an older firmware still works with it, without that part, and the program says what is missing.
 
+## 1.11, 7 December 2026: talk on the radio from this PC
+
+Needs newer firmware: KD7YCX Edition v1.4 or later (link version 7). With older firmware the PTT key is dim and everything else works as before.
+
+- **A PTT key** at the far right of the radio's panel at the top. Hold it down to talk: the radio transmits until you let go, and the key turns red while it does. Space or Enter held on the key works too. FM channels only.
+- **Talking on the radio from this PC**, a new card on the Settings page: choose the **microphone** (the one Windows uses, or any other), or a **sound file**, MP3 or WAV, to send in its place. With a file chosen, PTT plays it from its start and the radio stops at its end. **Level** sets how loud it goes out.
+- A key pressed on the radio while it transmits for the PC ends the transmission at once, and so does the channel's time-out timer. The program says why under the band.
+- **Audio page:** smaller keys and rows, and more room for the list. The recorder's two choices are now keys on the deck beside REC: **SKIP APRS** (lit while APRS packets are left out) and **SHORTEST**, which can now also be 15 or 20 seconds. **Keep recordings for** is gone: recordings are no longer deleted by themselves, only when you delete them.
+
 ## 1.10, 6 December 2026: record what the radio hears
 
 The first version published since 1.7: it has 1.8 and 1.9 in it too.

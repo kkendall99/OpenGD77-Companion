@@ -13,11 +13,13 @@
 // flag stands where the power setting was: blinking while the scan moves
 // through the channels, steady when it has stopped on one.
 //
-// At the right of the panel, beside the glass, is room for three columns of
+// At the right of the panel, beside the glass, is room for four columns of
 // keys (RadioKey.cs): channel up and channel down, then Scan, Nuisance and
 // Continue, then the volume knob (VolumeKnob.cs) as tall as the first two of
-// those, over Listen, a key with a loudspeaker on it, beside Continue. The
-// keys and the knob are controls of the band's; this only says where they go.
+// those, over Listen, a key with a loudspeaker on it, beside Continue, and at
+// the far right PTT, as tall as all three, held to talk on the radio from
+// this PC. The keys and the knob are controls of the band's; this only says
+// where they go.
 //
 // While the knob is turned, and a moment after, the row of the signal meter
 // shows the volume instead: VOL, a wedge of bars that grows to the right, and
@@ -180,14 +182,15 @@ namespace OpenGD77Companion
         // all as wide as the longest word on them needs; at their left two
         // for the channel, up over down; and at their right the volume knob,
         // as tall as two of them, over the Listen key, in a column as wide as
-        // the knob is tall.
-        public const int Keys = 6;
+        // the knob is tall; and at the far right PTT, as tall as all three.
+        public const int Keys = 7;
         public const int ScanKeys = 3;
         public const int KeyUp = 3;
         public const int KeyDown = 4;
         public const int KeyListen = 5;
-        public static readonly string[] KeyWords = { "SCAN", "NUISANCE", "CONTINUE", "", "", "" };
-        public static readonly string[] KeyNames = { "Scan", "Nuisance", "Continue", "Channel up", "Channel down", "Listen" };
+        public const int KeyPtt = 6;
+        public static readonly string[] KeyWords = { "SCAN", "NUISANCE", "CONTINUE", "", "", "", "PTT" };
+        public static readonly string[] KeyNames = { "Scan", "Nuisance", "Continue", "Channel up", "Channel down", "Listen", "PTT: hold to talk" };
         public const string KeyWordScanning = "STOP";   // the first key's word while the radio scans
 
         // The keys' words: as large as three keys one over the other allow.
@@ -205,6 +208,12 @@ namespace OpenGD77Companion
                 widest = Math.Max(widest, Theme.Measure(word, font).Width);
             }
             return widest + Theme.S(compact ? 10 : 12) * 2;
+        }
+
+        // The PTT key: its word, and room either side for a thumb.
+        private static int PttWidth(bool compact)
+        {
+            return Math.Max(StepKeysWidth(compact) + Theme.S(8), Theme.Measure(KeyWords[KeyPtt], KeyFont(compact)).Width + Theme.S(compact ? 12 : 14) * 2);
         }
 
         // The two channel keys: as wide as a triangle needs, and a finger.
@@ -237,10 +246,17 @@ namespace OpenGD77Companion
         }
 
         // From the glass to the panel's right edge: a gap, the channel keys, a
-        // gap, the scan keys, a gap, the knob over Listen, a margin.
+        // gap, the scan keys, a gap, the knob over Listen, a gap, PTT, a margin.
         private static int RightOfGlass(bool compact)
         {
-            return Theme.S(10) + StepKeysWidth(compact) + Theme.S(6) + KeysWidth(compact) + Theme.S(6) + KnobSide(PanelHeight(compact), compact) + Theme.S(9);
+            return Theme.S(10) + StepKeysWidth(compact) + Theme.S(6) + KeysWidth(compact) + Theme.S(6) + KnobSide(PanelHeight(compact), compact)
+                 + Theme.S(8) + PttWidth(compact) + Theme.S(9);
+        }
+
+        // The right edge of the knob's column, left of PTT.
+        private static int KnobColumnRight(Rectangle box, bool compact)
+        {
+            return box.Right - Theme.S(9) - PttWidth(compact) - Theme.S(8);
         }
 
         // Where the volume knob goes in a panel drawn in box: over the Listen key.
@@ -249,18 +265,19 @@ namespace OpenGD77Companion
             int side = KnobSide(box.Height, compact);
             int all = KeyHeight(box.Height, compact) * ScanKeys + KeyGap(compact) * (ScanKeys - 1);
             int top = box.Y + (box.Height - all) / 2;
-            return new Rectangle(box.Right - Theme.S(9) - side, top, side, side);
+            return new Rectangle(KnobColumnRight(box, compact) - side, top, side, side);
         }
 
         // Where the keys go in a panel drawn in box: the three scan keys
-        // first, then channel up and channel down, then Listen under the knob.
+        // first, then channel up and channel down, then Listen under the knob,
+        // then PTT at the far right.
         public Rectangle[] KeyBoxes(Rectangle box, bool compact)
         {
             int gap = KeyGap(compact);
             int height = KeyHeight(box.Height, compact);
             int width = KeysWidth(compact);
             int listenWidth = KnobSide(box.Height, compact);
-            int listenLeft = box.Right - Theme.S(9) - listenWidth;
+            int listenLeft = KnobColumnRight(box, compact) - listenWidth;
             int left = listenLeft - Theme.S(6) - width;
             int all = height * ScanKeys + gap * (ScanKeys - 1);
             int top = box.Y + (box.Height - all) / 2;
@@ -277,6 +294,8 @@ namespace OpenGD77Companion
             boxes[KeyUp] = new Rectangle(stepLeft, top, stepWidth, upper);
             boxes[KeyDown] = new Rectangle(stepLeft, top + upper + gap, stepWidth, all - upper - gap);
             boxes[KeyListen] = new Rectangle(listenLeft, top + (height + gap) * (ScanKeys - 1), listenWidth, all - (height + gap) * (ScanKeys - 1));
+            int pttWidth = PttWidth(compact);
+            boxes[KeyPtt] = new Rectangle(box.Right - Theme.S(9) - pttWidth, top, pttWidth, all);
             return boxes;
         }
 

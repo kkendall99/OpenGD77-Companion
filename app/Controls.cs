@@ -34,6 +34,11 @@ namespace OpenGD77Companion
         public ButtonKind Kind { get; set; } = ButtonKind.Secondary;
         public Glyph Icon { get; set; }
         public bool Chevron { get; set; }   // a small arrow at the right: it opens a list
+        public bool Spread { get; set; }    // the words at the left, the arrow at the right edge: a choice
+        public bool Compact { get; set; }   // a small key, for a strip over a list: less room around, a smaller picture
+
+        private int PadX { get { return Compact ? Theme.S(10) : Theme.S(18); } }
+        private int IconSide { get { return Compact ? Theme.S(15) : Theme.S(18); } }
 
         public FlatButton()
         {
@@ -48,10 +53,10 @@ namespace OpenGD77Companion
 
         public int WidthFor()
         {
-            int w = Theme.Measure(Text, Font).Width + Theme.S(18) * 2;
+            int w = Theme.Measure(Text, Font).Width + PadX * 2;
             if (Icon != Glyph.None)
             {
-                w += Theme.S(18) + Theme.S(8);
+                w += IconSide + Theme.S(Compact ? 6 : 8);
             }
             if (Chevron)
             {
@@ -140,21 +145,22 @@ namespace OpenGD77Companion
 
             // The picture, the words, the arrow: together, in the middle.
             Size text = Theme.Measure(Text, Font);
-            int icon = (Icon != Glyph.None) ? Theme.S(18) : 0;
-            int chevron = Chevron ? Theme.S(14) : 0;
-            int gap = Theme.S(8);
+            int icon = (Icon != Glyph.None) ? IconSide : 0;
+            int chevron = Chevron ? Theme.S(Compact ? 12 : 14) : 0;
+            int gap = Theme.S(Compact ? 6 : 8);
             int total = text.Width + ((icon > 0) ? icon + gap : 0) + ((chevron > 0) ? chevron + gap : 0);
-            int room = Width - Theme.S(10) * 2;
+            int edge = Theme.S(Compact ? 10 : 12);
+            int room = Width - (Spread ? edge * 2 + Theme.S(8) : Theme.S(10) * 2);
             int textWidth = text.Width - Math.Max(0, total - room);
             total = Math.Min(total, room);
-            int x = (Width - total) / 2;
+            int x = Spread ? edge : (Width - total) / 2;
             if (icon > 0)
             {
                 Icons.Draw(g, Icon, new RectangleF(x, (Height - icon) / 2f + drop, icon, icon), ink, 2f);
                 x += icon + gap;
             }
             Theme.Draw(g, Text, Font, new Rectangle(x, drop, Math.Max(0, textWidth), Height - Theme.S(1)), ink);
-            x += textWidth + gap;
+            x = Spread ? Width - edge - chevron : x + textWidth + gap;
             if (chevron > 0)
             {
                 Icons.Draw(g, Glyph.ChevronDown, new RectangleF(x, (Height - chevron) / 2f + drop, chevron, chevron), Enabled ? Theme.TextSoft : Theme.Disabled, 2.4f);
@@ -879,9 +885,21 @@ namespace OpenGD77Companion
         {
             SetStyle(ControlStyles.Selectable, false);
             Height = Theme.S(40);
-            button = new FlatButton { Dock = DockStyle.Fill, Chevron = true, Font = Theme.Body };
+            button = new FlatButton { Dock = DockStyle.Fill, Chevron = true, Spread = true, Font = Theme.Body };
             button.Click += (s, e) => Open();
             Controls.Add(button);
+        }
+
+        // Small, for a strip over a list: smaller words, less room. Set before SetChoices.
+        public bool Compact
+        {
+            get { return button.Compact; }
+            set
+            {
+                button.Compact = value;
+                button.Font = value ? Theme.Small : Theme.Body;
+                Height = Theme.S(value ? 28 : 40);
+            }
         }
 
         public void SetChoices(string[] list, int chosen)
@@ -893,7 +911,8 @@ namespace OpenGD77Companion
             {
                 widest = Math.Max(widest, Theme.Measure(c, button.Font).Width);
             }
-            Width = widest + Theme.S(18) * 2 + Theme.S(14) + Theme.S(8);
+            Width = Compact ? widest + Theme.S(10) * 2 + Theme.S(12) + Theme.S(16)
+                            : widest + Theme.S(12) * 2 + Theme.S(14) + Theme.S(16);
             button.Text = (choices.Length > 0) ? choices[selected] : "";
         }
 
@@ -921,7 +940,7 @@ namespace OpenGD77Companion
         private void Open()
         {
             ContextMenuStrip menu = Menus.Make();
-            menu.Font = Theme.Body;
+            menu.Font = button.Font;
             menu.ShowCheckMargin = true;
             for (int i = 0; i < choices.Length; i++)
             {

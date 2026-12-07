@@ -7,7 +7,8 @@
 // frequency and the signal meter, RadioDisplay.cs, and beside the display
 // two keys for channel up and down, three that work the radio's scan and
 // one, Listen, that plays what the radio hears on this PC, RadioKey.cs, with
-// the volume knob for that sound over it, VolumeKnob.cs; the
+// the volume knob for that sound over it, VolumeKnob.cs, and at the far right
+// PTT, held to talk on the radio from this PC; the
 // mode and the power on the display are clicked to change them), looking for
 // the radio
 // (grey-blue, its mark sweeping), or something to put right (amber, with the
@@ -65,6 +66,7 @@ namespace OpenGD77Companion
         private string listenState;                        // what the Listen key was last drawn for; null before the first time
         private readonly VolumeKnob knob = new VolumeKnob(); // the volume of the radio's sound on this PC, over the Listen key
         private bool listenCan, listenOn;                  // as SetListen last said, for the knob's words
+        private string talkState;                          // what SetTalk last showed
         private string knobTip;                            // what the knob's tip last said
         private long volumeUntil = Clock.LongAgo;          // the display shows the volume until then, and while the knob is held
         public const int VolumeShownMs = 1500;
@@ -94,6 +96,12 @@ namespace OpenGD77Companion
         // answer is true when the press switched the sound on or off.
         public event Func<bool> ListenAsked;
 
+        // The PTT key went down, and was let go (or lost the mouse or the
+        // keyboard, or went away with the panel). Raised for a dim key as
+        // well: the window then says why nothing goes out.
+        public event Action PttPressed;
+        public event Action PttReleased;
+
         // The volume knob was turned: the new volume, 0 to 10.
         public event Action<int> VolumeTurned;
 
@@ -121,23 +129,36 @@ namespace OpenGD77Companion
                 int which = i;
                 bool step = i == RadioDisplay.KeyUp || i == RadioDisplay.KeyDown;
                 bool listen = i == RadioDisplay.KeyListen;
+                bool ptt = i == RadioDisplay.KeyPtt;
                 keys[i] = new RadioKey
                 {
                     Text = RadioDisplay.KeyWords[i],
                     AccessibleName = RadioDisplay.KeyNames[i],
-                    HasLamp = i == 0,
+                    HasLamp = i == 0 || ptt,
+                    RedLamp = ptt,
+                    LampAbove = ptt,
+                    HoldToUse = ptt,
                     Speaker = listen,
                     Arrow = (i == RadioDisplay.KeyUp) ? 1 : (i == RadioDisplay.KeyDown) ? -1 : 0,
                     EveryClick = step,
                     // Tab goes through them as they stand, left to right:
-                    // the two channel keys, the three for the scan, Listen.
-                    TabIndex = step ? i - RadioDisplay.KeyUp : listen ? RadioDisplay.Keys - 1 : i + 2,
+                    // the two channel keys, the three for the scan, Listen,
+                    // the knob, PTT.
+                    TabIndex = step ? i - RadioDisplay.KeyUp : listen ? RadioDisplay.KeyListen : ptt ? RadioDisplay.Keys : i + 2,
                 };
-                keys[i].Click += (s, e) => OnKey(which);
+                if (ptt)
+                {
+                    keys[i].HoldStarted += () => PttPressed?.Invoke();
+                    keys[i].HoldEnded += () => PttReleased?.Invoke();
+                }
+                else
+                {
+                    keys[i].Click += (s, e) => OnKey(which);
+                }
                 keys[i].PointerPressed += () => KeyboardLeaving?.Invoke();
                 Controls.Add(keys[i]);
             }
-            knob.TabIndex = RadioDisplay.Keys; // after Listen
+            knob.TabIndex = RadioDisplay.KeyListen + 1; // after Listen, before PTT
             knob.Turned += v =>
             {
                 ShowKnobTip();
@@ -453,6 +474,30 @@ namespace OpenGD77Companion
             knob.Lit = can && on;
             ShowKnobTip();
         }
+
+        // The PTT key as things stand: can the radio's firmware take this PC's
+        // sound (dim when not), is it on the air (the key lit red), and where
+        // the sound comes from, for its tip. Called many times a second:
+        // nothing is drawn unless it changes.
+        public void SetTalk(bool can, bool onAir, string from)
+        {
+            string state = (can ? "c" : "") + (onAir ? "o" : "") + "|" + (from ?? "");
+            if (state == talkState)
+            {
+                return;
+            }
+            talkState = state;
+            RadioKey key = keys[RadioDisplay.KeyPtt];
+            key.Ready = can;
+            key.Lit = can && onAir;
+            key.AccessibleName = (can && onAir) ? "PTT: on the air, let go to stop" : "PTT: hold to talk";
+            tip.SetToolTip(key, !can ? "Talking on the radio from this PC needs newer firmware on the radio."
+                : onAir ? "On the air: the radio is sending " + from + ". Let go to stop."
+                : "PTT: hold to talk on the radio, FM only. It sends " + from + ".\nThe microphone, a sound file and the level are on the Settings page.");
+        }
+
+        // True while PTT is held down.
+        public bool PttHeld { get { return keys[RadioDisplay.KeyPtt] != null && keys[RadioDisplay.KeyPtt].Holding; } }
 
         // The keys where the panel has room for them, and out of the way when
         // the panel is not in the band.

@@ -38,14 +38,23 @@ namespace OpenGD77Companion.Core
 
         // The Audio page: each opening of the squelch kept as a recording;
         // short ones that were an APRS packet left out; ones shorter than
-        // this many seconds not kept; recordings older than this many days
-        // deleted, 0 for never; and how loud the recordings play, 0 to 10
+        // this many seconds not kept; and how loud the recordings play, 0 to 10
         // (the deck's knob, apart from the Listen key's volume).
         public bool Record { get; set; }
         public bool RecordSkipPackets { get; set; } = true;
         public int RecordShortestSeconds { get; set; } = 1;
-        public int KeepRecordingsDays { get; set; } = 30;
         public int PlaybackVolume { get; set; } = SoundShaper.VolumeDefault;
+
+        // The PTT key on the radio's panel (core/Talk.cs): the microphone it
+        // sends, by its name in Windows ("" for the one Windows uses); a sound
+        // file sent instead, from its start ("" for none); and how loud it
+        // goes on the air, 10 to 100 percent of the most the radio takes.
+        public string TalkMicrophone { get; set; } = "";
+        public string TalkFile { get; set; } = "";
+        public int TalkLevel { get; set; } = TalkLevelDefault;
+        public const int TalkLevelDefault = 50;
+        public const int TalkLevelLeast = 10;
+        public const int TalkLevelMost = 100;
 
         // Where this station is, for distances, when the radio does not say:
         // typed in by the person. NaN when not given.
@@ -115,12 +124,6 @@ namespace OpenGD77Companion.Core
                             s.PlaybackVolume = n;
                         }
                         break;
-                    case "KeepRecordingsDays":
-                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n))
-                        {
-                            s.KeepRecordingsDays = n;
-                        }
-                        break;
                     case "Volume":
                         if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n <= SoundShaper.VolumeMax)
                         {
@@ -129,6 +132,18 @@ namespace OpenGD77Companion.Core
                         break;
                     case "SoftenFm":
                         s.SoftenFm = value != "0";
+                        break;
+                    case "TalkMicrophone":
+                        s.TalkMicrophone = value;
+                        break;
+                    case "TalkFile":
+                        s.TalkFile = value;
+                        break;
+                    case "TalkLevel":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= TalkLevelLeast && n <= TalkLevelMost)
+                        {
+                            s.TalkLevel = n;
+                        }
                         break;
                     case "MyLatitude":
                         if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out d) && Math.Abs(d) <= 90)
@@ -165,10 +180,12 @@ namespace OpenGD77Companion.Core
                 "Listen=" + (Listen ? "1" : "0"),
                 "Volume=" + Volume.ToString(CultureInfo.InvariantCulture),
                 "SoftenFm=" + (SoftenFm ? "1" : "0"),
+                "TalkMicrophone=" + OneLine(TalkMicrophone),
+                "TalkFile=" + OneLine(TalkFile),
+                "TalkLevel=" + TalkLevel.ToString(CultureInfo.InvariantCulture),
                 "Record=" + (Record ? "1" : "0"),
                 "RecordSkipPackets=" + (RecordSkipPackets ? "1" : "0"),
                 "RecordShortestSeconds=" + RecordShortestSeconds.ToString(CultureInfo.InvariantCulture),
-                "KeepRecordingsDays=" + KeepRecordingsDays.ToString(CultureInfo.InvariantCulture),
                 "PlaybackVolume=" + PlaybackVolume.ToString(CultureInfo.InvariantCulture),
                 "MyLatitude=" + (double.IsNaN(MyLatitude) ? "" : MyLatitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "MyLongitude=" + (double.IsNaN(MyLongitude) ? "" : MyLongitude.ToString("0.000000", CultureInfo.InvariantCulture)),
@@ -176,6 +193,11 @@ namespace OpenGD77Companion.Core
             };
             Directory.CreateDirectory(folder);
             File.WriteAllLines(Path.Combine(folder, FileName), lines.ToArray(), Encoding.UTF8);
+        }
+
+        private static string OneLine(string text)
+        {
+            return (text ?? "").Replace("\r", " ").Replace("\n", " ");
         }
 
         // "33.4484, -112.074", "33.4484 N 112.074 W", "33.4484N, 112.074W". False

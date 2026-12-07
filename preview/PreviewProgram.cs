@@ -281,6 +281,16 @@ namespace OpenGD77Companion.Preview
             return (T)f.GetValue(form);
         }
 
+        private static void Set(string field, object value)
+        {
+            FieldInfo f = typeof(MainForm).GetField(field, Hidden);
+            if (f == null)
+            {
+                throw new InvalidOperationException("MainForm has no field " + field);
+            }
+            f.SetValue(form, value);
+        }
+
         private static void Do(string method, params object[] args)
         {
             MethodInfo m = typeof(MainForm).GetMethod(method, Hidden);
@@ -311,6 +321,12 @@ namespace OpenGD77Companion.Preview
             if (only == "audio")
             {
                 PlayAudio();
+                Run();
+                return;
+            }
+            if (only == "talk")
+            {
+                PlayTalk();
                 Run();
                 return;
             }
@@ -885,6 +901,41 @@ namespace OpenGD77Companion.Preview
 
         // The Audio page: REC pressed, somebody talks three times (each a
         // recording), and one of them played.
+        // The PTT key at the far right of the panel: ready, on the air with a
+        // sound file (the pretend radio keys and does not play it), and the
+        // Settings card that says where the sound comes from.
+        private static void PlayTalk()
+        {
+            After(300, () => radio.State = Pretend.Working);
+            After(5000, () => Shot("talk-01-ready"));
+            After(100, () =>
+            {
+                Settings s = Get<Settings>("settings");
+                s.TalkFile = @"C:\Users\Ham\Music\Net announcement.mp3";
+                Set("talkSamples", new float[8000 * 42]);
+                Set("talkSamplesFor", s.TalkFile);
+                Do("ShowTalkFile");
+                Do("OnPttPressed");
+            });
+            After(1200, () => Shot("talk-02-on-air"));
+            After(100, () => Do("OnPttReleased"));
+            After(800, () => Page("settingsPage"));
+            After(300, () => BringPanelUp("talkMicChoice"));
+            After(600, () => Shot("talk-03-settings"));
+            After(100, () =>
+            {
+                radio.State = Pretend.Unplugged;
+            });
+            After(3000, () =>
+            {
+                radio.LinkVersion = 6;
+                radio.State = Pretend.Working;
+            });
+            After(4500, () => Page("heardPage"));
+            After(300, () => Do("OnPttPressed"));
+            After(700, () => Shot("talk-04-needs-newer-firmware"));
+        }
+
         private static void PlayAudio()
         {
             After(300, () => radio.State = Pretend.Working);

@@ -6,7 +6,9 @@
 // (REC, red while a recording is being made; PLAY, green while one plays),
 // and at the right the keys (RadioKey.cs): the recording before, play or
 // pause, the recording after, the volume knob for playing (VolumeKnob.cs, a
-// setting of its own, apart from the Listen key's), and REC, whose lamp is
+// setting of its own, apart from the Listen key's), the recorder's two
+// choices one over the other (SKIP APRS, its lamp lit while packets are left
+// out; SHORTEST, which opens a menu of lengths), and REC, whose lamp is
 // lit, its whole face red, while recording is switched on; the glass then has
 // a REC flag at its top right, as the band's display does. While the knob is turned, and a moment
 // after, the bars show the volume, with VOL beside them.
@@ -59,6 +61,8 @@ namespace OpenGD77Companion
         public readonly RadioKey ForwardKey = new RadioKey { Picture = KeyPicture.Forward, AccessibleName = "The recording after", Visible = true, Ready = true };
         public readonly RadioKey RecordKey = new RadioKey { Text = "REC", HasLamp = true, RedLamp = true, AccessibleName = "Record", Visible = true, Ready = true };
         public readonly VolumeKnob Knob = new VolumeKnob { AccessibleName = "Volume of the recordings", Visible = true };
+        public readonly RadioKey SkipKey = new RadioKey { Text = "SKIP APRS", HasLamp = true, AccessibleName = "Leave out APRS packets", Visible = true, Ready = true };
+        public readonly RadioKey ShortestKey = new RadioKey { Text = "SHORTEST 1 SEC", AccessibleName = "Shortest recording to keep", Visible = true, Ready = true };
 
         public const int VolumeShownMs = 1500;
         private long volumeUntil = Clock.LongAgo;
@@ -76,11 +80,13 @@ namespace OpenGD77Companion
         public AudioDeck()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Height = Theme.S(100);
+            Height = Theme.S(88);
             Controls.Add(BackKey);
             Controls.Add(PlayKey);
             Controls.Add(ForwardKey);
             Controls.Add(Knob);
+            Controls.Add(SkipKey);
+            Controls.Add(ShortestKey);
             Controls.Add(RecordKey);
             Knob.Touched += () =>
             {
@@ -119,23 +125,30 @@ namespace OpenGD77Companion
         {
             base.OnLayout(levent);
             plate = new Rectangle(0, 0, Width - 1, Height - 1);
-            int keyHeight = Theme.S(42);
+            int keyHeight = Theme.S(32);
             int keyTop = (Height - keyHeight) / 2;
-            int step = Theme.S(54), gap = Theme.S(6);
-            int recWidth = Theme.Measure("REC", Theme.Caps).Width + Theme.S(46);
-            int x = Width - Theme.S(14) - recWidth;
+            int step = Theme.S(42), gap = Theme.S(5);
+            int recWidth = Theme.Measure("REC", Theme.Caps).Width + Theme.S(36);
+            int x = Width - Theme.S(12) - recWidth;
             RecordKey.SetBounds(x, keyTop, recWidth, keyHeight);
-            int knobSide = Math.Min(Height - Theme.S(20), Theme.S(64));
+            // The recorder's two choices, one over the other, beside REC.
+            int small = Theme.S(26), between = Theme.S(6);
+            int choiceWidth = Math.Max(Theme.Measure("SHORTEST 30 SEC", Theme.Caps).Width, Theme.Measure("SKIP APRS", Theme.Caps).Width + Theme.S(12)) + Theme.S(20);
+            int choiceTop = (Height - small * 2 - between) / 2;
+            x -= Theme.S(10) + choiceWidth;
+            SkipKey.SetBounds(x, choiceTop, choiceWidth, small);
+            ShortestKey.SetBounds(x, choiceTop + small + between, choiceWidth, small);
+            int knobSide = Math.Min(Height - Theme.S(24), Theme.S(52));
             x -= Theme.S(14) + knobSide;
             Knob.SetBounds(x, (Height - knobSide) / 2, knobSide, knobSide);
             Knob.Plate = plate;
-            x -= Theme.S(14) + step;
+            x -= Theme.S(12) + step;
             ForwardKey.SetBounds(x, keyTop, step, keyHeight);
             x -= gap + step;
             PlayKey.SetBounds(x, keyTop, step, keyHeight);
             x -= gap + step;
             BackKey.SetBounds(x, keyTop, step, keyHeight);
-            foreach (RadioKey k in new[] { BackKey, PlayKey, ForwardKey, RecordKey })
+            foreach (RadioKey k in new[] { BackKey, PlayKey, ForwardKey, SkipKey, ShortestKey, RecordKey })
             {
                 k.Plate = plate;
             }

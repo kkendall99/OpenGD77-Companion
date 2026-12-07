@@ -557,34 +557,6 @@ namespace OpenGD77Companion.Core
             return gone.Count;
         }
 
-        // Every recording made before then; how many went.
-        public int DeleteOlderThan(DateTime utc)
-        {
-            var gone = new List<string>();
-            foreach (Recording r in items.ToArray())
-            {
-                if (r.StartUtc >= utc)
-                {
-                    continue;
-                }
-                try
-                {
-                    System.IO.File.Delete(PathOf(r));
-                    items.Remove(r);
-                    gone.Add(r.File);
-                }
-                catch (Exception)
-                {
-                    // In use, perhaps: tried again next time.
-                }
-            }
-            if (gone.Count > 0)
-            {
-                Remove(gone);
-            }
-            return gone.Count;
-        }
-
         // The lines of those files taken out of recordings.txt; the rest kept
         // as the file has them, a line the recorder has just added included.
         private string Remove(List<string> files)

@@ -92,7 +92,7 @@ Records what the radio hears, every time the squelch opens, and plays it back.
 - **Channel**: show only one channel's recordings, or All. Recordings made on the VFO are under DMR, VHF and UHF.
 - Each row has a **Download** key, to save that recording where you like, and a **Delete** key.
 - **Tick boxes** to delete many at once: the box in the heading ticks them all, then **Delete selected**.
-- **Leave out APRS packets** skips the short bursts of a packet. **Shortest to keep** skips anything shorter. **Keep recordings for** deletes old ones by itself (one month to begin with).
+- **SKIP APRS** on the deck skips the short bursts of a packet (lit while on). **SHORTEST** skips anything shorter than the length it shows. Recordings stay until you delete them.
 - The recordings are ordinary sound files (WAV) that any PC can play. **Open the folder** shows them.
 
 ### Settings and Details

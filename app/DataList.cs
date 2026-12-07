@@ -45,6 +45,7 @@ namespace OpenGD77Companion
         public Tone Tag;          // not None: the words are drawn as a tag
         public Glyph Chip;        // a picture on a small plate before the words
         public Tone ChipTone;
+        public bool Bare;         // the picture alone, small, with no plate: a key in a row
         public double? Bearing;   // a compass arrow before the words
         public string After;      // a tag after the words: "on now"
         public Tone AfterTone;
@@ -934,7 +935,13 @@ namespace OpenGD77Companion
             {
                 return;
             }
-            if (c.Chip != Glyph.None)
+            if (c.Chip != Glyph.None && c.Bare)
+            {
+                int side = Theme.S(16);
+                Icons.Draw(g, c.Chip, new RectangleF(r.X, r.Y + (r.Height - side) / 2f, side, side), Enabled ? Theme.InkOf(c.ChipTone) : Theme.Disabled, 1.8f);
+                r = new Rectangle(r.X + side + Theme.S(8), r.Y, r.Width - side - Theme.S(8), r.Height);
+            }
+            else if (c.Chip != Glyph.None)
             {
                 int side = Math.Min(Theme.S(28), r.Height - Theme.S(8));
                 Icons.DrawChip(g, c.Chip, Enabled ? c.ChipTone : Tone.Grey, new RectangleF(r.X, r.Y + (r.Height - side) / 2f, side, side));
@@ -983,7 +990,7 @@ namespace OpenGD77Companion
         // as the radio's display is with a tick (all) or a bar (some) in it.
         public static void DrawTickBox(Graphics g, Rectangle where, CheckState state, bool hover, bool enabled)
         {
-            int side = Math.Min(Theme.S(22), Math.Min(where.Width, where.Height) - Theme.S(4));
+            int side = Math.Min(Theme.S(18), Math.Min(where.Width, where.Height) - Theme.S(4));
             if (side <= Theme.S(6))
             {
                 return;

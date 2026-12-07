@@ -45,9 +45,10 @@ namespace OpenGD77Companion.Tests
             PositionTests.Run();
             Section("9. Messages, settings, CSV, and the radio's zones and channels");
             CompanionChecks();
-            Section("10. The radio's sound: decoding, filtering, levelling, playing, and asking for it; the volume knob");
+            Section("10. The radio's sound: decoding, filtering, levelling, playing, and asking for it; the volume knob; talking from this PC");
             SoundChecks();
             KnobChecks();
+            TalkChecks();
 
             // The firmware's source: beside this repository in the maintainer's
             // workspace, or where OPENGD77_FIRMWARE says (a clone of
@@ -502,6 +503,10 @@ namespace OpenGD77Companion.Tests
             public readonly List<RadioMeter> Meters = new List<RadioMeter>();
             private int nextId;
 
+            // Called in every step, after the link: what the window's thread
+            // does with the link, such as the PTT key's talker.
+            public Action EachStep;
+
             public SimRig(string binary)
             {
                 details = new List<string>();
@@ -521,6 +526,7 @@ namespace OpenGD77Companion.Tests
             private void Step()
             {
                 Link.Tick();
+                EachStep?.Invoke();
                 Messages.Me = (Link.State == LinkPhase.Connected && Link.Radio != null) ? Link.Radio.Address : null;
                 if (Link.Radio != null)
                 {
@@ -716,6 +722,7 @@ namespace OpenGD77Companion.Tests
                 SettingsConversation(r);
                 MessageConversation(r);
                 SoundConversation(r);
+                TalkConversation(r);
                 MeterConversation(r); // the last: it ends by closing the program's end of the link
 
                 Check(r.Sim.Errors.Count == 0, "no errors inside the simulated radio: " + string.Join("; ", r.Sim.Errors) + "\n" + r.Sim.Stderr);

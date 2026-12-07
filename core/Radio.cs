@@ -171,6 +171,10 @@ namespace OpenGD77Companion.Core
         // says whether it is doing so.
         public bool KnowsSound { get { return Version >= 6; } }
 
+        // Firmware that transmits this PC's sound (PTT, and frames of sound
+        // to the radio).
+        public bool KnowsPtt { get { return Version >= 7; } }
+
         public bool SendsSound { get { return Sound == 1; } }
 
         public bool HasSquelch { get { return Squelch > 0; } }

@@ -21,6 +21,7 @@ namespace OpenGD77Companion.Core
         public const byte CommandData = 0x00;      // a packet, either way
         public const byte CommandCompanion = 0x06; // HELLO, INFO, TX: the companion's own messages
         public const byte CommandSound = 0x07;     // from the radio only: a frame of what it is playing (Sound.cs)
+        public const byte CommandTalk = 0x08;      // to the radio only: a frame of this PC's sound, for its transmitter (Talk.cs)
 
         public static byte[] Encode(byte command, byte[] data)
         {

@@ -66,7 +66,7 @@ namespace OpenGD77Companion.Preview
         public const int Floor = -119;                          // what its meter reads with nobody on the frequency
 
         public Pretend State = Pretend.Working;
-        public int LinkVersion = 6;                             // 5: firmware that does not send its sound; 4: nor sets its channel for the PC; 3: nor scans for it; 2: from before the lights and the meter
+        public int LinkVersion = 7;                             // 6: firmware that does not take the PC's sound for PTT; 5: nor sends its sound that does not send its sound; 4: nor sets its channel for the PC; 3: nor scans for it; 2: from before the lights and the meter
         public bool Talking;                                    // somebody is on the frequency: a radio asked for its sound sends it
         private bool sound;                                     // AUDIO on has been asked
         private long soundSentMs;                               // the sound sent so far, as time on the radio's clock
@@ -403,6 +403,20 @@ namespace OpenGD77Companion.Preview
             else if (text == "BYE")
             {
                 sound = false;
+            }
+            else if (text.StartsWith("PTT", StringComparison.Ordinal) && LinkVersion >= 7)
+            {
+                // Keyed for the PC's sound, which it does not play.
+                if (text == "PTT on" || text == "PTT off")
+                {
+                    keyed = text == "PTT on";
+                    Say("PTT ok");
+                    SayLights(0);
+                }
+                else
+                {
+                    Say("PTT no bad request");
+                }
             }
             else if (text.StartsWith("AUDIO", StringComparison.Ordinal) && LinkVersion >= 6)
             {

@@ -237,9 +237,12 @@ namespace OpenGD77Companion
                 return open.Bottom + foot;
             };
 
+            // Talking on the radio from this PC (MainForm.Talk.cs)
+            Card talk = BuildTalkCard(left, first, foot);
+
             // Two columns in a wide window, one in a narrow one.
-            Card[] all = { units, old, alerts, listen, place, folder };
-            Card[] leftColumn = { units, old, alerts }, rightColumn = { listen, place, folder };
+            Card[] all = { units, old, alerts, listen, talk, place, folder };
+            Card[] leftColumn = { units, old, alerts, talk }, rightColumn = { listen, place, folder };
             foreach (Card card in all)
             {
                 settingsArea.Content.Controls.Add(card);

@@ -26,6 +26,12 @@
 // window can say why nothing happened. A disabled control would hand the
 // keyboard to another one the moment the scan moved on, and the next Enter
 // would press that.
+//
+// The PTT key is held, not pressed (HoldToUse): it says when the left
+// button or Space or Enter goes down on it (HoldStarted) and when it is let
+// go (HoldEnded), and it is let go as well when the key loses the mouse or
+// the keyboard or is hidden: a transmitter is never left keyed by a window
+// that went behind another. It raises no Click. Its lamp is over its word.
 
 using System;
 using System.Drawing;
@@ -60,10 +66,15 @@ namespace OpenGD77Companion
         private bool trouble;
         private KeyPicture picture;
         private bool redLamp;
+        private bool holding;      // HoldToUse: held now, HoldStarted raised and HoldEnded not yet
 
         // Pressed with the mouse, and the press has been reported: the
         // keyboard, which the click gave it, is not wanted here.
         public event Action PointerPressed;
+
+        // HoldToUse: the key went down, and was let go.
+        public event Action HoldStarted;
+        public event Action HoldEnded;
 
         public RadioKey()
         {
@@ -96,6 +107,42 @@ namespace OpenGD77Companion
         {
             get { return arrow; }
             set { arrow = value; Invalidate(); }
+        }
+
+        // A key that is held: HoldStarted and HoldEnded in place of Click.
+        public bool HoldToUse { get; set; }
+
+        // The lamp over the word, for a key taller than it is wide.
+        public bool LampAbove
+        {
+            get { return lampAbove; }
+            set { lampAbove = value; Invalidate(); }
+        }
+        private bool lampAbove;
+
+        public bool Holding { get { return holding; } }
+
+        private void StartHold()
+        {
+            if (!holding)
+            {
+                holding = true;
+                HoldStarted?.Invoke();
+            }
+        }
+
+        // Let go, from wherever: the button, the key, the mouse or the
+        // keyboard taken away. Once only.
+        private void EndHold()
+        {
+            down = false;
+            keyHeld = false;
+            Invalidate();
+            if (holding)
+            {
+                holding = false;
+                HoldEnded?.Invoke();
+            }
         }
 
         // The second press of a double-click counts as a press of its own.
@@ -187,9 +234,27 @@ namespace OpenGD77Companion
         }
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            hover = false;
+            down = holding; // a held key stays down with the pointer off it: it has the mouse until the button is let go
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
         protected override void OnMouseDown(MouseEventArgs e)
         {
+            if (HoldToUse)
+            {
+                if (e.Button == MouseButtons.Left && !keyHeld)
+                {
+                    down = true;
+                    Invalidate();
+                    StartHold();
+                }
+                base.OnMouseDown(e);
+                return;
+            }
             down = e.Button == MouseButtons.Left;
             again = e.Clicks > 1 && !EveryClick; // Windows' own count, by its own time and distance
             Invalidate();
@@ -198,6 +263,10 @@ namespace OpenGD77Companion
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
+            if (HoldToUse && e.Button == MouseButtons.Left && !keyHeld)
+            {
+                EndHold();
+            }
             down = false;
             Invalidate();
             base.OnMouseUp(e); // the click, when the button is let go over the key
@@ -212,7 +281,7 @@ namespace OpenGD77Companion
         // PerformClick's. The second press of a double-click stops here.
         protected override void OnClick(EventArgs e)
         {
-            if (again)
+            if (again || HoldToUse)
             {
                 return;
             }
@@ -220,7 +289,46 @@ namespace OpenGD77Companion
         }
 
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
-        protected override void OnLostFocus(EventArgs e) { down = false; keyHeld = false; again = false; Invalidate(); base.OnLostFocus(e); }
+        protected override void OnLostFocus(EventArgs e)
+        {
+            if (HoldToUse && holding && !keyHeld && Capture)
+            {
+                base.OnLostFocus(e); // held with the mouse, which it still has: the window handed the keyboard on
+                return;
+            }
+            EndHold();
+            again = false;
+            base.OnLostFocus(e);
+        }
+
+        // The mouse was taken away while the button was down on a held key:
+        // another window, a message box, a press elsewhere.
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            if (HoldToUse && holding && !keyHeld && !Capture)
+            {
+                EndHold();
+            }
+            base.OnMouseCaptureChanged(e);
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            if (!Visible)
+            {
+                EndHold();
+            }
+            base.OnVisibleChanged(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                EndHold();
+            }
+            base.Dispose(disposing);
+        }
 
         private static bool Presses(Keys code)
         {
@@ -243,11 +351,15 @@ namespace OpenGD77Companion
         {
             if (Presses(e.KeyCode) && !e.Control && !e.Alt)
             {
-                if (!keyHeld)
+                if (!keyHeld && !(HoldToUse && holding))
                 {
                     keyHeld = true;
                     down = true;
                     Invalidate();
+                    if (HoldToUse)
+                    {
+                        StartHold();
+                    }
                 }
                 e.Handled = true;
                 e.SuppressKeyPress = true;
@@ -263,6 +375,15 @@ namespace OpenGD77Companion
             if (Presses(e.KeyCode))
             {
                 bool pressed = keyHeld;
+                if (HoldToUse)
+                {
+                    e.Handled = true;
+                    if (pressed)
+                    {
+                        EndHold();
+                    }
+                    return;
+                }
                 keyHeld = false;
                 down = false;
                 Invalidate();
@@ -402,6 +523,18 @@ namespace OpenGD77Companion
             if (picture != KeyPicture.None)
             {
                 PaintPicture(g, ink, drop);
+                return;
+            }
+            if (hasLamp && lampAbove)
+            {
+                // The lamp, a gap, and the word under it, together in the middle.
+                float bulb = Theme.S(3.5f);
+                int line = Theme.Measure(Text, Font).Height;
+                float gap = Theme.S(7f);
+                float block = bulb * 2f + gap + line;
+                float upper = (Height - block) / 2f + drop;
+                PaintLamp(g, Width / 2f, upper + bulb, bulb);
+                Theme.DrawCentre(g, Text, Font, new Rectangle(0, (int)Math.Round(upper + bulb * 2f + gap), Width, line), ink);
                 return;
             }
             int words = Theme.Measure(Text, Font).Width;

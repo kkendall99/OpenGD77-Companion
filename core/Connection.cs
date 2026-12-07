@@ -21,6 +21,12 @@
 // told (4.7): the radio says in every INFO whether it does, and stops by
 // itself whenever its session with the companion ends, so it is asked again
 // whenever the two differ. The frames of sound go to SoundReceived as they come.
+//
+// And it keys the radio for this PC's sound, as Ptt() was last told (4.8):
+// PTT on and PTT off go outside the queue of requests, at once, because a
+// list of channels may take seconds and the key must not wait for it; the
+// gap between two messages is kept all the same. The sound itself goes out
+// as SendSound() is given it, only while the radio has said PTT ok.
 
 using System;
 using System.Collections.Generic;
@@ -89,6 +95,9 @@ namespace OpenGD77Companion.Core
         public const string Bye = "BYE";
         public const string FirmwareNeeded = "KD7YCX Edition v1.2 or later";
         public const string FirmwareForSound = "KD7YCX Edition v1.3 or later"; // the first with the radio's sound (link version 6)
+        public const string FirmwareForPtt = "KD7YCX Edition v1.4 or later";   // the first that transmits this PC's sound (link version 7)
+        public const int PttAnswerMs = 600;           // PTT on or off asked again when not answered this soon
+        public const int PttTries = 3;
 
         // The status line on a DMR channel. The window knows it by this text:
         // connected, and still something to say.
@@ -149,6 +158,12 @@ namespace OpenGD77Companion.Core
         private bool listenAskedFor;      // what the last one asked
         private long lastListenAskAt = long.MinValue / 2;
         private bool strangeSoundSaid;
+        private bool pttWanted;
+        private bool pttConfirmed;        // the radio last said PTT ok to PTT on, and has not ended it
+        private string pttAsking;         // PTT on or PTT off, sent and not yet answered
+        private long pttAskedAt;
+        private int pttTries;
+        private int talkNumber;
 
         public Connection(IPortSystem ports, IClock clock)
         {
@@ -173,6 +188,20 @@ namespace OpenGD77Companion.Core
 
         // What Listen() was last told.
         public bool Listening { get { return listenWanted; } }
+
+        // The radio is keyed for this PC: PTT on was answered ok, and nothing
+        // has ended it since. The sound may go.
+        public bool PttOn { get { return pttWanted && pttConfirmed; } }
+
+        // Why the radio would not key for the last Ptt(true) ("FM only",
+        // "scanning", ..., "no answer"); null when it has not refused.
+        public string PttRefusal { get; private set; }
+
+        // Why the radio stopped by itself ("time out", "no sound", "radio");
+        // null when it has not. Both are cleared by the next Ptt(true).
+        public string PttEnded { get; private set; }
+
+        public long TalkFrames { get; private set; }
 
         // Why the radio would not send its sound when asked, in its words;
         // null when it has not refused. Asked again when Listen() is called
@@ -230,6 +259,36 @@ namespace OpenGD77Companion.Core
 
         // Asks for the radio's zones; ZonesListed answers. False when not
         // connected, or the radio's firmware cannot list them.
+        // The radio keyed for this PC's sound, or let go. Asked at once, and
+        // again until answered.
+        public void Ptt(bool on)
+        {
+            if (on && !pttWanted)
+            {
+                PttRefusal = null;
+                PttEnded = null;
+            }
+            pttWanted = on;
+        }
+
+        // One frame of this PC's sound, 160 samples, to the radio. False, and
+        // nothing sent, while the radio is not keyed for it.
+        public bool SendSound(short[] samples)
+        {
+            if (step != Step.Connected || !PttOn)
+            {
+                return false;
+            }
+            byte[] frame = TalkFrame.Build(talkNumber, samples);
+            talkNumber = (talkNumber + 1) & 0xFF;
+            if (!Write(Kiss.Encode(Kiss.CommandTalk, frame)))
+            {
+                return false;
+            }
+            TalkFrames++;
+            return true;
+        }
+
         public bool RequestZones()
         {
             return Ask(new Request { Kind = RequestKind.Zones, Text = "ZONES" });
@@ -648,6 +707,7 @@ namespace OpenGD77Companion.Core
             lastListenAskAt = long.MinValue / 2;
             ListenRefusal = null;
             strangeSoundSaid = false;
+            PttReset();
             Say("Connected on " + PortName + ". " + status.Text);
             UpdateRadio(status);
         }
@@ -767,6 +827,10 @@ namespace OpenGD77Companion.Core
                         MeterChanged?.Invoke(meter);
                     }
                 }
+                else if (text.StartsWith("PTT ", StringComparison.Ordinal))
+                {
+                    PttAnswer(text);
+                }
                 else
                 {
                     Answer(now, text);
@@ -845,6 +909,7 @@ namespace OpenGD77Companion.Core
                 Finish("no answer from the radio");
             }
 
+            TickPtt(now);
             TickListen(now);
             TickRequests(now);
             if (step != Step.Connected)
@@ -862,6 +927,109 @@ namespace OpenGD77Companion.Core
                     FramesSent++;
                 }
             }
+        }
+
+        // ------------------------------------------------------------------
+        // The PTT key
+
+        // PTT on or off when what the radio last said is not what is wanted,
+        // one at a time, and asked again when it goes unanswered. A refusal
+        // stands until Ptt(true) is called again.
+        private void TickPtt(long now)
+        {
+            if (Radio == null || !Radio.KnowsPtt)
+            {
+                return;
+            }
+            if (pttAsking != null)
+            {
+                if (now - pttAskedAt < PttAnswerMs)
+                {
+                    return;
+                }
+                if (pttTries >= PttTries)
+                {
+                    Say("No answer from the radio to " + pttAsking + ".");
+                    if (pttAsking == "PTT on" && pttWanted)
+                    {
+                        PttRefusal = "no answer";
+                    }
+                    pttAsking = null;
+                    pttConfirmed = false; // PTT off unanswered: the radio lets go by itself when the sound stops
+                    return;
+                }
+            }
+            else
+            {
+                if (pttWanted == pttConfirmed || (pttWanted && (PttRefusal != null || PttEnded != null)))
+                {
+                    return;
+                }
+                pttTries = 0;
+            }
+            if (now - lastControlAt < ControlGapMs)
+            {
+                return;
+            }
+            pttAsking = pttWanted ? "PTT on" : "PTT off";
+            pttAskedAt = now;
+            pttTries++;
+            lastControlAt = now;
+            Write(Kiss.EncodeText(pttAsking));
+        }
+
+        private void PttAnswer(string text)
+        {
+            if (text.StartsWith("PTT done ", StringComparison.Ordinal))
+            {
+                // What became of the transmission, for Details: frames taken,
+                // lost when they came, never come, breaks, skips, the carrier.
+                Say("The radio's report on the transmission: " + text.Substring(9) + ".");
+                return;
+            }
+            if (text.StartsWith("PTT end ", StringComparison.Ordinal))
+            {
+                string why = text.Substring(8);
+                Say("The radio stopped transmitting for this PC: " + why + ".");
+                pttConfirmed = false;
+                if (pttWanted)
+                {
+                    PttEnded = why;
+                }
+                return;
+            }
+            string result = text.Substring(4);
+            if (result.StartsWith("no ", StringComparison.Ordinal))
+            {
+                result = result.Substring(3);
+            }
+            string asked = pttAsking;
+            pttAsking = null;
+            if (asked == "PTT on")
+            {
+                pttConfirmed = result == "ok";
+                if (result == "ok")
+                {
+                    Say("The radio is transmitting for this PC.");
+                }
+                else if (pttWanted)
+                {
+                    Say("The radio refused PTT on: " + result + ".");
+                    PttRefusal = result;
+                }
+            }
+            else if (asked == "PTT off")
+            {
+                pttConfirmed = false;
+                Say("PTT let go: the radio stops transmitting when the sound it has is played.");
+            }
+        }
+
+        private void PttReset()
+        {
+            pttConfirmed = false;
+            pttAsking = null;
+            pttTries = 0;
         }
 
         // ------------------------------------------------------------------
@@ -1111,6 +1279,7 @@ namespace OpenGD77Companion.Core
             Meter = null;
             PortName = "";
             lastPortList = null;
+            PttReset();
 
             var dropped = new List<Ax25Frame>();
             if (sending != null)

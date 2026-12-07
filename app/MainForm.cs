@@ -122,6 +122,7 @@ namespace OpenGD77Companion
             header.ModeAsked += OnModeAsked;
             header.PowerAsked += OnPowerAsked;
             header.KeyboardLeaving += GiveKeyboardBack;
+            WireTalk();
 
             // What the radio answered when a key on its panel could not be
             // obeyed: a sentence under the band, on whichever page is open,
@@ -384,10 +385,11 @@ namespace OpenGD77Companion
             worker.SetSound(settings.Volume, settings.SoftenFm);
             worker.SetClipVolume(settings.PlaybackVolume);
             worker.Listen(settings.Listen); // as it was left: the radio is asked when it is found
+            worker.SetTalkLevel(settings.TalkLevel);
+            ReadTalkFile();
             worker.RecordingMade += OnRecordingMade;
             worker.ClipEnded += OnClipEnded;
             TellRecorder();
-            PruneRecordings();
             worker.Start();
             clock.Start();
             lights.Start();
@@ -415,6 +417,7 @@ namespace OpenGD77Companion
             header.SetMeter(connected ? s.Meter : null);
             ShowListen(s, connected);
             ShowAudio(s, connected);
+            ShowTalk(s, connected);
 
             // Scan pressed while a packet of ours still waits for a clear
             // channel: the radio is asked when the packet has gone, which can

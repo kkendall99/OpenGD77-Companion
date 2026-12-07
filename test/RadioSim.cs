@@ -26,6 +26,7 @@ namespace OpenGD77Companion.Tests
         public readonly List<byte[]> OnAir = new List<byte[]>();  // frames the radio transmitted
         public readonly List<byte> ToRadio = new List<byte>();    // everything the PC has written to the radio
         public readonly List<string> Errors = new List<string>();
+        public readonly List<string> Played = new List<string>();  // each time the radio stopped playing the PC's sound into its transmitter: "samples=n cycles=c peak=p"
 
         public RadioSim(string binary)
         {
@@ -118,6 +119,9 @@ namespace OpenGD77Companion.Tests
                         break;
                     case 'E':
                         Errors.Add(Encoding.ASCII.GetString(body));
+                        break;
+                    case 'P':
+                        Played.Add(Encoding.ASCII.GetString(body));
                         break;
                     case 'K':
                         Clock = BitConverter.ToUInt32(body, 0);

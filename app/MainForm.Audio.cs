@@ -5,8 +5,8 @@
 // (core/Recordings.cs), and played back here. At the top the deck
 // (AudioDeck.cs): REC switches recording on and off; Back, Play and Forward
 // play the recordings, one after another in the order they were made; the
-// knob sets how loud they play. Under it the recorder's three choices, then
-// the list of recordings: over it a strip with the channel filter, how many
+// knob sets how loud they play; SKIP APRS and SHORTEST, beside REC, are the
+// recorder's two choices. Under it the list of recordings: over it a strip with the channel filter, how many
 // it shows, a key to delete those ticked and a key to open the folder; in it
 // a tick box, when, the channel, the frequency, the mode and how long, then a
 // key to download a copy and a key to delete it (after asking). The box in
@@ -37,10 +37,14 @@ namespace OpenGD77Companion
     {
         private enum RecordingColumn { Tick, When, Channel, Frequency, Mode, Length, Download, Delete }
 
-        private static readonly int[] KeepChoicesDays = { 7, 30, 90, 0 };
-        private static readonly string[] KeepChoicesText = { "1 week", "1 month", "3 months", "Always" };
-        private static readonly int[] ShortestChoicesSeconds = { 1, 2, 3, 5, 10, 30 };
-        private static readonly string[] ShortestChoicesText = { "1 second", "2 seconds", "3 seconds", "5 seconds", "10 seconds", "30 seconds" };
+        private static readonly int[] ShortestChoicesSeconds = { 1, 2, 3, 5, 10, 15, 20, 30 };
+        private static readonly string[] ShortestChoicesText = { "1 second", "2 seconds", "3 seconds", "5 seconds", "10 seconds", "15 seconds", "20 seconds", "30 seconds" };
+
+        // The strip over the list: how high inside its edge, how high its
+        // keys, how far in from the ends.
+        private static int StripHigh { get { return Theme.S(40); } }
+        private static int StripKey { get { return Theme.S(28); } }
+        private static int StripPad { get { return Theme.S(10); } }
 
         private Panel audioPage;
         private AudioDeck deck;
@@ -53,7 +57,6 @@ namespace OpenGD77Companion
         private string audioBadge;
         private string playingKey;           // the file of the recording playing or paused, as the link last said
         private string clipProblemSaid;
-        private long lastPruneAt = Clock.LongAgo;
         private string downloadFolder;       // where the last copy was saved, for the next
         private ToolTip deckTips;
         private readonly HashSet<string> ticked = new HashSet<string>(StringComparer.Ordinal);   // the files of the recordings ticked
@@ -77,6 +80,7 @@ namespace OpenGD77Companion
         private Panel BuildAudioPage()
         {
             audioPage = NewPage();
+            audioPage.Padding = new Padding(S(10));
             recordings = new RecordingList(Program.DataFolder);
 
             deck = new AudioDeck { Dock = DockStyle.Top };
@@ -101,79 +105,35 @@ namespace OpenGD77Companion
             deck.Knob.PointerPressed += GiveKeyboardBack;
             ShowDeckKnobTip();
 
-            // Under the deck: the three choices, and the folder.
-            var top = new Panel { Dock = DockStyle.Top, Height = S(64), BackColor = Theme.Page };
-            var skip = new Toggle { Text = "Leave out APRS packets", Checked = settings.RecordSkipPackets };
-            skip.FitWidth();
-            skip.CheckedChanged += (s, e) =>
+            // The recorder's two choices, on the deck beside REC.
+            deck.SkipKey.Lit = settings.RecordSkipPackets;
+            tips.SetToolTip(deck.SkipKey, "Skip APRS: a recording that was only an APRS packet is not kept.\nLit while they are left out.");
+            deck.SkipKey.Click += (s, e) =>
             {
-                settings.RecordSkipPackets = skip.Checked;
+                settings.RecordSkipPackets = !settings.RecordSkipPackets;
+                deck.SkipKey.Lit = settings.RecordSkipPackets;
                 SaveSettings();
                 TellRecorder();
             };
-            TextLabel shortestLabel = Words.Line("Shortest to keep", Theme.Body, Theme.Text);
-            shortestLabel.Width = Theme.Measure(shortestLabel.Text, Theme.Body).Width + S(8);
-            var shortest = new ChoiceButton { AccessibleName = "Shortest recording to keep" };
-            int shortestAt = Array.IndexOf(ShortestChoicesSeconds, settings.RecordShortestSeconds);
-            shortest.SetChoices(ShortestChoicesText, (shortestAt >= 0) ? shortestAt : 0);
-            shortest.SelectedIndexChanged += (s, e) =>
-            {
-                settings.RecordShortestSeconds = ShortestChoicesSeconds[Math.Max(0, shortest.SelectedIndex)];
-                SaveSettings();
-                TellRecorder();
-            };
-            tips.SetToolTip(shortestLabel, "A recording shorter than this is not kept: the squelch only opened for a moment.\nRecordings already made are not changed.");
-            TextLabel keepLabel = Words.Line("Keep recordings for", Theme.Body, Theme.Text);
-            keepLabel.Width = Theme.Measure(keepLabel.Text, Theme.Body).Width + S(8);
-            var keep = new ChoiceButton { AccessibleName = "Keep recordings for" };
-            int keepAt = Array.IndexOf(KeepChoicesDays, settings.KeepRecordingsDays);
-            keep.SetChoices(KeepChoicesText, (keepAt >= 0) ? keepAt : 1);
-            keep.SelectedIndexChanged += (s, e) =>
-            {
-                settings.KeepRecordingsDays = KeepChoicesDays[Math.Max(0, keep.SelectedIndex)];
-                SaveSettings();
-                PruneRecordings();
-            };
-            top.Resize += (s, e) =>
-            {
-                int y = S(12), row = shortest.Height;
-                skip.Location = new Point(0, y + (row - skip.Height) / 2);
-                shortestLabel.SetBounds(skip.Right + S(28), y, shortestLabel.Width, row);
-                shortest.Location = new Point(shortestLabel.Right + S(4), y);
-                int x = shortest.Right + S(28);
-                if (x + keepLabel.Width + S(4) + keep.Width > top.Width)
-                {
-                    x = 0; // a narrow window: on a second line
-                    y += row + S(10);
-                }
-                keepLabel.SetBounds(x, y, keepLabel.Width, row);
-                keep.Location = new Point(keepLabel.Right + S(4), y);
-                int high = y + row + S(12);
-                if (top.Height != high)
-                {
-                    top.Height = high;
-                }
-            };
-            top.Controls.Add(skip);
-            top.Controls.Add(shortestLabel);
-            top.Controls.Add(shortest);
-            top.Controls.Add(keepLabel);
-            top.Controls.Add(keep);
+            deck.SkipKey.PointerPressed += GiveKeyboardBack;
+            ShowShortest();
+            tips.SetToolTip(deck.ShortestKey, "The shortest recording kept: when the squelch only opens for a moment, it is not kept.\nRecordings already made are not changed.");
+            deck.ShortestKey.Click += (s, e) => PickShortest();
 
             // Over the list: the filter, how many it shows, the folder.
-            filterBar = new Panel { Dock = DockStyle.Top, Height = S(58), BackColor = Theme.Legend };
-            filterLabel = Words.Line("Channel", Theme.BodyBold, Theme.Text);
-            filterLabel.Width = Theme.Measure(filterLabel.Text, Theme.BodyBold).Width + S(6);
-            recordingFilter = new ChoiceButton { AccessibleName = "Show the recordings of", RuleAfter = FixedFilterText.Length - 1 };
+            filterBar = new Panel { Dock = DockStyle.Top, Height = StripHigh, BackColor = Theme.Legend };
+            filterLabel = Words.Line("Channel", Theme.SmallBold, Theme.Text);
+            filterLabel.Width = Theme.Measure(filterLabel.Text, Theme.SmallBold).Width + S(4);
+            recordingFilter = new ChoiceButton { AccessibleName = "Show the recordings of", RuleAfter = FixedFilterText.Length - 1, Compact = true };
             recordingFilter.NoteAt = FilterNote;
             recordingFilter.SelectedIndexChanged += (s, e) => OnFilterPicked();
             tips.SetToolTip(filterLabel, "Show the recordings of one channel. DMR, VHF and UHF: those made on the VFO.\n" +
                                          "Each time this page opens, it goes to where the radio is.");
             recordingCount = Words.Line("", Theme.Small, Theme.TextSoft);
-            openFolder = new FlatButton { Text = "Open the folder", Icon = Glyph.Folder };
+            openFolder = new FlatButton { Text = "Open the folder", Icon = Glyph.Folder, Height = StripKey, Compact = true };
             openFolder.FitWidth();
             openFolder.Click += (s, e) => OpenRecordingsFolder(null);
-            deleteTicked = new FlatButton { Text = "Delete selected", Icon = Glyph.Trash, Enabled = false };
+            deleteTicked = new FlatButton { Text = "Delete selected", Icon = Glyph.Trash, Enabled = false, Height = StripKey, Compact = true };
             deleteTicked.FitWidth();
             deleteTicked.Click += (s, e) => DeleteTickedRecordings();
             tips.SetToolTip(deleteTicked, "Delete every recording ticked in the list below.\nTick the box in the heading to tick them all.");
@@ -191,8 +151,9 @@ namespace OpenGD77Companion
                 Dock = DockStyle.Fill,
                 AccessibleName = "Recordings",
                 EmptyGlyph = Glyph.Speaker,
+                RowHeight = S(34),
             };
-            ListColumn tick = recordingsView.Add("", S(56));
+            ListColumn tick = recordingsView.Add("", S(40));
             tick.Keep = tick.Tick = true;
             tick.Tip = "Tick to select it, then Delete selected above.\nShift+click ticks every one from the last box clicked.";
             tick.HeadTip = "Select all: tick every recording in the list";
@@ -288,9 +249,9 @@ namespace OpenGD77Companion
             TabOrder(filterBar, recordingsView);
 
             audioPage.Controls.Add(card);
-            audioPage.Controls.Add(top);
+            audioPage.Controls.Add(Gap(DockStyle.Top, S(8)));
             audioPage.Controls.Add(deck);
-            TabOrder(deck, top, card);
+            TabOrder(deck, card);
             pageFocus[audioPage] = recordingsView;
 
             string problem = recordings.Load();
@@ -300,6 +261,32 @@ namespace OpenGD77Companion
             }
             RefreshRecordingsNow();
             return audioPage;
+        }
+
+        // The SHORTEST key: its words say the length now; pressed, a menu of them.
+        private void ShowShortest()
+        {
+            deck.ShortestKey.Text = "SHORTEST " + settings.RecordShortestSeconds.ToString(CultureInfo.InvariantCulture) + " SEC";
+        }
+
+        private void PickShortest()
+        {
+            ContextMenuStrip menu = Menus.Make();
+            menu.ShowCheckMargin = true;
+            for (int i = 0; i < ShortestChoicesSeconds.Length; i++)
+            {
+                int seconds = ShortestChoicesSeconds[i];
+                ToolStripMenuItem item = Menus.Add(menu, ShortestChoicesText[i], () =>
+                {
+                    settings.RecordShortestSeconds = seconds;
+                    SaveSettings();
+                    TellRecorder();
+                    ShowShortest();
+                });
+                item.Checked = seconds == settings.RecordShortestSeconds;
+            }
+            menu.Closed += (s, e) => BeginInvoke((Action)menu.Dispose);
+            menu.Show(deck.ShortestKey, new Point(0, deck.ShortestKey.Height + S(2)));
         }
 
         // ------------------------------------------------------------------
@@ -320,15 +307,15 @@ namespace OpenGD77Companion
                 case RecordingColumn.When:
                     return new Cell { Text = WhenText(r.StartUtc), Bold = playing };
                 case RecordingColumn.Channel:
-                    return new Cell { Text = (r.Channel.Length > 0) ? r.Channel : "Unknown", Bold = true, Chip = playing ? Glyph.Play : Glyph.Speaker, ChipTone = playing ? Tone.Lit : Tone.Grey };
+                    return new Cell { Text = (r.Channel.Length > 0) ? r.Channel : "Unknown", Bold = true, Chip = playing ? Glyph.Play : Glyph.Speaker, ChipTone = playing ? Tone.Lit : Tone.Grey, Bare = true };
                 case RecordingColumn.Frequency:
                     return new Cell { Text = (r.FrequencyHz > 0) ? Recording.FrequencyText(r.FrequencyHz) + " MHz" : "", Soft = !playing };
                 case RecordingColumn.Mode:
                     return new Cell { Text = r.Mode, Tag = (r.Mode == "DMR") ? Tone.Teal : Tone.Blue };
                 case RecordingColumn.Download:
-                    return new Cell { Chip = Glyph.Download, ChipTone = Tone.Grey };
+                    return new Cell { Chip = Glyph.Download, ChipTone = Tone.Grey, Bare = true };
                 case RecordingColumn.Delete:
-                    return new Cell { Chip = Glyph.Trash, ChipTone = Tone.Grey };
+                    return new Cell { Chip = Glyph.Trash, ChipTone = Tone.Grey, Bare = true };
                 default:
                     return new Cell { Text = Recording.LengthText(r.Ms), Bold = playing };
             }
@@ -532,7 +519,7 @@ namespace OpenGD77Companion
             var text = new List<string>(FixedFilterText);
             text.AddRange(names);
             recordingFilter.SetChoices(text.ToArray(), at);
-            recordingFilter.Width = Math.Max(recordingFilter.Width, S(240));
+            recordingFilter.Width = Math.Max(recordingFilter.Width, S(140));
             PlaceFilterBar();
         }
 
@@ -542,13 +529,13 @@ namespace OpenGD77Companion
             {
                 return;
             }
-            int pad = S(16), high = recordingFilter.Height;
+            int pad = StripPad, high = StripKey;
             int y = (filterBar.Height - Theme.EdgeWidth - high) / 2;
             filterLabel.SetBounds(pad, y, filterLabel.Width, high);
             recordingFilter.Location = new Point(filterLabel.Right + S(8), y);
-            openFolder.Location = new Point(filterBar.Width - pad - openFolder.Width, y + (high - openFolder.Height) / 2);
-            deleteTicked.Location = new Point(openFolder.Left - S(10) - deleteTicked.Width, openFolder.Top);
-            recordingCount.SetBounds(recordingFilter.Right + S(16), y, Math.Max(0, deleteTicked.Left - recordingFilter.Right - S(32)), high);
+            openFolder.Location = new Point(filterBar.Width - pad - openFolder.Width, y);
+            deleteTicked.Location = new Point(openFolder.Left - S(6) - deleteTicked.Width, y);
+            recordingCount.SetBounds(recordingFilter.Right + S(12), y, Math.Max(0, deleteTicked.Left - recordingFilter.Right - S(24)), high);
         }
 
         private void OnFilterPicked()
@@ -615,27 +602,6 @@ namespace OpenGD77Companion
         {
             recordings.Add(r);
             RefreshRecordings();
-        }
-
-        private void PruneRecordings()
-        {
-            lastPruneAt = Clock.Now;
-            if (settings.KeepRecordingsDays <= 0 || recordings == null)
-            {
-                return;
-            }
-            DateTime before = DateTime.UtcNow.AddDays(-settings.KeepRecordingsDays);
-            Recording kept = FindRecording(playingKey);
-            if (kept != null && kept.StartUtc < before)
-            {
-                worker?.StopClip();
-            }
-            int gone = recordings.DeleteOlderThan(before);
-            if (gone > 0)
-            {
-                AddDetail(Count(gone, "recording", "recordings") + " older than " + KeepChoicesText[Math.Max(0, Array.IndexOf(KeepChoicesDays, settings.KeepRecordingsDays))] + " deleted.");
-                RefreshRecordingsNow();
-            }
         }
 
         // ------------------------------------------------------------------
@@ -1034,10 +1000,6 @@ namespace OpenGD77Companion
             {
                 playingKey = key;
                 recordingsView.Invalidate(); // the row playing is lit
-            }
-            if (Clock.Now - lastPruneAt > 3600000)
-            {
-                PruneRecordings();
             }
             if (currentPage == audioPage)
             {

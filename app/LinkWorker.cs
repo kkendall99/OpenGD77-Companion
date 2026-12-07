@@ -13,6 +13,10 @@
 // recorder takes the same frames, and its recordings are played from here
 // as well (core/Recordings.cs): while one plays, the radio's live sound is
 // not, so that the two are not heard over each other.
+//
+// The PTT key's sound goes to the radio from here as well (core/Talk.cs):
+// the microphone or the sound file is read on this thread and sent at once,
+// so that the window's drawing never holds it up.
 
 using System;
 using System.Collections.Concurrent;
@@ -49,6 +53,10 @@ namespace OpenGD77Companion
         public int ClipPositionMs;
         public int ClipLengthMs;
         public string ClipProblem;    // why a recording cannot be played here; null when nothing is wrong
+        public bool TalkHeld;         // PTT has taken effect: the radio is asked, or on the air
+        public bool TalkOnAir;        // the radio is transmitting this PC's sound
+        public string TalkProblem;    // why the last press did not go out, or ended early; null when nothing is wrong
+        public int TalkPresses;       // the presses of PTT the link has taken, so that a problem is known to be the last one's
     }
 
     public sealed class LinkWorker : IDisposable
@@ -60,6 +68,9 @@ namespace OpenGD77Companion
         private readonly SoundPlayer player;
         private readonly SoundRecorder recorder;
         private readonly ClipPlayer clip;
+        private readonly Talker talker;
+        private readonly IClock time;
+        private int talkPresses;
         private bool listenOn, recordOn;
         private bool clipWasPlaying;
         private readonly object gate = new object();
@@ -100,8 +111,9 @@ namespace OpenGD77Companion
         {
             this.ui = ui;
             IPortSystem ports = PortsFor(text => Post(() => Detail?.Invoke(text)));
-            var time = new StopwatchClock();
+            time = new StopwatchClock();
             link = new Connection(ports, time);
+            talker = new Talker(link);
             player = new SoundPlayer(SoundFor(), time);
             player.Detail += text => Post(() => Detail?.Invoke(text));
             recorder = new SoundRecorder(Path.Combine(Program.DataFolder, RecordingList.FolderName), time);
@@ -322,6 +334,31 @@ namespace OpenGD77Companion
             commands.Enqueue(() => clip.Seek(ms));
         }
 
+        // PTT went down: this PC's sound goes to the radio, from the sound
+        // file's samples (TalkFile.Prepare) when there are any, otherwise from
+        // the microphone of that name ("" for the one Windows uses).
+        public void TalkPress(string microphone, float[] file)
+        {
+            commands.Enqueue(() =>
+            {
+                talkPresses++;
+                ITalkSource source = (file != null) ? (ITalkSource)new FileTalkSource(file, time) : new MicIn(microphone);
+                talker.Press(source);
+            });
+        }
+
+        // PTT was let go: the radio stops transmitting.
+        public void TalkRelease()
+        {
+            commands.Enqueue(() => talker.Release());
+        }
+
+        // The loudest the sound may be on the air, in percent.
+        public void SetTalkLevel(int percent)
+        {
+            commands.Enqueue(() => talker.Level = Math.Max(1, Math.Min(100, percent)) / 100f);
+        }
+
         // How loud, 0 to SoundShaper.VolumeMax, and whether FM's treble is
         // taken down.
         public void SetSound(int volume, bool soften)
@@ -374,6 +411,10 @@ namespace OpenGD77Companion
                 ClipPositionMs = clip.PositionMs,
                 ClipLengthMs = clip.LengthMs,
                 ClipProblem = clip.Problem,
+                TalkHeld = talker.Held,
+                TalkOnAir = talker.OnAir,
+                TalkProblem = talker.Problem,
+                TalkPresses = talkPresses,
             };
         }
 
@@ -391,6 +432,7 @@ namespace OpenGD77Companion
                             command();
                         }
                         link.Tick();
+                        talker.Tick();
                         if (link.State != LinkPhase.Connected)
                         {
                             player.Forget(); // the next radio's frames are numbered anew
@@ -446,6 +488,7 @@ namespace OpenGD77Companion
             {
                 try
                 {
+                    talker.Release(); // the radio stops transmitting, and the microphone is let go
                     player.On = false; // the sound output is let go
                     recorder.On = false; // a recording going on is kept
                     clip.Stop();
