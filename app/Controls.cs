@@ -37,8 +37,8 @@ namespace OpenGD77Companion
         public bool Spread { get; set; }    // the words at the left, the arrow at the right edge: a choice
         public bool Compact { get; set; }   // a small key, for a strip over a list: less room around, a smaller picture
 
-        private int PadX { get { return Compact ? Theme.S(10) : Theme.S(18); } }
-        private int IconSide { get { return Compact ? Theme.S(15) : Theme.S(18); } }
+        private int PadX { get { return Compact ? Theme.S(8) : Theme.S(18); } }
+        private int IconSide { get { return Compact ? Theme.S(14) : Theme.S(18); } }
 
         public FlatButton()
         {
@@ -150,7 +150,7 @@ namespace OpenGD77Companion
             int gap = Theme.S(Compact ? 6 : 8);
             int total = text.Width + ((icon > 0) ? icon + gap : 0) + ((chevron > 0) ? chevron + gap : 0);
             int edge = Theme.S(Compact ? 10 : 12);
-            int room = Width - (Spread ? edge * 2 + Theme.S(8) : Theme.S(10) * 2);
+            int room = Width - (Spread ? edge * 2 + Theme.S(8) : Compact ? PadX * 2 : Theme.S(10) * 2);
             int textWidth = text.Width - Math.Max(0, total - room);
             total = Math.Min(total, room);
             int x = Spread ? edge : (Width - total) / 2;
@@ -315,6 +315,99 @@ namespace OpenGD77Companion
     // A slide switch with its words beside it. On: the slide at the right, and
     // ON lit in the display's light where it was. Off: the slide at the left,
     // and OFF.
+    // A choice that is on or off, small, for a strip over a list: a tick box
+    // drawn as the lists' are (DataList.DrawTickBox), and its words. A click
+    // anywhere on it, or Space, ticks it or not.
+    internal sealed class TickLabel : Control
+    {
+        private bool on;
+        private bool hover;
+
+        public event EventHandler CheckedChanged;
+
+        public TickLabel()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            SetStyle(ControlStyles.StandardDoubleClick, false);
+            Font = Theme.Small;
+            Height = Theme.S(28);
+            Cursor = Cursors.Hand;
+            TabStop = true;
+            AccessibleRole = AccessibleRole.CheckButton;
+        }
+
+        public bool Checked
+        {
+            get { return on; }
+            set
+            {
+                if (on != value)
+                {
+                    on = value;
+                    Invalidate();
+                }
+            }
+        }
+
+        private static int BoxRoom { get { return Theme.S(22); } }
+
+        public void FitWidth()
+        {
+            Width = BoxRoom + Theme.S(6) + Theme.Measure(Text, Font).Width + Theme.S(2);
+        }
+
+        private void Flip()
+        {
+            on = !on;
+            Invalidate();
+            CheckedChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override void OnTextChanged(EventArgs e) { AccessibleName = Text; Invalidate(); base.OnTextChanged(e); }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                Flip();
+            }
+            base.OnMouseClick(e);
+        }
+
+        protected override void OnKeyUp(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Space)
+            {
+                Flip();
+                e.Handled = true;
+            }
+            base.OnKeyUp(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear((Parent != null) ? Parent.BackColor : Theme.Page);
+            var box = new Rectangle(0, 0, BoxRoom, Height);
+            DataList.DrawTickBox(g, box, on ? CheckState.Checked : CheckState.Unchecked, hover, Enabled);
+            if (Focused && ShowFocusCues)
+            {
+                int side = Theme.S(18), w = Theme.S(2);
+                var ring = new Rectangle((BoxRoom - side) / 2 - w, (Height - side) / 2 - w, side + w * 2, side + w * 2);
+                using (var pen = new Pen(Theme.Blue, w))
+                {
+                    g.DrawRectangle(pen, ring.X + w / 2, ring.Y + w / 2, ring.Width - w, ring.Height - w);
+                }
+            }
+            int x = BoxRoom + Theme.S(6);
+            Theme.Draw(g, Text, Font, new Rectangle(x, 0, Math.Max(0, Width - x), Height), Enabled ? Theme.Text : Theme.Disabled);
+        }
+    }
+
     internal sealed class Toggle : Control
     {
         private bool on;
@@ -432,6 +525,22 @@ namespace OpenGD77Companion
 
         public event EventHandler SelectedIndexChanged;
 
+        // A small one, for a strip over a list: 28 high, less room around the
+        // words. Set before SetChoices, which works out the width.
+        public bool Compact
+        {
+            get { return compact; }
+            set
+            {
+                compact = value;
+                Height = Theme.S(value ? 28 : 40);
+            }
+        }
+
+        private bool compact;
+        private int Inset { get { return Theme.S(compact ? 2 : 4); } }
+        private int PadX { get { return Theme.S(compact ? 14 : 20); } }
+
         public Segmented()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
@@ -447,10 +556,10 @@ namespace OpenGD77Companion
         {
             choices = list ?? new string[0];
             selected = Math.Max(0, Math.Min(choices.Length - 1, chosen));
-            int w = Theme.S(4) * 2;
+            int w = Inset * 2;
             foreach (string c in choices)
             {
-                w += Theme.Measure(c, Font).Width + Theme.S(20) * 2;
+                w += Theme.Measure(c, Font).Width + PadX * 2;
             }
             Width = w;
             Invalidate();
@@ -491,13 +600,13 @@ namespace OpenGD77Companion
 
         private Rectangle Key(int index)
         {
-            int x = Theme.S(4);
+            int x = Inset;
             for (int i = 0; i < choices.Length; i++)
             {
-                int w = Theme.Measure(choices[i], Font).Width + Theme.S(20) * 2;
+                int w = Theme.Measure(choices[i], Font).Width + PadX * 2;
                 if (i == index)
                 {
-                    return new Rectangle(x, Theme.S(4), w, Height - Theme.S(4) * 2);
+                    return new Rectangle(x, Inset, w, Height - Inset * 2);
                 }
                 x += w;
             }
@@ -597,7 +706,7 @@ namespace OpenGD77Companion
                     else if (chosen)
                     {
                         Theme.Key(g, key, Theme.OnKeyTop, Theme.OnKeyBottom, Theme.OnKeyEdge, 0);
-                        Theme.Lamp(g, key.X + Theme.S(11f), key.Y + key.Height / 2f, Theme.S(3f), true);
+                        Theme.Lamp(g, key.X + Theme.S(compact ? 7f : 11f), key.Y + key.Height / 2f, Theme.S(3f), true);
                         ink = Theme.OnInk;
                     }
                     else
@@ -1023,6 +1132,22 @@ namespace OpenGD77Companion
             Invalidate();
         }
 
+        // Words at the right end, in small plain letters: how many there are.
+        public string Count
+        {
+            get { return count; }
+            set
+            {
+                if (value != count)
+                {
+                    count = value;
+                    Invalidate();
+                }
+            }
+        }
+
+        private string count = "";
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
@@ -1032,7 +1157,14 @@ namespace OpenGD77Companion
             int mark = Theme.S(7), left = Theme.S(18);
             Theme.Fill(g, Theme.MainKeyBottom, new Rectangle(left, (Height - edge - mark) / 2, mark, mark));
             left += mark + Theme.S(9);
-            Theme.DrawLegend(g, Text, new Rectangle(left, 0, Math.Max(0, Width - left - Theme.S(18)), Height - edge), Theme.TextSoft);
+            int right = Width - Theme.S(14);
+            if (!string.IsNullOrEmpty(count))
+            {
+                int w = Theme.Measure(count, Theme.Small).Width + Theme.S(2);
+                Theme.DrawRight(g, count, Theme.Small, new Rectangle(right - w, 0, w, Height - edge), Theme.TextSoft);
+                right -= w + Theme.S(10);
+            }
+            Theme.DrawLegend(g, Text, new Rectangle(left, 0, Math.Max(0, right - left), Height - edge), Theme.TextSoft);
             Theme.Hairline(g, Theme.LineStrong, 0, Height - edge, Width);
         }
     }

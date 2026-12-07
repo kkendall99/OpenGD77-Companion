@@ -480,10 +480,10 @@ namespace OpenGD77Companion
             }
             bool onHeader = ShowHeader && e.Y < HeaderHeight;
             int heading = onHeader ? ColumnAtX(e.X) : -1;
-            bool sorts = heading >= 0 && heading < columns.Count && (columns[heading].Sortable || columns[heading].Tick);
+            bool sorts = Clickable(heading);
             bool onRow = !onHeader && Enabled && RowAtY(e.Y) >= 0;
             int column = onRow ? ColumnAtX(e.X) : -1;
-            bool key = column >= 0 && columns[column].Button;
+            bool key = column >= 0 && (columns[column].Button || columns[column].Tick);
             Cursor = (onHeader && EdgeAtX(e.X) >= 0) ? Cursors.VSplit
                    : (sorts || key || (OneClick && onRow)) ? Cursors.Hand : Cursors.Default;
             if (heading != hoverHeading)
@@ -496,7 +496,14 @@ namespace OpenGD77Companion
 
         private bool Clickable(int heading)
         {
-            return heading >= 0 && heading < columns.Count && (columns[heading].Sortable || columns[heading].Tick);
+            return heading >= 0 && heading < columns.Count && (columns[heading].Sortable || HeadingBox(heading));
+        }
+
+        // A Tick column's heading is a box that ticks them all when the page
+        // says how it stands (HeadingTick); otherwise it is the column's title.
+        private bool HeadingBox(int column)
+        {
+            return columns[column].Tick && HeadingTick != null;
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
@@ -519,7 +526,7 @@ namespace OpenGD77Companion
             if (row >= 0 && e.Button == MouseButtons.Left && !(ShowHeader && e.Y < HeaderHeight) && RowAtY(e.Y) == row)
             {
                 int column = ColumnAtX(e.X);
-                if (column >= 0 && columns[column].Button)
+                if (column >= 0 && (columns[column].Button || columns[column].Tick))
                 {
                     CellClicked?.Invoke(row, column);
                     return;
@@ -553,7 +560,7 @@ namespace OpenGD77Companion
             base.OnMouseDoubleClick(e);
             int row = RowAtY(e.Y);
             int column = ColumnAtX(e.X);
-            if (e.Button == MouseButtons.Left && row >= 0 && !OneClick && !(column >= 0 && columns[column].Button))
+            if (e.Button == MouseButtons.Left && row >= 0 && !OneClick && !(column >= 0 && (columns[column].Button || columns[column].Tick)))
             {
                 RowActivated?.Invoke(row);
             }
@@ -1026,7 +1033,7 @@ namespace OpenGD77Companion
             {
                 ListColumn c = columns[i];
                 int left = lefts[i] - across.Value;
-                bool lifted = Enabled && (c.Sortable || c.Tick) && i == hoverHeading;
+                bool lifted = Enabled && Clickable(i) && i == hoverHeading;
                 if (lifted)
                 {
                     // A heading that sorts lifts under the pointer, as a key does.
@@ -1037,7 +1044,7 @@ namespace OpenGD77Companion
                     Theme.Upright(g, Theme.Mix(Theme.Legend, Theme.LineStrong, 0.55f), left, Theme.S(8), HeaderHeight - edge - Theme.S(8));
                 }
                 int inset = (i == 0) ? FirstInset : 0;
-                if (c.Tick)
+                if (HeadingBox(i))
                 {
                     DrawTickBox(g, new Rectangle(left + inset, 0, widths[i] - inset, HeaderHeight - edge),
                         (HeadingTick != null) ? HeadingTick() : CheckState.Unchecked, lifted, Enabled && rowCount > 0);
@@ -1052,7 +1059,7 @@ namespace OpenGD77Companion
                 Color ink = !Enabled ? Theme.Disabled : ((sorted || lifted) ? Theme.Text : Theme.TextSoft);
                 int arrow = sorted ? Theme.S(9) + Theme.S(6) : 0;
                 int words = Math.Min(Theme.LegendWidth(c.Title), Math.Max(0, r.Width - arrow));
-                int x = c.Right ? r.Right - words - arrow : r.X;
+                int x = c.Right ? r.Right - words - arrow : (c.Tick ? r.X + (r.Width - words) / 2 : r.X); // a title over tick boxes is in the middle, as they are
                 Theme.DrawLegend(g, c.Title, new Rectangle(x, r.Y, words, r.Height), ink);
                 if (sorted)
                 {

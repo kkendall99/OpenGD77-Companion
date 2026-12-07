@@ -330,6 +330,17 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "channel")
+            {
+                // The Channel page alone, with its Scan-skip boxes: one ticked from here.
+                After(300, () => radio.State = Pretend.Working);
+                After(5000, () => Page("channelPage"));
+                After(2500, () => Do("AskMode", "DMR", false));
+                After(1500, () => Do("AskSlot", 2, false));
+                After(1500, () => Shot("channel-dmr-slot"));
+                Run();
+                return;
+            }
 
             // No radio yet: the cable is out.
             After(1600, () => Shot("01-looking"));

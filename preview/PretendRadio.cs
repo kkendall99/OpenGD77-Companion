@@ -33,7 +33,7 @@ namespace OpenGD77Companion.Preview
         public int Number;
         public string Name;
         public long Rx, Tx;
-        public bool Fm = true, Aprs, RxOnly;
+        public bool Fm = true, Aprs, RxOnly, Skip;
         public bool Narrow;        // 12.5 kHz: FMN on the radio's screen
     }
 
@@ -66,7 +66,7 @@ namespace OpenGD77Companion.Preview
         public const int Floor = -119;                          // what its meter reads with nobody on the frequency
 
         public Pretend State = Pretend.Working;
-        public int LinkVersion = 7;                             // 6: firmware that does not take the PC's sound for PTT; 5: nor sends its sound that does not send its sound; 4: nor sets its channel for the PC; 3: nor scans for it; 2: from before the lights and the meter
+        public int LinkVersion = 8;                             // 6: firmware that does not take the PC's sound for PTT; 5: nor sends its sound that does not send its sound; 4: nor sets its channel for the PC; 3: nor scans for it; 2: from before the lights and the meter
         public bool Talking;                                    // somebody is on the frequency: a radio asked for its sound sends it
         private bool sound;                                     // AUDIO on has been asked
         private long soundSentMs;                               // the sound sent so far, as time on the radio's clock
@@ -94,6 +94,7 @@ namespace OpenGD77Companion.Preview
             aprs.Aprs = true;
             PretendChannel weather = fm("NOAA Weather", 162.550, 0);
             weather.RxOnly = true;
+            weather.Skip = true;
             var allFm = new List<PretendChannel>
             {
                 aprs, fm("Simplex 2M", 146.520, 0), fm("White Tanks 2M", 146.940, -0.6), fm("Shaw Butte", 442.800, 5),
@@ -103,6 +104,7 @@ namespace OpenGD77Companion.Preview
                 fm("Globe", 448.475, -5), fm("Payson", 446.300, -5), fm("Sunflower", 145.350, -0.6),
                 fm("Mount Ord 70cm N", 444.500, 5), fm("Pinal Peak", 448.475, -5), weather,
             };
+            allFm[6].Skip = allFm[11].Skip = true; // Bank 1 2M and Signal Peak: left out of the scan
             var phoenixDmr = new List<PretendChannel> { dmr("AZ Statewide", 449.625, -5), dmr("Local 9", 449.625, -5), dmr("TAC 310", 445.300, -5) };
             var mesaDmr = new List<PretendChannel> { dmr("Mesa TG 3104", 440.725, 5), dmr("Mesa Local", 440.725, 5) };
             var gmrs = new List<PretendChannel> { fm("GMRS 15", 462.550, 0), fm("GMRS 20 Rpt", 462.675, 5) };
@@ -318,6 +320,8 @@ namespace OpenGD77Companion.Preview
             }
         }
 
+        private int slot = 1;   // the DMR time slot
+
         private string Info()
         {
             PretendChannel c = Current;
@@ -328,6 +332,8 @@ namespace OpenGD77Companion.Preview
                    " path=WIDE1-1,WIDE2-1 freq=" + (vfo ? vfoHz : c.Rx).ToString(CultureInfo.InvariantCulture) + " mode=" + said +
                    " heard=" + heard.ToString(CultureInfo.InvariantCulture) + " good=" + good.ToString(CultureInfo.InvariantCulture) + " lost=0" +
                    " zone=" + (vfo ? -1 : zone).ToString(CultureInfo.InvariantCulture) + " ch=" + (vfo ? 0 : c.Number).ToString(CultureInfo.InvariantCulture) +
+                   ((LinkVersion >= 8 && mode == "DMR") ? " ts=" + slot.ToString(CultureInfo.InvariantCulture) : "") +
+                   ((LinkVersion >= 8 && !vfo) ? " num=" + (channelsOf[zone].IndexOf(c) + 1).ToString(CultureInfo.InvariantCulture) : "") +
                    ((LinkVersion >= 5 && mode != "DMR") ? " sq=" + squelch.ToString(CultureInfo.InvariantCulture) : "") +
                    ((LinkVersion >= 6) ? " au=" + (sound ? "1" : "0") : "") +
                    " lat=33.448400 lon=-112.074000 name=" + (vfo ? "VFO A" : c.Name);
@@ -451,7 +457,8 @@ namespace OpenGD77Companion.Preview
                         Say("CHANNEL zone=" + z.ToString(CultureInfo.InvariantCulture) + " n=" + n.ToString(CultureInfo.InvariantCulture) +
                             " ch=" + c.Number.ToString(CultureInfo.InvariantCulture) + " rx=" + c.Rx.ToString(CultureInfo.InvariantCulture) +
                             " tx=" + c.Tx.ToString(CultureInfo.InvariantCulture) + " mode=" + Mode(c) +
-                            " aprs=" + (c.Aprs ? "1" : "0") + " rxonly=" + (c.RxOnly ? "1" : "0") + " name=" + c.Name);
+                            " aprs=" + (c.Aprs ? "1" : "0") + " rxonly=" + (c.RxOnly ? "1" : "0") +
+                            ((LinkVersion >= 8) ? " skip=" + (c.Skip ? "1" : "0") : "") + " name=" + c.Name);
                     }
                 }
                 Say("CHANNELS done zone=" + z.ToString(CultureInfo.InvariantCulture) + " n=" + n.ToString(CultureInfo.InvariantCulture));
@@ -483,7 +490,8 @@ namespace OpenGD77Companion.Preview
                 }
             }
             else if (LinkVersion >= 5 && (text.StartsWith("MODE ", StringComparison.Ordinal) || text.StartsWith("POWER ", StringComparison.Ordinal) ||
-                                           text.StartsWith("SQUELCH ", StringComparison.Ordinal) || text.StartsWith("TUNE ", StringComparison.Ordinal)))
+                                           text.StartsWith("SQUELCH ", StringComparison.Ordinal) || text.StartsWith("TUNE ", StringComparison.Ordinal) ||
+                                           text.StartsWith("SLOT ", StringComparison.Ordinal)))
             {
                 // The channel the radio is on, set from the PC, and its VFO tuned.
                 string word = text.Substring(0, text.IndexOf(' '));
@@ -504,6 +512,17 @@ namespace OpenGD77Companion.Preview
                 else if (word == "POWER")
                 {
                     PowerMilliwatts = Field(text, "mw");
+                }
+                else if (word == "SLOT")
+                {
+                    if (ModeNow != "DMR")
+                    {
+                        why = "FM";
+                    }
+                    else
+                    {
+                        slot = Field(text, "ts");
+                    }
                 }
                 else if (word == "SQUELCH")
                 {
@@ -542,6 +561,23 @@ namespace OpenGD77Companion.Preview
                     Say(Info(), 90);
                     SayLights(100);
                 }
+            }
+            else if (text.StartsWith("SKIP ", StringComparison.Ordinal) && LinkVersion >= 8)
+            {
+                int ch = Field(text, "ch");
+                bool any = false;
+                foreach (List<PretendChannel> list in channelsOf)
+                {
+                    foreach (PretendChannel c in list)
+                    {
+                        if (c.Number == ch)
+                        {
+                            c.Skip = text.StartsWith("SKIP on ", StringComparison.Ordinal);
+                            any = true;
+                        }
+                    }
+                }
+                Say(any ? "SKIP ok" : "SKIP no no such channel", 100);
             }
             else if (text.StartsWith("SCAN ", StringComparison.Ordinal) && LinkVersion >= 4)
             {

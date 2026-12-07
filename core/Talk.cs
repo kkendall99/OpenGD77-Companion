@@ -652,7 +652,7 @@ namespace OpenGD77Companion.Core
         {
             switch (why)
             {
-                case "FM only": return "The radio is on a DMR channel: talking from this PC works on FM channels.";
+                case "FM only": return "The radio is on a DMR channel, and its firmware sends this PC's sound on FM channels only. Newer firmware sends it on DMR too.";
                 case "scanning": return "The radio is scanning. Stop the scan, then press PTT again.";
                 case "RX only": return "This channel is for receiving only.";
                 case "out of band": return "This channel is outside the bands the radio may transmit on.";
@@ -670,6 +670,8 @@ namespace OpenGD77Companion.Core
                 case "time out": return "The channel's time-out timer ended the transmission.";
                 case "no sound": return "The radio stopped transmitting: no sound came from this PC for a second and a half.";
                 case "radio": return "A key on the radio was pressed, so it stopped transmitting for this PC.";
+                case "not keyed": return "The radio did not start transmitting. Close any menu open on the radio (Radio Setup keeps PTT for itself), then press PTT again.";
+                case "no repeater": return "The repeater did not answer, so the radio stopped transmitting.";
                 default: return "The radio stopped transmitting: " + why + ".";
             }
         }

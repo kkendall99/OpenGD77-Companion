@@ -300,14 +300,17 @@ namespace OpenGD77Companion
         }
 
         // ------------------------------------------------------------------
-        // The two flags that are clicked
+        // The flags that are clicked: the power, the mode and, on DMR, the
+        // time slot
 
         public const int FlagNone = 0;
         public const int FlagPower = 1;
         public const int FlagMode = 2;
+        public const int FlagSlot = 3;
 
         private Rectangle powerFlag;   // where each was last drawn, in the band; empty when it was not
         private Rectangle modeFlag;
+        private Rectangle slotFlag;
 
         // The flag under the pointer, drawn darker, and whether the mouse's
         // button is down on it. The band sets them and draws again.
@@ -327,6 +330,10 @@ namespace OpenGD77Companion
             {
                 return FlagPower;
             }
+            if (!slotFlag.IsEmpty && Rectangle.Inflate(slotFlag, dx, dy).Contains(p))
+            {
+                return FlagSlot;
+            }
             return FlagNone;
         }
 
@@ -337,32 +344,45 @@ namespace OpenGD77Companion
         // under a pointer that had just clicked the power.
         private static readonly string[] PowerWords = { "100mW", "250mW", "500mW", "750mW", "+W-", "SCAN" };
         private static readonly string[] ModeWords = { "FM", "FMN", "DMR" };
-        private static int powerFlagWidth, modeFlagWidth;
+        private static readonly string[] SlotWords = { "TS1", "TS2" };
+        private static int powerFlagWidth, modeFlagWidth, slotFlagWidth;
 
-        private static int FlagWidth(bool power)
+        private static int FlagWidth(int which)
         {
             if (powerFlagWidth == 0)
             {
-                foreach (string word in PowerWords)
-                {
-                    powerFlagWidth = Math.Max(powerFlagWidth, Theme.Measure(word, Theme.Caps).Width);
-                }
-                foreach (string word in ModeWords)
-                {
-                    modeFlagWidth = Math.Max(modeFlagWidth, Theme.Measure(word, Theme.Caps).Width);
-                }
-                powerFlagWidth += Theme.S(5) * 2;
-                modeFlagWidth += Theme.S(5) * 2;
+                powerFlagWidth = WidestWord(PowerWords) + Theme.S(5) * 2;
+                modeFlagWidth = WidestWord(ModeWords) + Theme.S(5) * 2;
+                slotFlagWidth = WidestWord(SlotWords) + Theme.S(5) * 2;
             }
-            return power ? powerFlagWidth : modeFlagWidth;
+            return (which == FlagPower) ? powerFlagWidth : (which == FlagSlot) ? slotFlagWidth : modeFlagWidth;
+        }
+
+        private static int WidestWord(string[] words)
+        {
+            int widest = 0;
+            foreach (string word in words)
+            {
+                widest = Math.Max(widest, Theme.Measure(word, Theme.Caps).Width);
+            }
+            return widest;
+        }
+
+        // The channel's number before its name, as the radio's own screen
+        // gives it (Ch:14): CH in the glass's small capitals, as MHz and dBm
+        // are, the number in dots, and a space.
+        private static int ChannelNumberWidth(int digits, bool compact)
+        {
+            return Theme.Measure("CH", Theme.Caps).Width + Theme.S(3) + NameWidth(digits + 1, compact);
         }
 
         // The size it is drawn at when there is room.
         public Size Natural(bool compact)
         {
-            // The glass holds a name of sixteen characters beside the two flags.
-            int flags = FlagWidth(true) + FlagWidth(false) + Theme.S(4) * 2;
-            int glass = Theme.S(9) * 2 + NameWidth(16, compact) + Theme.S(6) + Math.Max(Theme.S(82), flags);
+            // The glass holds a channel's number to 999 and a name of sixteen
+            // characters beside the three flags DMR has.
+            int flags = FlagWidth(FlagPower) + FlagWidth(FlagSlot) + FlagWidth(FlagMode) + Theme.S(4) * 3;
+            int glass = Theme.S(9) * 2 + ChannelNumberWidth(3, compact) + NameWidth(16, compact) + Theme.S(6) + Math.Max(Theme.S(82), flags);
             return new Size(Theme.S(13) + LampsWidth + Theme.S(12) + glass + RightOfGlass(compact), PanelHeight(compact));
         }
 
@@ -384,6 +404,7 @@ namespace OpenGD77Companion
             GraphicsState before = g.Save();
             powerFlag = Rectangle.Empty;
             modeFlag = Rectangle.Empty;
+            slotFlag = Rectangle.Empty;
             try
             {
                 PaintPlate(g, box);
@@ -531,9 +552,10 @@ namespace OpenGD77Companion
             }
         }
 
-        // The channel's name in dots, and at the right the small flags a
-        // display has: the mode as the radio's own screen names it (FM, FMN
-        // for a narrow channel, DMR), and the power the radio is set to.
+        // The channel's number and name in dots, and at the right the small
+        // flags a display has: the mode as the radio's own screen names it
+        // (FM, FMN for a narrow channel, DMR), on DMR the time slot (TS1,
+        // TS2), and the power the radio is set to.
         // While the radio scans, SCAN stands in the power's place: a scanning
         // radio does not transmit. It blinks while the scan moves, and its
         // off turn is the faint shape a display's unlit flag has.
@@ -542,7 +564,11 @@ namespace OpenGD77Companion
             int right = row.Right;
             bool scanning = meter != null && meter.Scanning;
             string power = (meter != null) ? (meter.HasPower ? meter.PowerNumber + meter.PowerUnit : "+W-") : "";
-            string[] flags = { scanning ? "SCAN" : power, radio.ModeText, RecordOn ? "REC" : "" };
+            string slot = (radio.Slot > 0) ? "TS" + radio.Slot.ToString(CultureInfo.InvariantCulture) : "";
+            string[] flags = { scanning ? "SCAN" : power, slot, radio.ModeText, RecordOn ? "REC" : "" };
+            int[] kinds = { FlagPower, FlagSlot, FlagMode, FlagNone };
+            int number = radio.ChannelShown;
+            int numberWidth = (number > 0) ? ChannelNumberWidth(number.ToString(CultureInfo.InvariantCulture).Length, compact) : 0;
             for (int i = 0; i < flags.Length; i++)
             {
                 string flag = flags[i];
@@ -550,15 +576,16 @@ namespace OpenGD77Companion
                 {
                     continue;
                 }
+                bool rec = i == 3;
                 bool unlit = i == 0 && scanning && !blinkOn;
-                int width = (i == 2) ? RecFlagWidth : Math.Max(FlagWidth(i == 0), Theme.Measure(flag, Theme.Caps).Width + Theme.S(5) * 2);
+                int width = rec ? RecFlagWidth : Math.Max(FlagWidth(kinds[i]), Theme.Measure(flag, Theme.Caps).Width + Theme.S(5) * 2);
                 int height = Math.Min(row.Height, Theme.Caps.Height + Theme.S(2));
                 var box = new Rectangle(right - width, row.Y + (row.Height - height) / 2, width, height);
-                if (box.X < row.X + NameWidth(6, compact))
+                if (box.X < row.X + numberWidth + NameWidth(6, compact))
                 {
                     break;
                 }
-                if (i == 2)
+                if (rec)
                 {
                     PaintRecFlag(g, box);
                     right = box.X - Theme.S(4);
@@ -568,10 +595,14 @@ namespace OpenGD77Companion
                 // The two that are clicked: where they are, and the one under
                 // the pointer in the full dark of the display, a pixel larger
                 // all round; pressed, a pixel lower. SCAN is not one of them.
-                int which = (i == 1) ? FlagMode : (scanning ? FlagNone : FlagPower);
+                int which = (i == 0 && scanning) ? FlagNone : kinds[i];
                 if (which == FlagMode)
                 {
                     modeFlag = box;
+                }
+                else if (which == FlagSlot)
+                {
+                    slotFlag = box;
                 }
                 else if (which == FlagPower)
                 {
@@ -606,9 +637,19 @@ namespace OpenGD77Companion
                 right = box.X - Theme.S(4);
             }
 
+            int left = row.X;
+            if (number > 0)
+            {
+                string digits = number.ToString(CultureInfo.InvariantCulture);
+                int ch = Theme.Measure("CH", Theme.Caps).Width;
+                int glyph = (LcdFont.Rows - 1) * Dot(compact); // the letters' height in dots, without the row under them
+                Theme.Draw(g, "CH", Theme.Caps, new Rectangle(left, row.Y + glyph - Theme.Caps.Height + Theme.S(1), ch + Theme.S(2), Theme.Caps.Height), Dark);
+                PaintDots(g, ink, digits, left + ch + Theme.S(3), row.Y, digits.Length, Dot(compact));
+                left += numberWidth;
+            }
             string name = (radio.ChannelName.Length > 0) ? radio.ChannelName : (radio.IsVfo ? "VFO" : "");
-            int room = Math.Max(0, (right - Theme.S(6) - row.X) / (LcdFont.Columns * Dot(compact)));
-            PaintDots(g, ink, name, row.X, row.Y, Math.Min(16, room), Dot(compact));
+            int room = Math.Max(0, (right - Theme.S(6) - left) / (LcdFont.Columns * Dot(compact)));
+            PaintDots(g, ink, name, left, row.Y, Math.Min(16, room), Dot(compact));
         }
 
         internal static void PaintDots(Graphics g, Brush ink, string text, int x, int y, int characters, int pitch)

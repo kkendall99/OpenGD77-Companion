@@ -109,6 +109,7 @@ namespace OpenGD77Companion
         // next one round is wanted.
         public event Action ModeAsked;
         public event Action PowerAsked;
+        public event Action SlotAsked;
 
         // The keys are leaving the band while one of them has the keyboard:
         // the window says where the keyboard goes instead.
@@ -493,7 +494,7 @@ namespace OpenGD77Companion
             key.AccessibleName = (can && onAir) ? "PTT: on the air, let go to stop" : "PTT: hold to talk";
             tip.SetToolTip(key, !can ? "Talking on the radio from this PC needs newer firmware on the radio."
                 : onAir ? "On the air: the radio is sending " + from + ". Let go to stop."
-                : "PTT: hold to talk on the radio, FM only. It sends " + from + ".\nThe microphone, a sound file and the level are on the Settings page.");
+                : "PTT: hold to talk on the radio, on FM or DMR. It sends " + from + ".\nThe microphone, a sound file and the level are on the Settings page.");
         }
 
         // True while PTT is held down.
@@ -581,7 +582,7 @@ namespace OpenGD77Companion
 
         private static string Described(RadioStatus r)
         {
-            return (r == null) ? "" : r.CallWithSsid + "|" + r.ChannelName + "|" + r.FrequencyText + "|" + r.ModeText + "|" + (r.KnowsScan ? "s" : "") + (r.IsVfo ? "v" : "");
+            return (r == null) ? "" : r.CallWithSsid + "|" + r.ChannelName + "|" + r.FrequencyText + "|" + r.ModeText + "|" + r.Slot + "|" + r.ChannelShown + "|" + (r.KnowsScan ? "s" : "") + (r.IsVfo ? "v" : "");
         }
 
         // counts: packets in each of the last Minutes minutes, the newest last;
@@ -669,7 +670,11 @@ namespace OpenGD77Companion
         // ------------------------------------------------------------------
         // Where things are
 
-        private int TabsHeight { get { return Theme.S(48); } }
+        private int TabsHeight { get { return Theme.S(36); } }
+
+        // The tabs' words: as the keys of the strips over the lists.
+        private static Font TabFont { get { return Theme.SmallBold; } }
+        private static int TabIcon { get { return Theme.S(16); } }
 
         private int StatusHeight { get { return Math.Max(0, Height - TabsHeight); } }
 
@@ -788,15 +793,15 @@ namespace OpenGD77Companion
             {
                 showVersion = attempt == 0 && Version.Length > 0;
                 tabsHaveIcons = attempt < 2;
-                tabPad = Theme.S((attempt < 3) ? 16 : 9);
+                tabPad = Theme.S((attempt < 3) ? 12 : 7);
                 int x = Theme.S(12);
                 int top = Height - TabsHeight;
                 foreach (HeaderTab t in tabs)
                 {
-                    int w = tabPad * 2 + Theme.Measure(t.Text, Theme.BodyBold).Width;
+                    int w = tabPad * 2 + Theme.Measure(t.Text, TabFont).Width;
                     if (tabsHaveIcons)
                     {
-                        w += Theme.S(19) + Theme.S(8);
+                        w += TabIcon + Theme.S(6);
                     }
                     if (t.Badge.Length > 0)
                     {
@@ -843,7 +848,7 @@ namespace OpenGD77Companion
             if (onDisplay != hoverDisplay || flag != hoverFlag)
             {
                 hoverDisplay = onDisplay;
-                tip.SetToolTip(this, (flag == RadioDisplay.FlagMode) ? ModeTip : (flag == RadioDisplay.FlagPower) ? PowerTip : onDisplay ? DisplayTip : null);
+                tip.SetToolTip(this, (flag == RadioDisplay.FlagMode) ? ModeTip : (flag == RadioDisplay.FlagPower) ? PowerTip : (flag == RadioDisplay.FlagSlot) ? SlotTip : onDisplay ? DisplayTip : null);
                 SetHoverFlag(flag);
             }
             if (onDisplay)
@@ -942,6 +947,8 @@ namespace OpenGD77Companion
             }
         }
 
+        private const string SlotTip = "Click to change the DMR time slot: TS1 or TS2.\nThe channel stored in the radio is not changed.";
+
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
@@ -984,6 +991,10 @@ namespace OpenGD77Companion
             if (flag == RadioDisplay.FlagMode)
             {
                 ModeAsked?.Invoke();
+            }
+            else if (flag == RadioDisplay.FlagSlot)
+            {
+                SlotAsked?.Invoke();
             }
             else
             {
@@ -1303,7 +1314,7 @@ namespace OpenGD77Companion
             // The band ends in a dark line. The chosen tab breaks through it:
             // it is part of the page under it.
             Theme.Fill(g, Theme.InkEdge, new Rectangle(0, Height - edge, Width, edge));
-            int plateTop = Height - TabsHeight + Theme.S(8);
+            int plateTop = Height - TabsHeight + Theme.S(4);
             for (int i = 0; i < tabs.Count; i++)
             {
                 HeaderTab t = tabs[i];
@@ -1326,12 +1337,12 @@ namespace OpenGD77Companion
                 int mid = inside.Y + inside.Height / 2;
                 if (tabsHaveIcons)
                 {
-                    int side = Theme.S(19);
-                    Icons.Draw(g, t.Icon, new RectangleF(x, mid - side / 2f, side, side), on ? Theme.MainKeyBottom : ink, 1.9f);
-                    x += side + Theme.S(8);
+                    int side = TabIcon;
+                    Icons.Draw(g, t.Icon, new RectangleF(x, mid - side / 2f, side, side), on ? Theme.MainKeyBottom : ink, 1.7f);
+                    x += side + Theme.S(6);
                 }
-                int words = Theme.Measure(t.Text, Theme.BodyBold).Width;
-                Theme.Draw(g, t.Text, Theme.BodyBold, new Rectangle(x, inside.Y, words + Theme.S(2), inside.Height), ink);
+                int words = Theme.Measure(t.Text, TabFont).Width;
+                Theme.Draw(g, t.Text, TabFont, new Rectangle(x, inside.Y, words + Theme.S(2), inside.Height), ink);
                 x += words + Theme.S(8);
                 if (t.Badge.Length > 0)
                 {

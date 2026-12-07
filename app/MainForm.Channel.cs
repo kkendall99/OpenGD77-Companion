@@ -30,14 +30,27 @@ namespace OpenGD77Companion
     {
         private Panel channelPage;
         private Card tuneCard;
-        private readonly int[] tuneRules = new int[2];   // where the lines between the card's three groups are
+        private readonly int[] tuneRules = { -1, -1, -1 };   // where the lines between the bar's groups are; -1 for none
+        private bool tuneTwoRows;
+        private TextLabel frequencyCaption;
+        private TextLabel mhzCaption;
+        private TextLabel modeCaption;
+        private TextLabel squelchCaption;
+        private TextLabel slotCaption;
+        private FlatButton stepUp;
+        private FlatButton stepDown;
         private InputBox tuneBox;
         private FlatButton tuneButton;
         private Segmented tuneMode;
         private Slider tuneSquelch;
         private TextLabel tuneSquelchText;
+        private Segmented tuneSlot;
+        private ToolTip tuneTips;
+        private InputBox channelSearch;
+        private TextLabel channelCount;
         private Notice channelNote;
         private Panel channelNoteGap;
+        private LegendStrip zonesLabel;
         private DataList zoneList;
         private DataList channelList;
         private Notice channelResult;
@@ -45,6 +58,8 @@ namespace OpenGD77Companion
         private List<RadioZone> zones;                // null until the radio has listed them
         private readonly Dictionary<int, List<RadioChannel>> channelsOf = new Dictionary<int, List<RadioChannel>>();
         private List<RadioChannel> shownChannels = new List<RadioChannel>();   // the rows of the channel list
+        private List<RadioChannel> shownSource;       // the zone's channels, of which the rows are those the search finds; null for none
+        private string shownSearch = "";              // the search the rows were found with
         private bool askingZones;
         private int askingChannelsOf = int.MinValue;  // the zone asked for, or MinValue
         private long listRetryAt = Clock.LongAgo;     // a list the radio did not send is asked for again from then
@@ -66,6 +81,8 @@ namespace OpenGD77Companion
         private readonly Asked<string> whereAsked = new Asked<string>(windowClock);   // "zone/channel"
         private readonly Asked<string> modeAsked = new Asked<string>(windowClock);
         private readonly Asked<int> powerAsked = new Asked<int>(windowClock);
+        private readonly Asked<int> slotAsked = new Asked<int>(windowClock);
+        private bool slotFromBand;
         private readonly Asked<int> squelchAsked = new Asked<int>(windowClock);
         // Changes of channel the radio has not answered yet, by the place asked
         // for: for each time it was asked, in that order, whether it was with
@@ -79,64 +96,72 @@ namespace OpenGD77Companion
         private long tuneOkAt;                        // when it said so
 
         private const string NoChannelsText = "This zone has no channels.";
+        private const int SkipColumn = 5;                 // the channel list's Scan-skip boxes
         private const string NoSquelchText = "FM only";   // beside the squelch, dim, on a DMR channel
 
         private Panel BuildChannelPage()
         {
             channelPage = NewPage();
+            channelPage.Padding = new Padding(S(10));
 
-            // The radio set by hand: a frequency, the mode, the squelch.
-            tuneCard = new Card { Dock = DockStyle.Top, Height = S(92), Padding = new Padding(0) };
-            TextLabel frequencyCaption = Words.Legend("Frequency");
-            tuneBox = new InputBox { TabIndex = 0 };
+            // The bar at the top: the radio set by hand (a frequency, the
+            // mode, the squelch), then the search through the channels and
+            // how many there are. A narrow window puts the search on a
+            // second row.
+            tuneCard = new Card { Dock = DockStyle.Top, Height = StripHigh + Theme.EdgeWidth * 2, BackColor = Theme.Legend, Fill = Theme.Legend };
+            frequencyCaption = Words.Line("Frequency", Theme.SmallBold, Theme.Text);
+            stepUp = new FlatButton { Icon = Glyph.ChevronUp, Height = StripKey, Width = StripKey, Compact = true, TabStop = false, AccessibleName = "Frequency up 0.01 MHz; with Shift, 0.1 MHz" };
+            stepDown = new FlatButton { Icon = Glyph.ChevronDown, Height = StripKey, Width = StripKey, Compact = true, TabStop = false, AccessibleName = "Frequency down 0.01 MHz; with Shift, 0.1 MHz" };
+            tuneBox = new InputBox { TabIndex = 0, Height = StripKey };
             tuneBox.Cue = "449.545";
             tuneBox.Box.MaxLength = 18;
             tuneBox.Box.AccessibleName = "Frequency in MHz";
             tuneBox.Box.Font = Theme.BodyBold;
-            TextLabel mhz = Words.Line("MHz", Theme.Body, Theme.TextSoft);
-            tuneButton = new FlatButton { Text = "Tune", Kind = ButtonKind.Primary, Font = Theme.BodyBold, Height = S(40), TabIndex = 1, AccessibleName = "Tune the radio to this frequency" };
+            mhzCaption = Words.Line("MHz", Theme.Small, Theme.TextSoft);
+            tuneButton = new FlatButton { Text = "Tune", Kind = ButtonKind.Primary, Height = StripKey, Compact = true, TabIndex = 1, AccessibleName = "Tune the radio to this frequency" };
             tuneButton.FitWidth();
-            TextLabel modeCaption = Words.Legend("Mode");
-            tuneMode = new Segmented { TabIndex = 2, AccessibleName = "Mode" };
+            modeCaption = Words.Line("Mode", Theme.SmallBold, Theme.Text);
+            tuneMode = new Segmented { TabIndex = 2, AccessibleName = "Mode", Compact = true };
             tuneMode.SetChoices(RadioSettings.Modes, 0);
             tuneMode.Follow(-1);
-            TextLabel squelchCaption = Words.Legend("Squelch");
+            squelchCaption = Words.Line("Squelch", Theme.SmallBold, Theme.Text);
             tuneSquelch = new Slider { TabIndex = 3, AccessibleName = "Squelch" };
             tuneSquelch.SetRange(RadioSettings.SquelchMin, RadioSettings.SquelchMax);
-            tuneSquelchText = Words.Line("", Theme.BodyBold, Theme.Text);
-            tuneCard.Controls.AddRange(new Control[] { frequencyCaption, tuneBox, mhz, tuneButton, modeCaption, tuneMode, squelchCaption, tuneSquelch, tuneSquelchText });
-            tuneCard.Resize += (s, e) =>
+            tuneSquelchText = Words.Line("", Theme.SmallBold, Theme.Text);
+
+            // On DMR the squelch's place holds the time slot.
+            slotCaption = Words.Line("Time slot", Theme.SmallBold, Theme.Text);
+            tuneSlot = new Segmented { TabIndex = 3, AccessibleName = "Time slot", Compact = true };
+            tuneSlot.SetChoices(new[] { "TS1", "TS2" }, 0);
+            tuneSlot.Follow(-1);
+            slotCaption.Visible = false;
+            tuneSlot.Visible = false;
+            tuneTips = new ToolTip();
+            tuneTips.SetToolTip(stepUp, "Up 0.01 MHz. Shift-click: up 0.1 MHz.");
+            tuneTips.SetToolTip(stepDown, "Down 0.01 MHz. Shift-click: down 0.1 MHz.");
+            channelSearch = new InputBox { Icon = Glyph.Search, Cue = "Search channels", Height = StripKey, EscapeClears = true, TabIndex = 4 };
+            channelSearch.Box.AccessibleName = "Search the channels of the zone picked, by name or frequency";
+            channelSearch.Box.TextChanged += (s, e) => ShowChannelsOfSelectedZone();
+            channelCount = Words.Line("", Theme.Small, Theme.TextSoft);
+            foreach (TextLabel words in new[] { frequencyCaption, mhzCaption, modeCaption, squelchCaption, slotCaption })
             {
-                // Three groups in a row, each under its legend, with a line
-                // between each two as a front panel has between its sections.
-                // In a narrow window they stand closer, and the squelch's
-                // track is shorter.
-                int gap = S((tuneCard.Width < S(860)) ? 20 : 36);
-                int caption = S(13), row = S(37), high = S(40);
-                int x = S(18);
-                int boxWidth = S(124);
-                int mhzWidth = Theme.Measure("MHz", Theme.Body).Width + S(4);
-                frequencyCaption.SetBounds(x, caption, boxWidth + mhzWidth, S(20));
-                tuneBox.SetBounds(x, row, boxWidth, high);
-                mhz.SetBounds(tuneBox.Right + S(8), row, mhzWidth, high);
-                tuneButton.Location = new Point(mhz.Right + S(8), row);
-                tuneRules[0] = tuneButton.Right + gap / 2;
-                x = tuneButton.Right + gap;
-                modeCaption.SetBounds(x, caption, tuneMode.Width, S(20));
-                tuneMode.Location = new Point(x, row);
-                tuneRules[1] = tuneMode.Right + gap / 2;
-                x = tuneMode.Right + gap;
-                int figure = Math.Max(Theme.Measure("100%", Theme.BodyBold).Width, Theme.Measure(NoSquelchText, Theme.BodyBold).Width) + S(4);
-                int track = Math.Max(S(70), Math.Min(S(300), tuneCard.Width - x - S(10) - figure - S(18)));
-                squelchCaption.SetBounds(x, caption, track, S(20));
-                tuneSquelch.SetBounds(x, row, track, high);
-                tuneSquelchText.SetBounds(tuneSquelch.Right + S(10), row, figure, high);
-            };
+                words.Width = Theme.Measure(words.Text, words.Font).Width + S(4);
+            }
+            tuneCard.Controls.AddRange(new Control[] { frequencyCaption, stepUp, stepDown, tuneBox, mhzCaption, tuneButton, modeCaption, tuneMode, squelchCaption, tuneSquelch, tuneSquelchText, slotCaption, tuneSlot, channelSearch, channelCount });
+            tuneCard.Resize += (s, e) => PlaceTuneBar();
             tuneCard.Paint += (s, e) =>
             {
+                int edge = Theme.EdgeWidth;
                 foreach (int x in tuneRules)
                 {
-                    Theme.Upright(e.Graphics, Theme.Line, x, S(12), tuneCard.Height - S(12));
+                    if (x >= 0)
+                    {
+                        Theme.Fill(e.Graphics, Theme.LineStrong, new Rectangle(x, edge + (StripHigh - StripKey) / 2, edge, StripKey));
+                    }
+                }
+                if (tuneTwoRows)
+                {
+                    Theme.Hairline(e.Graphics, Theme.Line, edge, edge + StripHigh, tuneCard.Width - edge * 2);
                 }
             };
             tuneBox.Box.TextChanged += (s, e) =>
@@ -184,6 +209,15 @@ namespace OpenGD77Companion
                 }
             };
             tuneButton.Click += (s, e) => TuneToTyped();
+            stepUp.Click += (s, e) => StepFrequency(1);
+            stepDown.Click += (s, e) => StepFrequency(-1);
+            tuneSlot.SelectedIndexChanged += (s, e) =>
+            {
+                if (tuneSlot.SelectedIndex >= 0)
+                {
+                    AskSlot(tuneSlot.SelectedIndex + 1, false);
+                }
+            };
             tuneMode.SelectedIndexChanged += (s, e) =>
             {
                 if (tuneMode.SelectedIndex >= 0)
@@ -195,18 +229,19 @@ namespace OpenGD77Companion
             tuneSquelch.Refused += (s, e) => SayOutcome("A DMR channel has no squelch. The squelch is for FM and FMN.");
 
             channelNote = new Notice { Dock = DockStyle.Top, Visible = false, Font = Theme.Body };
-            channelNoteGap = Gap(DockStyle.Top, S(12));
+            channelNoteGap = Gap(DockStyle.Top, S(8));
             channelNoteGap.Visible = false;
 
-            // Left: the zones.
-            var left = new Card { Dock = DockStyle.Left, Width = S(270) };
-            var zonesLabel = new LegendStrip { Text = "Zones" };
+            // Left: the zones, and how many.
+            var left = new Card { Dock = DockStyle.Left, Width = S(250) };
+            zonesLabel = new LegendStrip { Text = "Zones" };
             zoneList = new DataList
             {
                 Dock = DockStyle.Fill,
                 ShowHeader = false,
                 AccessibleName = "Zones",
                 KeepSelection = true,   // a click under the last zone must not leave no zone picked
+                RowHeight = S(34),
             };
             zoneList.Add("Zone", S(100), fill: true);
             zoneList.CellAt = (row, column) =>
@@ -239,17 +274,29 @@ namespace OpenGD77Companion
                 AccessibleDescription = "Click a channel to switch the radio to it",
                 EmptyGlyph = Glyph.Radio,
                 OneClick = true,
+                RowHeight = S(34),
             };
             channelList.Add("Name", S(250)).Keep = true;
-            // The six are 830 wide, a little under the list in a window of the
-            // size the program opens at. Each is as wide as its heading and its
-            // tag need in a small window at 150%, where capitals take most room.
+            // The seven are 934 wide, a little under the list in a window of
+            // the size the program opens at. Each is as wide as its heading and
+            // its tag need in a small window at 150%, where capitals take most room.
             channelList.Add("Frequency (MHz)", S(166), right: true);
             channelList.Add("Offset", S(100), right: true);
             channelList.Add("Mode", S(80));
             channelList.Add("APRS", S(84));
+            ListColumn skip = channelList.Add("Scan-skip", S(104));
+            skip.Tick = skip.Keep = true;
+            skip.Tip = "Tick to leave this channel out of the radio's scan,\nso it is not heard or recorded while scanning. Untick to scan it again.";
+            skip.HeadTip = "Ticked channels are left out when the radio scans.\nThe radio keeps this in its channel memory, in every zone the channel is in.";
             channelList.Add("Transmit", S(150), fill: true);
             channelList.CellAt = ChannelCell;
+            channelList.CellClicked += (row, column) =>
+            {
+                if (column == SkipColumn)
+                {
+                    ToggleSkip(row);
+                }
+            };
             channelList.LookAt = row => new RowLook { Tone = IsCurrentChannel(row) ? Tone.Lit : Tone.None };
             channelList.RowClicked += SwitchToRow;
             channelList.RowActivated += SwitchToRow;
@@ -259,14 +306,14 @@ namespace OpenGD77Companion
             // Its room is always there, so that the rows above do not move
             // when it speaks; words that need more lines take them from the
             // lists' lower edge.
-            var bottom = new Panel { Dock = DockStyle.Bottom, Height = S(44), BackColor = Theme.Page };
+            var bottom = new Panel { Dock = DockStyle.Bottom, Height = S(30), BackColor = Theme.Page };
             channelResult = new Notice { Plain = true, Tone = Tone.None };
             EventHandler place = (s, e) =>
             {
                 channelResult.Width = Math.Max(S(80), bottom.Width - S(4));
                 channelResult.Fit();
-                channelResult.Location = new Point(S(2), S(12));
-                int need = Math.Max(S(44), channelResult.Bottom + S(4));
+                channelResult.Location = new Point(S(2), S(6));
+                int need = Math.Max(S(30), channelResult.Bottom + S(2));
                 if (bottom.Height != need)
                 {
                     bottom.Height = need;
@@ -277,17 +324,84 @@ namespace OpenGD77Companion
             bottom.Controls.Add(channelResult);
 
             channelPage.Controls.Add(right);
-            channelPage.Controls.Add(Gap(DockStyle.Left, S(12)));
+            channelPage.Controls.Add(Gap(DockStyle.Left, S(8)));
             channelPage.Controls.Add(left);
             channelPage.Controls.Add(bottom);
-            channelPage.Controls.Add(Gap(DockStyle.Top, S(12)));
+            channelPage.Controls.Add(Gap(DockStyle.Top, S(8)));
             channelPage.Controls.Add(channelNoteGap);
             channelPage.Controls.Add(channelNote);
-            channelPage.Controls.Add(Gap(DockStyle.Top, S(12)));
+            channelPage.Controls.Add(Gap(DockStyle.Top, S(8)));
             channelPage.Controls.Add(tuneCard);
             TabOrder(tuneCard, left, right);
             pageFocus[channelPage] = zoneList;
             return channelPage;
+        }
+
+        // The bar at the top, in one row when it all fits; else the search
+        // and the count go on a second row.
+        private void PlaceTuneBar()
+        {
+            if (tuneCard == null)
+            {
+                return;
+            }
+            int edge = Theme.EdgeWidth, pad = StripPad, key = StripKey, gap = S(12);
+            int countWidth = Theme.Measure("888 of 888 channels", Theme.Small).Width + S(4);
+            int searchWidth = S(170);
+            int figure = Math.Max(Theme.Measure("100%", Theme.SmallBold).Width, Theme.Measure(NoSquelchText, Theme.SmallBold).Width) + S(4);
+            int x = edge + pad;
+            int steps = StripKey * 2 + S(2) + S(6);
+            int fixedPart = frequencyCaption.Width + S(6) + steps + S(96) + S(6) + mhzCaption.Width + S(6) + tuneButton.Width + gap * 2 +
+                            modeCaption.Width + S(6) + tuneMode.Width + gap * 2 + squelchCaption.Width + S(6) + figure + S(8);
+            int searchPart = gap * 2 + searchWidth + S(10) + countWidth;
+            bool twoRows = x + fixedPart + S(60) + searchPart + pad + edge > tuneCard.Width;
+            int want = StripHigh * (twoRows ? 2 : 1) + edge * 2;
+            tuneTwoRows = twoRows;
+            if (tuneCard.Height != want)
+            {
+                tuneCard.Height = want; // placed again by the Resize this raises
+                return;
+            }
+            int y = edge + (StripHigh - key) / 2;
+            frequencyCaption.SetBounds(x, y, frequencyCaption.Width, key);
+            stepUp.SetBounds(frequencyCaption.Right + S(6), y, key, key);
+            stepDown.SetBounds(stepUp.Right + S(2), y, key, key);
+            tuneBox.SetBounds(stepDown.Right + S(6), y, S(96), key);
+            mhzCaption.SetBounds(tuneBox.Right + S(6), y, mhzCaption.Width, key);
+            tuneButton.Location = new Point(mhzCaption.Right + S(6), y);
+            tuneRules[0] = tuneButton.Right + gap;
+            x = tuneRules[0] + gap;
+            modeCaption.SetBounds(x, y, modeCaption.Width, key);
+            tuneMode.Location = new Point(modeCaption.Right + S(6), y);
+            tuneRules[1] = tuneMode.Right + gap;
+            x = tuneRules[1] + gap;
+            squelchCaption.SetBounds(x, y, squelchCaption.Width, key);
+            slotCaption.SetBounds(x, y, slotCaption.Width, key);
+            tuneSlot.Location = new Point(slotCaption.Right + S(6), y);
+            int trackLeft = squelchCaption.Right + S(6);
+            int searchLeft, searchY;
+            if (twoRows)
+            {
+                tuneRules[2] = -1;
+                searchLeft = edge + pad;
+                searchY = y + StripHigh;
+            }
+            else
+            {
+                searchLeft = tuneCard.Width - edge - pad - countWidth - S(10) - searchWidth;
+                searchY = y;
+            }
+            int roomRight = twoRows ? tuneCard.Width - edge - pad : searchLeft - gap * 2;
+            int track = Math.Max(S(50), Math.Min(S(220), roomRight - trackLeft - S(8) - figure));
+            tuneSquelch.SetBounds(trackLeft, edge, track, StripHigh);
+            tuneSquelchText.SetBounds(tuneSquelch.Right + S(8), y, figure, key);
+            if (!twoRows)
+            {
+                tuneRules[2] = searchLeft - gap;
+            }
+            channelSearch.SetBounds(searchLeft, searchY, searchWidth, key);
+            channelCount.SetBounds(channelSearch.Right + S(10), searchY, countWidth, key);
+            tuneCard.Invalidate();
         }
 
         // No channel is "on now" while the radio's scan moves: it is on
@@ -326,6 +440,8 @@ namespace OpenGD77Companion
                     return new Cell { Text = c.ModeText, Tag = c.IsFm ? Tone.Grey : Tone.Teal };
                 case 4:
                     return c.HasAprs ? new Cell { Text = "APRS", Tag = Tone.Blue } : default(Cell);
+                case SkipColumn:
+                    return new Cell { Ticked = c.Skip };
                 default:
                     return c.RxOnly ? new Cell { Text = "Receive only", Tag = Tone.Grey } : default(Cell);
             }
@@ -399,6 +515,7 @@ namespace OpenGD77Companion
             whereAsked.Clear();
             modeAsked.Clear();
             powerAsked.Clear();
+            slotAsked.Clear();
             squelchAsked.Clear();
             radioZoneSeen = int.MinValue;
             tuneTyping = false;
@@ -487,6 +604,7 @@ namespace OpenGD77Companion
             {
                 SayResult("The radio has no zones.");
             }
+            UpdateChannelCounts();
             ShowChannelsOfSelectedZone();
         }
 
@@ -498,8 +616,40 @@ namespace OpenGD77Companion
 
         private void ClearChannelRows()
         {
+            shownSource = null;
             shownChannels = new List<RadioChannel>();
             channelList.RowCount = 0;
+            channelList.EmptyText = "";
+            UpdateChannelCounts();
+        }
+
+        // A channel the search finds: its name has the words in it, or its
+        // frequency starts with them ("146.82", "446").
+        private static bool ChannelMatches(RadioChannel c, string search)
+        {
+            return c.Name.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   c.RxText.StartsWith(search, StringComparison.Ordinal);
+        }
+
+        // How many zones, over the list of them; how many channels the zone
+        // picked has and how many of them the search finds, beside the search.
+        private void UpdateChannelCounts()
+        {
+            if (zonesLabel == null)
+            {
+                return;
+            }
+            zonesLabel.Count = (zones == null) ? "" : Count(zones.Count, "zone", "zones");
+            string text = "";
+            if (shownSource != null)
+            {
+                text = (shownSearch.Length == 0) ? Count(shownSource.Count, "channel", "channels")
+                     : shownChannels.Count.ToString("N0", CultureInfo.CurrentCulture) + " of " + Count(shownSource.Count, "channel", "channels");
+            }
+            if (channelCount.Text != text)
+            {
+                channelCount.Text = text;
+            }
         }
 
         private void ShowChannelsOfSelectedZone()
@@ -590,27 +740,57 @@ namespace OpenGD77Companion
             RadioStatus radio = ConnectedRadio();
             RadioZone z = SelectedZone();
             RadioChannel was = SelectedChannel();
-            bool sameList = ReferenceEquals(list, shownChannels);
+            bool sameList = ReferenceEquals(list, shownSource);
             int selected = (was != null && sameList) ? was.Number : -1;
+            string search = (channelSearch != null) ? channelSearch.Text.Trim() : "";
+            bool sameRows = sameList && search == shownSearch;
 
-            shownChannels = list;
-            if (!sameList)
+            shownSource = list;
+            shownSearch = search;
+            if (sameRows)
             {
-                channelList.ForgetPress(); // a button held down on a row of the other zone's is not a click here
+                // The same rows: the list is only drawn again.
             }
-            channelList.RowCount = list.Count;
-            channelList.SelectedIndex = (selected >= 0) ? list.FindIndex(c => c.Number == selected) : -1;
+            else
+            {
+                shownChannels = (search.Length == 0) ? list : list.FindAll(c => ChannelMatches(c, search));
+                channelList.ForgetPress(); // a button held down on a row that was there is not a click on the one there now
+            }
+            List<RadioChannel> rows = shownChannels;
+            channelList.EmptyText = (list.Count > 0 && rows.Count == 0) ? NoMatchText(z, search) : "";
+            channelList.RowCount = rows.Count;
+            channelList.SelectedIndex = (selected >= 0) ? rows.FindIndex(c => c.Number == selected) : -1;
             channelList.Reload();
             if (selected == -1 && radio != null && z != null && z.Number == radio.Zone && !ScanMoving() && !PointerOnChannelList())
             {
                 // Nothing picked: bring the channel the radio is on into view.
-                channelList.EnsureVisible(list.FindIndex(c => c.Number == radio.Channel));
+                channelList.EnsureVisible(rows.FindIndex(c => c.Number == radio.Channel));
             }
             if (list.Count == 0)
             {
                 SayResult(NoChannelsText);
             }
+            UpdateChannelCounts();
             UpdateChannelControls();
+        }
+
+        // In the empty list when the search finds nothing in the zone picked:
+        // and how many it would find in All Channels, when that is not the
+        // zone picked and its channels have been read.
+        private string NoMatchText(RadioZone z, string search)
+        {
+            string text = "No channel in " + ((z != null) ? z.Name : "this zone") + " matches \"" + search + "\".";
+            List<RadioChannel> all;
+            int allZone = AllChannelsZone();
+            if (z != null && z.Number != allZone && channelsOf.TryGetValue(allZone, out all))
+            {
+                int found = all.FindAll(c => ChannelMatches(c, search)).Count;
+                if (found > 0)
+                {
+                    text += " " + zones[zones.Count - 1].Name + " has " + Count(found, "that matches", "that match") + ": pick it in the list of zones.";
+                }
+            }
+            return text;
         }
 
         private static string WhereKey(int zone, int channel)
@@ -928,6 +1108,69 @@ namespace OpenGD77Companion
             worker.Power(next);
         }
 
+        // A click on the time slot on the radio's display: the other one.
+        private void OnSlotAsked()
+        {
+            ForgetOutcome();
+            LinkSnapshot now = Fresh();
+            if (now != null && CanSet(now, true, "the time slot") && now.Radio.Slot > 0)
+            {
+                AskSlot(3 - slotAsked.From(now.Radio.Slot), true);
+            }
+        }
+
+        private void AskSlot(int slot, bool fromBand)
+        {
+            LinkSnapshot now = Fresh();
+            if (!CanSet(now, fromBand, "the time slot") || now.Radio.Slot == 0)
+            {
+                UpdateTuneCard();
+                return;
+            }
+            if (now.Meter != null && now.Meter.Scanning)
+            {
+                SayFor(fromBand, WhyNot("scanning", "", ""));
+                UpdateTuneCard();
+                return;
+            }
+            slotFromBand = fromBand;
+            slotAsked.Set(slot);
+            worker.Slot(slot);
+            UpdateTuneCard();
+        }
+
+        // The arrows before the frequency: 0.01 MHz up or down from what the
+        // box shows, 0.1 MHz with Shift held, and the radio tuned to it at once.
+        private void StepFrequency(int direction)
+        {
+            LinkSnapshot now = Fresh();
+            if (!CanSet(now, false, "the frequency"))
+            {
+                return;
+            }
+            long hz;
+            if (!RadioSettings.TryParseFrequency(tuneBox.Text, out hz) || hz <= 0)
+            {
+                hz = now.Radio.FrequencyHz;
+            }
+            long step = ((Control.ModifierKeys & Keys.Shift) != 0) ? 100000 : 10000;
+            hz += direction * step;
+            if (hz <= 0 || hz > int.MaxValue)
+            {
+                return;
+            }
+            settingTune = true;
+            try
+            {
+                tuneBox.Text = RadioSettings.FrequencyText(hz);
+            }
+            finally
+            {
+                settingTune = false;
+            }
+            TuneToTyped();
+        }
+
         private void AskSquelch(int squelch)
         {
             LinkSnapshot now = Fresh();
@@ -971,8 +1214,103 @@ namespace OpenGD77Companion
             worker.Tune(hz, mode, squelch);
         }
 
+        // The Scan-skip box of a channel's row: the channel left out of the
+        // radio's scan, or put back. The box changes at once, and goes back
+        // if the radio refuses. The radio writes it to its channel memory,
+        // so it holds in every zone the channel is in, and after a restart.
+        private void ToggleSkip(int row)
+        {
+            RadioChannel c = (row >= 0 && row < shownChannels.Count) ? shownChannels[row] : null;
+            RadioStatus radio = ConnectedRadio();
+            if (c == null)
+            {
+                return;
+            }
+            if (radio == null || worker == null)
+            {
+                SayOutcome("The radio is not connected.", Tone.Amber);
+                return;
+            }
+            if (!radio.KnowsSkip)
+            {
+                SayOutcome("Scan-skip needs newer firmware on the radio: " + Connection.FirmwareForSkip + ".", Tone.Amber);
+                return;
+            }
+            bool skip = !c.Skip;
+            c.Skip = skip;
+            MarkSkip(c.Number, skip);
+            AddDetail("Asking the radio to " + (skip ? "leave " + c.Name + " out of its scan." : "scan " + c.Name + " again."));
+            worker.Skip(c.Number, skip);
+        }
+
+        // Each list read from the radio has its own copy of a channel: the
+        // zone picked, All Channels, any other zone it is in.
+        private void MarkSkip(int number, bool skip)
+        {
+            foreach (List<RadioChannel> list in channelsOf.Values)
+            {
+                foreach (RadioChannel c in list)
+                {
+                    if (c.Number == number)
+                    {
+                        c.Skip = skip;
+                    }
+                }
+            }
+            channelList.Invalidate();
+        }
+
+        private RadioChannel FindChannel(int number)
+        {
+            foreach (List<RadioChannel> list in channelsOf.Values)
+            {
+                RadioChannel c = list.Find(x => x.Number == number);
+                if (c != null)
+                {
+                    return c;
+                }
+            }
+            return null;
+        }
+
+        private void OnSkipFinished(string value, string result)
+        {
+            string[] parts = value.Split(' ');
+            int number;
+            int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out number);
+            bool asked = parts.Length > 1 && parts[1] == "on";
+            RadioChannel c = FindChannel(number);
+            string name = (c != null) ? c.Name : "The channel";
+            if (result == "ok")
+            {
+                SayOutcome(name + (asked ? " is left out of the radio's scan." : " is back in the radio's scan."), Tone.Green);
+                return;
+            }
+            if (c != null && c.Skip == asked)
+            {
+                MarkSkip(number, !asked); // as it was, unless it has been clicked again since
+            }
+            if (result == "no such channel")
+            {
+                SayOutcome("The radio does not have that channel any more. Pick the zone again to read its channels.", Tone.Amber);
+            }
+            else if (result == "write failed")
+            {
+                SayOutcome("The radio could not write its channel memory. Try again.", Tone.Amber);
+            }
+            else
+            {
+                SayOutcome(WhyNot(result, "The radio is not connected.", "The radio did not change Scan-skip: "), Tone.Amber);
+            }
+        }
+
         private void OnSetFinished(string what, string value, string result)
         {
+            if (what == Connection.SetSkip)
+            {
+                OnSkipFinished(value, result);
+                return;
+            }
             bool ok = result == "ok";
             int number;
             int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number);
@@ -1005,6 +1343,19 @@ namespace OpenGD77Companion
                     {
                         powerAsked.Refused(number);
                         SayScan(WhyNot(result, "The radio is not connected.", "The radio did not change the power: "));
+                    }
+                    break;
+
+                case Connection.SetSlot:
+                    if (ok)
+                    {
+                        slotAsked.Answered(number);
+                    }
+                    else
+                    {
+                        slotAsked.Refused(number);
+                        SayFor(slotFromBand, (result == "FM") ? "The time slot is for DMR. This channel is FM."
+                                                              : WhyNot(result, "The radio is not connected.", "The radio did not change the time slot: "));
                     }
                     break;
 
@@ -1073,6 +1424,8 @@ namespace OpenGD77Companion
                 tuneButton.Enabled = can;
                 tuneMode.Enabled = can;
                 tuneSquelch.Enabled = can;
+                stepUp.Enabled = can;
+                stepDown.Enabled = can;
             }
 
             // The frequency. What is being typed stays while the box has the
@@ -1092,7 +1445,7 @@ namespace OpenGD77Companion
                 {
                     tuneRadioHz = hz;
                 }
-                else if (!tuneButton.Focused)
+                else if (!tuneButton.Focused && !stepUp.Focused && !stepDown.Focused)
                 {
                     tuneRadioHz = hz;
                     tuneTyping = false;
@@ -1127,6 +1480,26 @@ namespace OpenGD77Companion
 
             string mode = (radio != null) ? modeAsked.From(radio.ModeText) : "";
             tuneMode.Follow(Array.IndexOf(RadioSettings.Modes, mode));
+
+            // On DMR, with firmware that says it, the time slot in the
+            // squelch's place.
+            bool slotShown = can && mode == "DMR" && radio.Slot > 0;
+            if (tuneSlot.Visible != slotShown)
+            {
+                slotCaption.Visible = slotShown;
+                tuneSlot.Visible = slotShown;
+                squelchCaption.Visible = !slotShown;
+                tuneSquelch.Visible = !slotShown;
+                tuneSquelchText.Visible = !slotShown;
+            }
+            if (slotShown)
+            {
+                tuneSlot.Follow(slotAsked.From(radio.Slot) - 1);
+            }
+            else
+            {
+                slotAsked.Clear();
+            }
 
             // The squelch: on FM. Dim on DMR, and with firmware that does not say it.
             bool squelched = can && radio.HasSquelch && mode != "DMR";

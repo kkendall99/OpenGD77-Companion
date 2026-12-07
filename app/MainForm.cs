@@ -121,6 +121,7 @@ namespace OpenGD77Companion
             header.SetVolume(settings.Volume);
             header.ModeAsked += OnModeAsked;
             header.PowerAsked += OnPowerAsked;
+            header.SlotAsked += OnSlotAsked;
             header.KeyboardLeaving += GiveKeyboardBack;
             WireTalk();
 

@@ -72,7 +72,9 @@ namespace OpenGD77Companion.Core
         public const string SetMode = "MODE";
         public const string SetPower = "POWER";
         public const string SetSquelch = "SQUELCH";
+        public const string SetSlot = "SLOT";   // the DMR time slot, 1 or 2
         public const string SetTune = "TUNE";
+        public const string SetSkip = "SKIP";   // a channel's Scan-skip: SetFinished gives "<channel> on" or "<channel> off"
 
         // What Scan() takes.
         public const string ScanStart = "start";
@@ -96,6 +98,7 @@ namespace OpenGD77Companion.Core
         public const string FirmwareNeeded = "KD7YCX Edition v1.2 or later";
         public const string FirmwareForSound = "KD7YCX Edition v1.3 or later"; // the first with the radio's sound (link version 6)
         public const string FirmwareForPtt = "KD7YCX Edition v1.4 or later";   // the first that transmits this PC's sound (link version 7)
+        public const string FirmwareForSkip = "KD7YCX Edition v1.4 or later";  // the first with Scan-skip (link version 8)
         public const int PttAnswerMs = 600;           // PTT on or off asked again when not answered this soon
         public const int PttTries = 3;
 
@@ -350,6 +353,15 @@ namespace OpenGD77Companion.Core
             return squelch >= RadioSettings.SquelchMin && squelch <= RadioSettings.SquelchMax && Set(SetSquelch, value, "SQUELCH sq=" + value);
         }
 
+        // The time slot of a DMR channel or VFO, 1 or 2, as the radio's star
+        // key sets it. Only firmware that says the time slot (RadioStatus.Slot)
+        // can set it.
+        public bool Slot(int slot)
+        {
+            string value = slot.ToString(CultureInfo.InvariantCulture);
+            return (slot == 1 || slot == 2) && Radio != null && Radio.Slot > 0 && Set(SetSlot, value, "SLOT ts=" + value);
+        }
+
         // Tunes the radio's VFO to a frequency, to receive and to transmit
         // on, in a mode; squelch 0 leaves the VFO's squelch as it is.
         // SetFinished answers, with SetTune and the frequency in Hz.
@@ -366,6 +378,22 @@ namespace OpenGD77Companion.Core
                 text += " sq=" + squelch.ToString(CultureInfo.InvariantCulture);
             }
             return Set(SetTune, value, text);
+        }
+
+        // Leaves channel number channel (RadioChannel.Number) out of the
+        // radio's scan, or puts it back. Unlike the settings above this is
+        // written to the radio's codeplug: the channel's Zone skip and All
+        // skip flags, which its own scan reads. SetFinished answers, with
+        // SetSkip and "<channel> on" or "<channel> off".
+        public bool Skip(int channel, bool skip)
+        {
+            if (Radio == null || !Radio.KnowsSkip || channel < 1 || channel > 1024)
+            {
+                return false;
+            }
+            string number = channel.ToString(CultureInfo.InvariantCulture);
+            string word = skip ? "on" : "off";
+            return Ask(new Request { Kind = RequestKind.Set, What = SetSkip, Channel = channel, Value = number + " " + word, Text = "SKIP " + word + " ch=" + number });
         }
 
         private bool Set(string what, string value, string text)
@@ -392,7 +420,7 @@ namespace OpenGD77Companion.Core
                 for (LinkedListNode<Request> n = requests.First; n != null;)
                 {
                     LinkedListNode<Request> next = n.Next;
-                    if (n.Value.Kind == RequestKind.Set && n.Value.What == r.What)
+                    if (n.Value.Kind == RequestKind.Set && n.Value.What == r.What && n.Value.Channel == r.Channel) // Scan-skip: one for each channel
                     {
                         requests.Remove(n);
                     }

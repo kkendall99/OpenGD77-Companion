@@ -342,6 +342,7 @@ namespace OpenGD77Companion.Tests
             // The words for the radio's answers.
             Check(Talker.RefusalText("FM only").Contains("DMR"), "FM only is said in words");
             Check(Talker.EndText("time out").Contains("time-out timer"), "the time-out timer is said in words");
+            Check(Talker.EndText("not keyed").Contains("Radio Setup") && Talker.EndText("no repeater").Contains("repeater"), "the two ends of a DMR over are said in words");
             Check(Talker.RefusalText("strange").Contains("strange"), "an answer this program does not know is passed on");
         }
 
@@ -395,13 +396,20 @@ namespace OpenGD77Companion.Tests
                 Check(micCycles >= 560 && micCycles <= 760, "about what was said went on the air (800 Hz for 0.7 to 0.9 s): " + Last(r.Sim.Played));
                 Check(talker.Problem == null, "with nothing to say: " + talker.Problem);
 
-                // On a DMR channel the radio says no.
+                // On a DMR channel the radio's transmit screen makes the call, and
+                // the encoder takes this PC's sound in place of the microphone's.
                 r.Sim.Set("mode=DMR");
                 r.Run(300);
-                talker.Press(new ToneTalkSource(clock, 800, 0.3f));
-                Check(r.RunUntil(() => !talker.Held, 3000), "on DMR: PTT does not go out");
-                Equal(Talker.RefusalText("FM only"), talker.Problem, "and says why");
-                Check(r.Sim.Played.Count == 3, "nothing played");
+                var dmrMic = new ToneTalkSource(clock, 800, 0.3f);
+                talker.Press(dmrMic);
+                Check(r.RunUntil(() => talker.OnAir, 2000), "on DMR: the radio is keyed");
+                r.Run(700);
+                talker.Release();
+                Check(r.RunUntil(() => r.Sim.Played.Count == 4, 2000), "on DMR: the over ends soon after");
+                int dmrCycles, dmrPeak;
+                Played(r, 3, out dmrCycles, out dmrPeak);
+                Check(dmrCycles >= 560 && dmrCycles <= 760, "on DMR about what was said reached the encoder (800 Hz for 0.7 to 0.9 s): " + Last(r.Sim.Played));
+                Check(talker.Problem == null, "on DMR with nothing to say: " + talker.Problem);
                 r.Sim.Set("mode=FM");
                 r.Run(300);
 
@@ -413,7 +421,7 @@ namespace OpenGD77Companion.Tests
                 Check(r.RunUntil(() => !talker.Held, 2000), "a key pressed on the radio: PTT is let go");
                 Equal(Talker.EndText("radio"), talker.Problem, "and says why");
                 r.Sim.Set("touch=0");
-                Check(r.RunUntil(() => r.Sim.Played.Count == 4, 2000), "the radio stopped transmitting");
+                Check(r.RunUntil(() => r.Sim.Played.Count == 5, 2000), "the radio stopped transmitting");
 
                 // The channel's time-out timer.
                 r.Sim.Set("tot=1"); // 15 seconds

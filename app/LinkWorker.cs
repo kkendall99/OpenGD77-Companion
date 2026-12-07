@@ -267,6 +267,28 @@ namespace OpenGD77Companion
             });
         }
 
+        public void Slot(int slot)
+        {
+            commands.Enqueue(() =>
+            {
+                if (!link.Slot(slot))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetSlot, slot.ToString(CultureInfo.InvariantCulture), "link lost"));
+                }
+            });
+        }
+
+        public void Skip(int channel, bool skip)
+        {
+            commands.Enqueue(() =>
+            {
+                if (!link.Skip(channel, skip))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetSkip, channel.ToString(CultureInfo.InvariantCulture) + (skip ? " on" : " off"), "link lost"));
+                }
+            });
+        }
+
         public void Tune(long hz, string mode, int squelch)
         {
             commands.Enqueue(() =>

@@ -26,13 +26,14 @@ Across the top of the window is a copy of the radio's display. It shows what the
 
 ![The radio's display while receiving](docs/screenshots/display-receiving.png)
 
-- **The channel and the frequency**, with the mode (FM, FMN or DMR) and the power setting.
+- **The channel**, with its number as the radio shows it (CH 14), **the frequency**, the mode (FM, FMN or DMR) and the power setting. On DMR also the **time slot** (TS1 or TS2): click it to change it.
 - **RX and TX lights**: green while the radio receives, red while it transmits.
 - **The signal meter.** While the radio transmits, it shows the power instead.
 - **Click the mode** (FM) to go to the next one. **Click the power** (25W) to go to the radio's next power setting.
 - **The up and down keys** go to the channel before or after, in the zone picked on the Channel page.
 - **SCAN** starts the radio's own scan, and stops it. **NUISANCE** takes the channel it stopped on out of the scan. **CONTINUE** goes on scanning and leaves the channel in.
 - **The loudspeaker key** (Listen) plays what the radio hears on the PC. The **knob** over it is the volume: drag it up or down, or turn the mouse wheel over it.
+- **PTT**, at the far right: hold it down to talk on the radio from this PC, on FM or DMR. The radio transmits as if its own PTT were held, with its talk timer and time-out, and the key turns red. What it sends, a microphone or a sound file (MP3 or WAV), is set on the Settings page. A key pressed on the radio ends it at once.
 
 | Transmitting | Scanning, stopped on a channel | Listening on the PC |
 |---|---|---|
@@ -74,11 +75,12 @@ The radio's zones and channels, and the radio set by hand.
 ![The Channel page: the zones on the left, their channels on the right, and the frequency, mode and squelch at the top](docs/screenshots/channel.png)
 
 - Pick a zone on the left. **One click on a channel** puts the radio on it. The channel it is on is marked **ON NOW**.
-- **Frequency**: type one (for example 446.000) and press **Tune**. The radio goes to it on its VFO, simplex.
+- **Frequency**: type one (for example 446.000) and press **Tune**. The radio goes to it on its VFO, simplex. The arrows beside it go up or down 0.01 MHz a click (0.1 MHz with Shift held).
 - **Mode**: FM, FMN (narrow, 12.5 kHz) or DMR.
-- **Squelch**: slide it.
+- **Squelch**: slide it. On DMR, **Time slot** takes its place.
+- **Scan-skip**: tick a channel to leave it out of the radio's scan, so it is not heard or recorded while scanning.
 
-Nothing here changes the channels saved in the radio.
+Scan-skip is the one thing here that changes what is saved in the radio: the channel's skip setting, as the radio's own channel details would. Nothing else on this page changes the channels saved in the radio.
 
 ### Audio
 
@@ -92,12 +94,12 @@ Records what the radio hears, every time the squelch opens, and plays it back.
 - **Channel**: show only one channel's recordings, or All. Recordings made on the VFO are under DMR, VHF and UHF.
 - Each row has a **Download** key, to save that recording where you like, and a **Delete** key.
 - **Tick boxes** to delete many at once: the box in the heading ticks them all, then **Delete selected**.
-- **SKIP APRS** on the deck skips the short bursts of a packet (lit while on). **SHORTEST** skips anything shorter than the length it shows. Recordings stay until you delete them.
+- **Skip APRS**, in the bar over the list, skips the short bursts of a packet. **Shortest** skips anything shorter than the length it shows. Recordings stay until you delete them.
 - The recordings are ordinary sound files (WAV) that any PC can play. **Open the folder** shows them.
 
 ### Settings and Details
 
-**Settings**: miles or kilometres, the sound when a message arrives, the radio's sound on the PC (the same Listen switch and volume, and **Soften FM sound**), where this station is for distances, and where the program keeps what it saves.
+**Settings**: miles or kilometres, the sound when a message arrives, the radio's sound on the PC (the same Listen switch and volume, and **Soften FM sound**), talking on the radio from this PC (the microphone or sound file, and the level), where this station is for distances, and where the program keeps what it saves.
 
 **Details**: what the program found when it looked for the radio, and what has happened since. **Copy everything** puts it on the clipboard, to paste into an e-mail when asking for help.
 
@@ -107,7 +109,7 @@ You need all of these. Without the KD7YCX Edition firmware on the radio, the pro
 
 - A PC with **Windows 10** (version 1903 or later) or **Windows 11**. Nothing else to install.
 - A **TYT MD-9600**. No other radio works with the program yet; more are on the way.
-- **Our firmware on it: the KD7YCX Edition, version 1.3 or later.** Get it from the [firmware's releases](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX/releases). TYT's own firmware and the standard OpenGD77 firmware will not work. Version 1.2 of the KD7YCX Edition works too, but without the sound: Listen and the Audio page need 1.3.
+- **Our firmware on it: the KD7YCX Edition, version 1.4 or later.** Get it from the [firmware's releases](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX/releases). TYT's own firmware and the standard OpenGD77 firmware will not work. Older versions of the KD7YCX Edition work too, with less: 1.3 without PTT, Scan-skip and the time slot; 1.2 also without the sound (Listen and the Audio page).
 - The radio's **USB cable**, and the **OpenGD77 driver** that the OpenGD77 CPS installs. If you have flashed the firmware from this PC, you already have it.
 
 ## Installing

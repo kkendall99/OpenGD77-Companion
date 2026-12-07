@@ -4,12 +4,16 @@ Every version needs the TYT MD-9600 to run the [KD7YCX Edition firmware](https:/
 
 ## 1.11, 7 December 2026: talk on the radio from this PC
 
-Needs newer firmware: KD7YCX Edition v1.4 or later (link version 7). With older firmware the PTT key is dim and everything else works as before.
+Needs newer firmware: KD7YCX Edition v1.4 or later (link version 8). With older firmware the PTT key is dim, Scan-skip and the time slot are missing, and everything else works as before.
 
-- **A PTT key** at the far right of the radio's panel at the top. Hold it down to talk: the radio transmits until you let go, and the key turns red while it does. Space or Enter held on the key works too. FM channels only.
+- **A PTT key** at the far right of the radio's panel at the top. Hold it down to talk: the radio transmits until you let go, and the key turns red while it does. Space or Enter held on the key works too. FM and DMR: the radio transmits as if its own PTT were held, with the channel's tone on FM, its contact and time slot on DMR, and its talk timer and time-out.
 - **Talking on the radio from this PC**, a new card on the Settings page: choose the **microphone** (the one Windows uses, or any other), or a **sound file**, MP3 or WAV, to send in its place. With a file chosen, PTT plays it from its start and the radio stops at its end. **Level** sets how loud it goes out.
 - A key pressed on the radio while it transmits for the PC ends the transmission at once, and so does the channel's time-out timer. The program says why under the band.
-- **Audio page:** smaller keys and rows, and more room for the list. The recorder's two choices are now keys on the deck beside REC: **SKIP APRS** (lit while APRS packets are left out) and **SHORTEST**, which can now also be 15 or 20 seconds. **Keep recordings for** is gone: recordings are no longer deleted by themselves, only when you delete them.
+- **Scan-skip** on the Channel page: a tick box on every channel. A ticked channel is left out of the radio's scan, so it is not heard or recorded while scanning. This changes the channel saved in the radio (its skip setting, as the radio's own channel details would).
+- **The channel's number** on the radio's display (CH 14), as the radio shows it. On DMR the display also shows the **time slot** (TS1 or TS2): click it to change it. On DMR the Channel page has a **Time slot** choice where FM has the squelch.
+- **Arrows beside the frequency** on the Channel page: up or down 0.01 MHz a click (0.1 MHz with Shift held), and the radio goes there at once.
+- **Channel page:** smaller keys and rows, like the Audio page.
+- **Audio page:** smaller keys and rows, and more room for the list. The recorder's two choices are now in the bar over the list, beside Channel: **Skip APRS** and **Shortest**, which can now also be 15 or 20 seconds. **Keep recordings for** is gone: recordings are no longer deleted by themselves, only when you delete them.
 
 ## 1.10, 6 December 2026: record what the radio hears
 

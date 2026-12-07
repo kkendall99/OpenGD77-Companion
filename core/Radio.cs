@@ -145,6 +145,8 @@ namespace OpenGD77Companion.Core
         public long Lost { get; private set; }
         public int Zone { get; private set; } = -2;    // -1 in VFO mode; -2 when the radio does not say (version 1)
         public int Channel { get; private set; }       // the channel's number in the codeplug, 1 to 1024
+        public int ChannelShown { get; private set; }  // its number as the radio's screen gives it (Ch:): its place in the zone, or in All Channels the codeplug's; 0 when the radio does not say
+        public int Slot { get; private set; }          // the DMR time slot, 1 or 2; 0 on FM and when the radio does not say
         public string ChannelName { get; private set; } = "";
         public int Squelch { get; private set; }       // 1 (open) to 21 (100%) on FM; 0 on DMR and when the radio does not say
         public int Sound { get; private set; } = -1;   // 1 while the radio sends what it plays to the PC, 0 while it does not; -1 when it does not say
@@ -174,6 +176,10 @@ namespace OpenGD77Companion.Core
         // Firmware that transmits this PC's sound (PTT, and frames of sound
         // to the radio).
         public bool KnowsPtt { get { return Version >= 7; } }
+
+        // Firmware that says which channels its scan leaves out (skip in
+        // CHANNEL), and sets that for the PC (SKIP): the Scan-skip box.
+        public bool KnowsSkip { get { return Version >= 8; } }
 
         public bool SendsSound { get { return Sound == 1; } }
 
@@ -232,12 +238,16 @@ namespace OpenGD77Companion.Core
             s.ChannelName = name ?? "";
             long squelch = Number(fields, "sq");
             s.Squelch = (squelch >= RadioSettings.SquelchMin && squelch <= RadioSettings.SquelchMax) ? (int)squelch : 0;
+            long slot = Number(fields, "ts");
+            s.Slot = (slot == 1 || slot == 2) ? (int)slot : 0;
             s.Sound = fields.ContainsKey("au") ? ((Field(fields, "au") == "1") ? 1 : 0) : -1;
             int zone;
             if (fields.ContainsKey("zone") && int.TryParse(Field(fields, "zone"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out zone))
             {
                 s.Zone = zone;
                 s.Channel = (int)Number(fields, "ch");
+                long shown = Number(fields, "num");
+                s.ChannelShown = (shown > 0 && shown <= 1024) ? (int)shown : 0;
             }
             double lat, lon;
             if (double.TryParse(Field(fields, "lat"), NumberStyles.Float, CultureInfo.InvariantCulture, out lat) &&
@@ -616,7 +626,7 @@ namespace OpenGD77Companion.Core
     }
 
     // One channel of a zone, in the order the knob steps through them:
-    // CHANNEL zone=0 n=1 ch=17 rx=144390000 tx=144390000 mode=FM bw=25 aprs=1 rxonly=0 name=APRS
+    // CHANNEL zone=0 n=1 ch=17 rx=144390000 tx=144390000 mode=FM bw=25 aprs=1 rxonly=0 skip=0 name=APRS
     public sealed class RadioChannel
     {
         public int Zone { get; private set; }
@@ -628,6 +638,7 @@ namespace OpenGD77Companion.Core
         public string Width { get; private set; } = "";   // of an FM channel, in kHz: "25", "12.5", or "" from firmware that does not say
         public bool HasAprs { get; private set; }
         public bool RxOnly { get; private set; }
+        public bool Skip { get; set; }             // the radio's scan leaves it out (link version 8); set by the window when it changes it
         public string Name { get; private set; } = "";
 
         public string RxText { get { return (RxHz / 1000000.0).ToString("0.0000", CultureInfo.InvariantCulture); } }
@@ -699,6 +710,7 @@ namespace OpenGD77Companion.Core
                 Width = RadioStatus.Field(f, "bw"),
                 HasAprs = RadioStatus.Field(f, "aprs") == "1",
                 RxOnly = RadioStatus.Field(f, "rxonly") == "1",
+                Skip = RadioStatus.Field(f, "skip") == "1",
                 Name = name ?? "",
             };
         }

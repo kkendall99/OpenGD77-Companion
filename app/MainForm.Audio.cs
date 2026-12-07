@@ -5,9 +5,10 @@
 // (core/Recordings.cs), and played back here. At the top the deck
 // (AudioDeck.cs): REC switches recording on and off; Back, Play and Forward
 // play the recordings, one after another in the order they were made; the
-// knob sets how loud they play; SKIP APRS and SHORTEST, beside REC, are the
-// recorder's two choices. Under it the list of recordings: over it a strip with the channel filter, how many
-// it shows, a key to delete those ticked and a key to open the folder; in it
+// knob sets how loud they play. Under it the list of recordings: over it a
+// strip with the channel filter, how many it shows, the recorder's two
+// choices (Skip APRS, Shortest), a key to delete those ticked and a key to
+// open the folder; a narrow window puts the two choices on a second row; in it
 // a tick box, when, the channel, the frequency, the mode and how long, then a
 // key to download a copy and a key to delete it (after asking). The box in
 // the heading ticks every recording the filter shows; Shift+click ticks a run
@@ -69,6 +70,11 @@ namespace OpenGD77Companion
         private ChoiceButton recordingFilter;
         private TextLabel recordingCount;
         private FlatButton openFolder;
+        private TickLabel skipPackets;
+        private TextLabel shortestLabel;
+        private ChoiceButton shortestChoice;
+        private int filterRule = -1;   // the x of the rule before the two keys; -1 for none
+        private bool filterTwoRows;
         private RecordingFilterKind filterKind = RecordingFilterKind.All;
         private string filterChannel = "";
         private List<string> savedChannelNames = new List<string>();   // the radio's All Channels as last listed; kept when it goes
@@ -105,21 +111,6 @@ namespace OpenGD77Companion
             deck.Knob.PointerPressed += GiveKeyboardBack;
             ShowDeckKnobTip();
 
-            // The recorder's two choices, on the deck beside REC.
-            deck.SkipKey.Lit = settings.RecordSkipPackets;
-            tips.SetToolTip(deck.SkipKey, "Skip APRS: a recording that was only an APRS packet is not kept.\nLit while they are left out.");
-            deck.SkipKey.Click += (s, e) =>
-            {
-                settings.RecordSkipPackets = !settings.RecordSkipPackets;
-                deck.SkipKey.Lit = settings.RecordSkipPackets;
-                SaveSettings();
-                TellRecorder();
-            };
-            deck.SkipKey.PointerPressed += GiveKeyboardBack;
-            ShowShortest();
-            tips.SetToolTip(deck.ShortestKey, "The shortest recording kept: when the squelch only opens for a moment, it is not kept.\nRecordings already made are not changed.");
-            deck.ShortestKey.Click += (s, e) => PickShortest();
-
             // Over the list: the filter, how many it shows, the folder.
             filterBar = new Panel { Dock = DockStyle.Top, Height = StripHigh, BackColor = Theme.Legend };
             filterLabel = Words.Line("Channel", Theme.SmallBold, Theme.Text);
@@ -137,11 +128,47 @@ namespace OpenGD77Companion
             deleteTicked.FitWidth();
             deleteTicked.Click += (s, e) => DeleteTickedRecordings();
             tips.SetToolTip(deleteTicked, "Delete every recording ticked in the list below.\nTick the box in the heading to tick them all.");
+            skipPackets = new TickLabel { Text = "Skip APRS", Checked = settings.RecordSkipPackets };
+            skipPackets.FitWidth();
+            skipPackets.CheckedChanged += (s, e) =>
+            {
+                settings.RecordSkipPackets = skipPackets.Checked;
+                SaveSettings();
+                TellRecorder();
+            };
+            tips.SetToolTip(skipPackets, "Skip APRS packets: a recording that was only an APRS packet is not kept.");
+            shortestLabel = Words.Line("Shortest", Theme.SmallBold, Theme.Text);
+            shortestLabel.Width = Theme.Measure(shortestLabel.Text, Theme.SmallBold).Width + S(4);
+            shortestChoice = new ChoiceButton { AccessibleName = "Shortest recording to keep", Compact = true };
+            int shortestAt = Array.IndexOf(ShortestChoicesSeconds, settings.RecordShortestSeconds);
+            shortestChoice.SetChoices(ShortestChoicesText, (shortestAt >= 0) ? shortestAt : 0);
+            shortestChoice.SelectedIndexChanged += (s, e) =>
+            {
+                settings.RecordShortestSeconds = ShortestChoicesSeconds[Math.Max(0, shortestChoice.SelectedIndex)];
+                SaveSettings();
+                TellRecorder();
+            };
+            tips.SetToolTip(shortestLabel, "The shortest recording kept: when the squelch only opens for a moment, it is not kept.\nRecordings already made are not changed.");
             filterBar.Resize += (s, e) => PlaceFilterBar();
-            filterBar.Paint += (s, e) => Theme.Hairline(e.Graphics, Theme.LineStrong, 0, filterBar.Height - Theme.EdgeWidth, filterBar.Width);
+            filterBar.Paint += (s, e) =>
+            {
+                Graphics g = e.Graphics;
+                if (filterRule >= 0)
+                {
+                    Theme.Fill(g, Theme.LineStrong, new Rectangle(filterRule, (StripHigh - StripKey) / 2, Theme.EdgeWidth, StripKey));
+                }
+                if (filterTwoRows)
+                {
+                    Theme.Hairline(g, Theme.Line, 0, StripHigh, filterBar.Width);
+                }
+                Theme.Hairline(g, Theme.LineStrong, 0, filterBar.Height - Theme.EdgeWidth, filterBar.Width);
+            };
             filterBar.Controls.Add(filterLabel);
             filterBar.Controls.Add(recordingFilter);
             filterBar.Controls.Add(recordingCount);
+            filterBar.Controls.Add(skipPackets);
+            filterBar.Controls.Add(shortestLabel);
+            filterBar.Controls.Add(shortestChoice);
             filterBar.Controls.Add(openFolder);
             filterBar.Controls.Add(deleteTicked);
 
@@ -261,32 +288,6 @@ namespace OpenGD77Companion
             }
             RefreshRecordingsNow();
             return audioPage;
-        }
-
-        // The SHORTEST key: its words say the length now; pressed, a menu of them.
-        private void ShowShortest()
-        {
-            deck.ShortestKey.Text = "SHORTEST " + settings.RecordShortestSeconds.ToString(CultureInfo.InvariantCulture) + " SEC";
-        }
-
-        private void PickShortest()
-        {
-            ContextMenuStrip menu = Menus.Make();
-            menu.ShowCheckMargin = true;
-            for (int i = 0; i < ShortestChoicesSeconds.Length; i++)
-            {
-                int seconds = ShortestChoicesSeconds[i];
-                ToolStripMenuItem item = Menus.Add(menu, ShortestChoicesText[i], () =>
-                {
-                    settings.RecordShortestSeconds = seconds;
-                    SaveSettings();
-                    TellRecorder();
-                    ShowShortest();
-                });
-                item.Checked = seconds == settings.RecordShortestSeconds;
-            }
-            menu.Closed += (s, e) => BeginInvoke((Action)menu.Dispose);
-            menu.Show(deck.ShortestKey, new Point(0, deck.ShortestKey.Height + S(2)));
         }
 
         // ------------------------------------------------------------------
@@ -529,13 +530,44 @@ namespace OpenGD77Companion
             {
                 return;
             }
-            int pad = StripPad, high = StripKey;
-            int y = (filterBar.Height - Theme.EdgeWidth - high) / 2;
+            int pad = StripPad, high = StripKey, gap = S(16);
+            int choices = skipPackets.Width + gap + shortestLabel.Width + S(6) + shortestChoice.Width;
+            int keys = deleteTicked.Width + S(6) + openFolder.Width;
+            int left = filterLabel.Width + S(8) + recordingFilter.Width;
+            // One row while there is room for all of it and a short count;
+            // in a narrow window the two choices go on a second row.
+            bool twoRows = pad + left + S(12) + S(90) + gap + choices + gap * 2 + keys + pad > filterBar.Width;
+            int want = StripHigh * (twoRows ? 2 : 1) + Theme.EdgeWidth;
+            filterTwoRows = twoRows;
+            if (filterBar.Height != want)
+            {
+                filterBar.Height = want; // placed again by the Resize this raises
+                return;
+            }
+            int y = (StripHigh - high) / 2;
             filterLabel.SetBounds(pad, y, filterLabel.Width, high);
             recordingFilter.Location = new Point(filterLabel.Right + S(8), y);
             openFolder.Location = new Point(filterBar.Width - pad - openFolder.Width, y);
             deleteTicked.Location = new Point(openFolder.Left - S(6) - deleteTicked.Width, y);
-            recordingCount.SetBounds(recordingFilter.Right + S(12), y, Math.Max(0, deleteTicked.Left - recordingFilter.Right - S(24)), high);
+            int x, choicesY;
+            if (twoRows)
+            {
+                filterRule = -1;
+                x = pad;
+                choicesY = StripHigh + y;
+                recordingCount.SetBounds(recordingFilter.Right + S(12), y, Math.Max(0, deleteTicked.Left - recordingFilter.Right - S(24)), high);
+            }
+            else
+            {
+                filterRule = deleteTicked.Left - gap;
+                x = filterRule - gap - choices;
+                choicesY = y;
+                recordingCount.SetBounds(recordingFilter.Right + S(12), y, Math.Max(0, x - recordingFilter.Right - S(12) - gap), high);
+            }
+            skipPackets.SetBounds(x, choicesY, skipPackets.Width, high);
+            shortestLabel.SetBounds(skipPackets.Right + gap, choicesY, shortestLabel.Width, high);
+            shortestChoice.Location = new Point(shortestLabel.Right + S(6), choicesY);
+            filterBar.Invalidate();
         }
 
         private void OnFilterPicked()
