@@ -39,8 +39,10 @@ namespace OpenGD77Companion
         // stands out in it. It runs from Ink at the left to InkFar at the right.
         // (The navy was made lighter twice before: for 1.5 and for 1.8. The
         // quietest words on it keep 4.5 to 1 against its lightest end.)
-        public static readonly Color Ink = Color.FromArgb(0x39, 0x40, 0x47);
-        public static readonly Color InkFar = Color.FromArgb(0x4C, 0x54, 0x5E);
+        // After 1.12 a couple of shades darker, at the user's word, so that the
+        // radio's grey panel stands out from it (was #394047 to #4C545E).
+        public static readonly Color Ink = Color.FromArgb(0x2F, 0x35, 0x3B);
+        public static readonly Color InkFar = Color.FromArgb(0x40, 0x47, 0x4F);
         public static readonly Color InkRaised = Color.FromArgb(0x5D, 0x66, 0x70);
         public static readonly Color InkLine = Color.FromArgb(0x73, 0x7D, 0x89);
         public static readonly Color OnInk = Color.FromArgb(0xFF, 0xFF, 0xFF);
@@ -291,11 +293,17 @@ namespace OpenGD77Companion
             get { return Math.Max(1, (int)Math.Round(Scale * 0.75f)); }
         }
 
-        // The corners: square to the eye, with the point taken off. The same
-        // for a panel, a key, a box and a tag.
+        // The corners: softly rounded, tighter than the first look's (8 on a
+        // key, 12 on a panel). Corner for a key, a box and a tag; PanelCorner
+        // for a panel, a card and the plate the glass sits in.
         public static float Corner
         {
-            get { return S(2f); }
+            get { return S(4f); }
+        }
+
+        public static float PanelCorner
+        {
+            get { return S(6f); }
         }
 
         // A key: a face lit from above, inside an edge. shine: how bright the
@@ -356,6 +364,37 @@ namespace OpenGD77Companion
             path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
             path.CloseFigure();
             return path;
+        }
+
+        // Rounded at the top only: a tab that joins the page under it.
+        public static GraphicsPath TopRoundPath(RectangleF r, float radius)
+        {
+            var path = new GraphicsPath();
+            float d = Math.Max(0f, Math.Min(radius * 2f, Math.Min(r.Width, r.Height * 2f)));
+            if (d < 0.5f)
+            {
+                path.AddRectangle(r);
+                return path;
+            }
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddLine(r.Right, r.Y + d / 2f, r.Right, r.Bottom);
+            path.AddLine(r.Right, r.Bottom, r.X, r.Bottom);
+            path.CloseFigure();
+            return path;
+        }
+
+        public static void FillTopRound(Graphics g, Color color, RectangleF r, float radius)
+        {
+            if (r.Width <= 0 || r.Height <= 0)
+            {
+                return;
+            }
+            using (var path = TopRoundPath(r, radius))
+            using (var brush = new SolidBrush(color))
+            {
+                g.FillPath(brush, path);
+            }
         }
 
         public static void FillRound(Graphics g, Color color, RectangleF r, float radius)

@@ -1,8 +1,10 @@
 // OpenGD77 Companion. Copyright (C) 2026 KD7YCX. Under the OpenGD77 licence:
 // see license.txt. No commercial use.
 //
-// The Audio page's deck, made like the radio's panel in the band
-// (RadioDisplay.cs): the same dark plate, its glass silver with black figures, two lamps at the left
+// The Audio page's deck, laid out like the radio's panel in the band
+// (RadioDisplay.cs) but drawn in the page's own light panel (as Card is, with
+// the page's light keys and a light knob, so that it sits with the bar and the
+// list under it): its glass silver with black figures, two lamps at the left
 // (REC, red while a recording is being made; PLAY, green while one plays),
 // and at the right the keys (RadioKey.cs): the recording before, play or
 // pause, the recording after, the volume knob for playing (VolumeKnob.cs, a
@@ -16,7 +18,10 @@
 // recorder is waiting for. Its top row is the channel's name in the radio's
 // dots with the time at the right, then the place in the recording and its
 // length in seven-segment figures with the frequency and mode, then a row of
-// bars that fills as it plays. A click on the bars goes to that place.
+// bars that fills as it plays. A click on the bars goes to that place. While a
+// recording is being made the same bars are its level meter: how loud the
+// sound coming from the radio is, a dB a bar up to the loudest a sample can be,
+// the last six bars standing taller, and a mark left for a second at the peak.
 
 using System;
 using System.Drawing;
@@ -43,22 +48,33 @@ namespace OpenGD77Companion
         public int LengthMs;
         public string Note = "";    // the bars' row when there is no recording on the glass
         public bool Blink;          // REC on the glass, on its off turn
+        public double LevelDb = SoundRecorder.MeterFloorDb;   // the meter, while Live
+        public double PeakDb = SoundRecorder.MeterFloorDb;
 
         public string Signature()
         {
-            return string.Join("|", RecordOn, Recording, Playing, Paused, Loaded, Live, Name, When, Hz, Mode, PositionMs / 100, LengthMs / 100, Note, Blink);
+            return string.Join("|", RecordOn, Recording, Playing, Paused, Loaded, Live, Name, When, Hz, Mode, PositionMs / 100, LengthMs / 100, Note, Blink,
+                               Live ? AudioDeck.MeterBars(LevelDb) : 0, Live ? AudioDeck.MeterBars(PeakDb) : 0);
         }
     }
 
     internal sealed class AudioDeck : Control
     {
         private const int Bars = 48;
+        private const int HotBars = 6;   // the meter's last bars, the loudest six dB: taller
 
-        public readonly RadioKey BackKey = new RadioKey { Picture = KeyPicture.Back, AccessibleName = "The recording before", Visible = true, Ready = true };
-        public readonly RadioKey PlayKey = new RadioKey { Picture = KeyPicture.Play, AccessibleName = "Play", Visible = true, Ready = true };
-        public readonly RadioKey ForwardKey = new RadioKey { Picture = KeyPicture.Forward, AccessibleName = "The recording after", Visible = true, Ready = true };
-        public readonly RadioKey RecordKey = new RadioKey { Text = "REC", HasLamp = true, RedLamp = true, AccessibleName = "Record", Visible = true, Ready = true };
-        public readonly VolumeKnob Knob = new VolumeKnob { AccessibleName = "Volume of the recordings", Visible = true };
+        // Bars the meter lights for a level: one a dB above the floor.
+        public static int MeterBars(double db)
+        {
+            double bars = (db - SoundRecorder.MeterFloorDb) / -SoundRecorder.MeterFloorDb * Bars;
+            return (int)Math.Max(0.0, Math.Min(Bars, Math.Floor(bars + 0.5)));
+        }
+
+        public readonly RadioKey BackKey = new RadioKey { Picture = KeyPicture.Back, AccessibleName = "The recording before", Visible = true, Ready = true, Light = true };
+        public readonly RadioKey PlayKey = new RadioKey { Picture = KeyPicture.Play, AccessibleName = "Play", Visible = true, Ready = true, Light = true };
+        public readonly RadioKey ForwardKey = new RadioKey { Picture = KeyPicture.Forward, AccessibleName = "The recording after", Visible = true, Ready = true, Light = true };
+        public readonly RadioKey RecordKey = new RadioKey { Text = "REC", HasLamp = true, RedLamp = true, AccessibleName = "Record", Visible = true, Ready = true, Light = true };
+        public readonly VolumeKnob Knob = new VolumeKnob { AccessibleName = "Volume of the recordings", Visible = true, Light = true };
 
         public const int VolumeShownMs = 1500;
         private long volumeUntil = Clock.LongAgo;
@@ -152,14 +168,18 @@ namespace OpenGD77Companion
             {
                 return;
             }
-            RadioDisplay.PaintPlate(g, plate);
+            // The page's panel, as Card draws it: the face, a hard grey edge.
+            Theme.Smooth(g);
+            var face = new RectangleF(0, 0, Width, Height);
+            Theme.FillRound(g, Theme.Surface, face, Theme.PanelCorner);
+            Theme.StrokeRound(g, Theme.LineStrong, face, Theme.PanelCorner, Theme.EdgeWidth);
 
             float r = Theme.S(5.5f);
             int stepY = Math.Max(Theme.Caps.Height + Theme.S(6), Height / 3);
             float middle = Height / 2f;
             float cx = Theme.S(13) + r;
-            RadioDisplay.PaintLamp(g, cx, middle - stepY / 2f, r, view.Recording, RadioDisplay.RedOn, RadioDisplay.RedOff, "REC");
-            RadioDisplay.PaintLamp(g, cx, middle + stepY / 2f, r, view.Playing, RadioDisplay.GreenOn, RadioDisplay.GreenOff, "PLAY");
+            RadioDisplay.PaintLamp(g, cx, middle - stepY / 2f, r, view.Recording, Theme.Red, Color.FromArgb(0x8A, 0x4A, 0x4F), "REC", Theme.TextMuted, Theme.Text, Theme.TextSoft);
+            RadioDisplay.PaintLamp(g, cx, middle + stepY / 2f, r, view.Playing, Theme.Green, Color.FromArgb(0x4E, 0x6E, 0x5C), "PLAY", Theme.TextMuted, Theme.Text, Theme.TextSoft);
 
             barsBox = Rectangle.Empty;
             if (glass.Width < Theme.S(120))
@@ -253,8 +273,9 @@ namespace OpenGD77Companion
             }
         }
 
-        // PLAY, PAUSE or REC and a row of bars: lit as far as it has played.
-        // With nothing on the glass, the note in their place.
+        // PLAY, PAUSE or REC and a row of bars: lit as far as it has played,
+        // or while recording, the level meter. With nothing on the glass, the
+        // note in their place.
         private void PaintBars(Graphics g, Brush ink, Brush ghost, Rectangle row)
         {
             int words = Theme.Caps.Height;
@@ -277,7 +298,6 @@ namespace OpenGD77Companion
                 return;
             }
             float width = Math.Max(Theme.S(1.5f), step - Math.Max(1.5f, Theme.S(1.8f)));
-            float done;
             if (volume)
             {
                 // The volume, Off to 10: the bars rise from left to right, as a radio's volume does.
@@ -292,16 +312,26 @@ namespace OpenGD77Companion
                 g.SmoothingMode = was;
                 return;
             }
-            barsBox = Rectangle.Round(new RectangleF(left, row.Y - Theme.S(6), right - left, row.Height + Theme.S(10)));
             if (view.Live)
             {
-                done = -1f; // nothing to show how far: it is still being made
+                // The level meter: lit up to the level, the peak's bar lit
+                // apart, the hot bars at the right the whole height of the row.
+                int level = MeterBars(view.LevelDb);
+                int peak = MeterBars(view.PeakDb);
+                SmoothingMode was = g.SmoothingMode;
+                Theme.Smooth(g);
+                for (int i = 0; i < Bars; i++)
+                {
+                    bool on = i < level || (peak > 0 && i == peak - 1);
+                    float tall = row.Height * (i >= Bars - HotBars ? 1f : 0.70f);
+                    g.FillRectangle(on ? ink : ghost, left + i * step, row.Bottom - tall, width, tall);
+                }
+                g.SmoothingMode = was;
+                return;
             }
-            else
-            {
-                float at = dragging && dragAt >= 0f ? dragAt : (view.LengthMs > 0 ? (float)view.PositionMs / view.LengthMs : 0f);
-                done = at * Bars;
-            }
+            barsBox = Rectangle.Round(new RectangleF(left, row.Y - Theme.S(6), right - left, row.Height + Theme.S(10)));
+            float at = dragging && dragAt >= 0f ? dragAt : (view.LengthMs > 0 ? (float)view.PositionMs / view.LengthMs : 0f);
+            float done = at * Bars;
             SmoothingMode smoothing = g.SmoothingMode;
             Theme.Smooth(g);
             for (int i = 0; i < Bars; i++)

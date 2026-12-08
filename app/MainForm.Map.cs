@@ -3,15 +3,23 @@
 //
 // The Maps page: the stations of the APRS page that have said where they
 // are, on a map (MapView.cs), and this station. One 40 px tool bar over it:
-// which map (Street, Topo, Dark), zoom out and in, back to this station, all
-// the stations in view, how many there are. A click on a station opens its
-// card, with Message (its conversation, on the Messages page) and Details
-// (its window). The map is left where it was: the next start opens there.
-// Center on new (ticked): the map glides to each station as it is heard.
+// a search box, zoom out and in, back to this station, all the stations in
+// view, the filters, how many there are, and at the right end which map
+// (Street, Topo, Dark). The search keeps on the map, as each letter is typed,
+// the stations whose callsign, description, path or details have the words in
+// them (as the APRS page's search); Enter fits the map to them. A click on a station opens its
+// card, with Message (its conversation, on the Messages page), Details
+// (its window) and QRZ (its page on qrz.com, in the browser, the callsign
+// without its -SSID). The map is left where it was: the next start opens there.
+// Center on new (ticked): the map glides to each station as it is heard;
+// not while a station's card is open, so the card stays where it is read.
 // Two filters: Type, the stations that sent a kind of packet (the menu lists
 // the kinds heard so far and grows as new ones come in), and Heard, how long
 // ago (the last minute up to the last 24 hours, or any time). Together: the
 // stations that sent that kind within that time.
+// A station that names a voice frequency in its packets (a repeater, or
+// where it listens) shows it beside its callsign; its card's Tune radio key
+// puts it in the radio's VFO, with the repeater's shift and tone.
 
 using System;
 using System.Collections.Generic;
@@ -32,6 +40,7 @@ namespace OpenGD77Companion
         private MapView map;
         private MapCard mapCard;
         private Segmented mapLayerChoice;
+        private InputBox mapSearch;
         private FlatButton mapZoomOut, mapZoomIn, mapMe, mapAll;
         private TickLabel mapFollow;
         private TextLabel mapKindLabel, mapAgeLabel;
@@ -55,6 +64,8 @@ namespace OpenGD77Companion
         private string mapCountText = "";
         private string mapSaying;        // a sentence in place of the count for a while (no place for this station)
         private long mapSayingAt;
+        private bool mapSayingGood;      // said in green: done; otherwise amber
+        private VoiceChannel mapTuning;  // asked of the radio by Tune radio, not answered yet
 
         private Panel BuildMapPage()
         {
@@ -73,6 +84,18 @@ namespace OpenGD77Companion
                 SaveSettings();
             };
             tips.SetToolTip(mapLayerChoice, "Street: OpenStreetMap. Topo: hills and contour lines. Dark: a dark map.");
+            mapSearch = new InputBox { Icon = Glyph.Search, Cue = "Search the map", Width = S(220), Height = StripKey, EscapeClears = true };
+            mapSearch.Box.AccessibleName = "Show only the stations whose callsign, description or details have these words";
+            mapSearch.Box.TextChanged += (s, e) => RefreshMapNow();
+            mapSearch.Box.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    FitMapToStations();
+                }
+            };
+            tips.SetToolTip(mapSearch, "Type part of a callsign, a word of its description or details:\n" +
+                                       "only the stations that have it stay on the map. Enter: show them all. Escape: clear.");
             mapZoomOut = new FlatButton { Icon = Glyph.Minus, Compact = true, Width = StripKey, Height = StripKey, AccessibleName = "Zoom out" };
             mapZoomOut.Click += (s, e) => map.ZoomBy(-1);
             tips.SetToolTip(mapZoomOut, "Zoom out (or the mouse wheel, or the - key)");
@@ -82,7 +105,7 @@ namespace OpenGD77Companion
             mapMe = new FlatButton { Text = "Center on me", Icon = Glyph.Radio, Compact = true, Height = StripKey };
             mapMe.FitWidth();
             mapMe.Click += (s, e) => CentreMapOnMe();
-            tips.SetToolTip(mapMe, "Move the map to this station: the radio's position, or the one typed on the Settings page");
+            tips.SetToolTip(mapMe, "Move the map to this station: the place typed on the Settings page, or the radio's position");
             mapAll = new FlatButton { Text = "All stations", Icon = Glyph.Tower, Compact = true, Height = StripKey };
             mapAll.FitWidth();
             mapAll.Click += (s, e) => FitMapToStations();
@@ -93,12 +116,13 @@ namespace OpenGD77Companion
             {
                 settings.MapCentreOnNew = mapFollow.Checked;
                 SaveSettings();
-                if (mapFollow.Checked)
+                if (mapFollow.Checked && !MapCardOpen)
                 {
                     BringMapToLatest();
                 }
             };
-            tips.SetToolTip(mapFollow, "When a packet comes in, the map moves to the station that sent it\n(and halfway to the station it was for, when both fit). Zoom stays as it is.");
+            tips.SetToolTip(mapFollow, "When a packet comes in, the map moves to the station that sent it\n(and halfway to the station it was for, when both fit). Zoom stays as it is.\n" +
+                                  "Paused while a station's card is open.");
 
             mapKindLabel = Words.Line("Type", Theme.SmallBold, Theme.Text);
             mapKindLabel.Width = Theme.Measure(mapKindLabel.Text, Theme.SmallBold).Width + S(4);
@@ -141,6 +165,7 @@ namespace OpenGD77Companion
                 }
                 Theme.Hairline(e.Graphics, Theme.LineStrong, 0, mapBar.Height - Theme.EdgeWidth, mapBar.Width);
             };
+            mapBar.Controls.Add(mapSearch);
             mapBar.Controls.Add(mapLayerChoice);
             mapBar.Controls.Add(mapZoomOut);
             mapBar.Controls.Add(mapZoomIn);
@@ -152,7 +177,7 @@ namespace OpenGD77Companion
             mapBar.Controls.Add(mapAgeLabel);
             mapBar.Controls.Add(mapAgeChoice);
             mapBar.Controls.Add(mapCount);
-            TabOrder(mapLayerChoice, mapZoomOut, mapZoomIn, mapMe, mapAll, mapFollow, mapKindChoice, mapAgeChoice);
+            TabOrder(mapSearch, mapZoomOut, mapZoomIn, mapMe, mapAll, mapFollow, mapKindChoice, mapAgeChoice, mapLayerChoice);
 
             Card card = FillCard();
             map = new MapView(Program.DataFolder)
@@ -170,6 +195,11 @@ namespace OpenGD77Companion
             mapCard = new MapCard { Visible = false };
             mapCard.MessageKey.Click += (s, e) => StartMessageTo(mapPicked);
             mapCard.DetailsKey.Click += (s, e) => ShowStation(mapPicked);
+            mapCard.QrzKey.Click += (s, e) => OpenQrz(mapPicked);
+            tips.SetToolTip(mapCard.QrzKey, "Look this callsign up on qrz.com, in the browser");
+            mapCard.TuneKey.Click += (s, e) => TuneToStation(mapPicked);
+            tips.SetToolTip(mapCard.TuneKey, "Put the frequency this station names into the radio's VFO, with the repeater's shift and tone.\n" +
+                                             "The radio leaves the APRS frequency: packets are not heard until it goes back.");
             mapCard.CloseKey.Click += (s, e) => PickOnMap(null);
             map.Controls.Add(mapCard);
 
@@ -192,8 +222,15 @@ namespace OpenGD77Companion
                 return;   // not all built yet
             }
             int pad = StripPad, y = (StripHigh - StripKey) / 2, gap = S(14);
-            mapLayerChoice.Location = new Point(pad, y);
-            mapRule = mapLayerChoice.Right + gap;
+            // Street, Topo, Dark always at the right end. On a narrow window the
+            // search box gives up width first (down to 140 px), then what still
+            // runs under the map choice is hidden, the filters first.
+            int layerAt = mapBar.Width - pad - mapLayerChoice.Width;
+            int rest = mapZoomOut.Width + S(6) + mapZoomIn.Width + mapMe.Width + S(6) + mapAll.Width + mapFollow.Width
+                     + mapKindLabel.Width + S(4) + mapKindChoice.Width + mapAgeLabel.Width + S(4) + mapAgeChoice.Width + gap * 9;
+            int searchWidth = Math.Max(S(140), Math.Min(S(220), layerAt - pad - rest));
+            mapSearch.SetBounds(pad, y, searchWidth, StripKey);
+            mapRule = mapSearch.Right + gap;
             mapZoomOut.Location = new Point(mapRule + gap, y);
             mapZoomIn.Location = new Point(mapZoomOut.Right + S(6), y);
             mapMe.Location = new Point(mapZoomIn.Right + gap, y);
@@ -205,7 +242,19 @@ namespace OpenGD77Companion
             mapAgeLabel.SetBounds(mapKindChoice.Right + gap, y, mapAgeLabel.Width, StripKey);
             mapAgeChoice.Location = new Point(mapAgeLabel.Right + S(4), y);
             int x = mapAgeChoice.Right + gap;
-            mapCount.SetBounds(x, y, Math.Max(0, mapBar.Width - pad - x), StripKey);
+            mapLayerChoice.Location = new Point(Math.Max(mapZoomIn.Right + gap, layerAt), y);
+            bool kindFits = mapKindChoice.Right + gap <= mapLayerChoice.Left;
+            mapKindLabel.Visible = mapKindChoice.Visible = kindFits;
+            mapAgeLabel.Visible = mapAgeChoice.Visible = mapAgeChoice.Right + gap <= mapLayerChoice.Left;
+            mapFollow.Visible = mapFollow.Right + gap <= mapLayerChoice.Left;
+            mapAll.Visible = mapAll.Right + gap <= mapLayerChoice.Left;
+            mapMe.Visible = mapMe.Right + gap <= mapLayerChoice.Left;
+            if (!kindFits)
+            {
+                mapRule2 = -1;
+            }
+            mapCount.Visible = x + S(40) < mapLayerChoice.Left - gap;
+            mapCount.SetBounds(x, y, Math.Max(0, mapLayerChoice.Left - gap - x), StripKey);
             mapBar.Invalidate();
         }
 
@@ -241,9 +290,37 @@ namespace OpenGD77Companion
             }
             string to = (s.LastDecoded != null) ? s.LastDecoded.Addressee : null;
             map.ShowLatest(s.Call, to, s.What, s.LastHeardUtc.ToLocalTime());
-            if (settings.MapCentreOnNew)
+            if (settings.MapCentreOnNew && !MapCardOpen)
             {
                 BringMapToLatest();
+            }
+        }
+
+        // A station's card is on the map (it shows while its station is in view).
+        private bool MapCardOpen
+        {
+            get
+            {
+                Rectangle at;
+                return map != null && mapPicked != null && map.AreaOf(mapPicked, out at);
+            }
+        }
+
+        // The station's page on qrz.com: KD7YCX-7 is looked up as KD7YCX.
+        private void OpenQrz(string call)
+        {
+            string bare = Qrz.Callsign(call);
+            if (bare == null)
+            {
+                return;
+            }
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Qrz.PageFor(bare)) { UseShellExecute = true });
+            }
+            catch (Exception)
+            {
+                // No browser to open it in.
             }
         }
 
@@ -307,11 +384,66 @@ namespace OpenGD77Companion
         }
 
         // For twelve seconds in place of the count.
-        private void SayOnMapBar(string text)
+        private void SayOnMapBar(string text, bool good = false)
         {
             mapSaying = text;
             mapSayingAt = Clock.Now;
+            mapSayingGood = good;
             UpdateMapCount();
+        }
+
+        // Tune radio on a station's card: the radio's VFO to the frequency it
+        // names, with the shift and tone when the firmware can set them.
+        private void TuneToStation(string call)
+        {
+            HeardStation s = stations.Find(call);
+            VoiceChannel v = (s != null) ? s.Voice : null;
+            if (v == null)
+            {
+                return;
+            }
+            LinkSnapshot now = Fresh();
+            if (now == null || worker == null)
+            {
+                SayOnMapBar("The radio is not connected.");
+                return;
+            }
+            if (!now.Radio.KnowsSettings)
+            {
+                SayOnMapBar("Tuning the radio from this program needs newer firmware on the radio: " + Connection.FirmwareForRepeater + ".");
+                return;
+            }
+            mapTuning = v;
+            AddDetail("Asking the radio to tune its VFO to " + s.Call + "'s " + v.Text +
+                      (now.Radio.KnowsRepeater ? "." : ": the frequency alone, as its firmware cannot set a shift or a tone."));
+            SayOnMapBar("Tuning the radio to " + v.FrequencyText + " MHz...", true);
+            worker.TuneTo(v);
+        }
+
+        // The radio's answer to Tune radio. True when it was for it.
+        private bool MapTuneFinished(long hz, bool ok, string result)
+        {
+            VoiceChannel v = mapTuning;
+            if (v == null || v.RxHz != hz)
+            {
+                return false;
+            }
+            mapTuning = null;
+            LinkSnapshot now = Fresh();
+            if (!ok)
+            {
+                SayOnMapBar(WhyNot(result, "The radio is not connected, so it could not be tuned.", "The radio did not tune: "));
+            }
+            else if (now != null && !now.Radio.KnowsRepeater && (v.ShiftHz != 0 || (!v.Dmr && v.TxTone != "0") || (v.Dmr && v.DmrText.Length > 0)))
+            {
+                SayOnMapBar("The radio is on " + v.FrequencyText + " MHz " + v.Mode + ", simplex. Set " + v.SettingsText.Replace(" (standard)", "") +
+                            " on the radio: setting them from here needs " + Connection.FirmwareForRepeater + ".");
+            }
+            else
+            {
+                SayOnMapBar("The radio is on " + v.Text + ", on its VFO.", true);
+            }
+            return true;
         }
 
         private void UpdateMapCount()
@@ -328,7 +460,7 @@ namespace OpenGD77Companion
             if (mapCount.Text != text)
             {
                 mapCount.Text = text;
-                mapCount.ForeColor = (mapSaying != null) ? Theme.AmberInk : Theme.TextSoft;
+                mapCount.ForeColor = (mapSaying == null) ? Theme.TextSoft : mapSayingGood ? Theme.GreenInk : Theme.AmberInk;
             }
         }
 
@@ -379,10 +511,16 @@ namespace OpenGD77Companion
             return list;
         }
 
-        // Through the two filters: it sent this kind of packet ("" for any)
-        // within this many minutes (0 for any time).
-        private static bool MapPasses(HeardStation s, DateTime now, string kind, int minutes)
+        // Through the filters: it has the words searched for, and it sent this
+        // kind of packet ("" for any) within this many minutes (0 for any time).
+        private bool MapPasses(HeardStation s, DateTime now, string kind, int minutes)
         {
+            string find = MapFind;
+            if (find.Length > 0 && !Has(s.Call, find) && !Has(s.What, find) && !Has(s.Via, find) &&
+                !Has(HeardList.DetailsText(s.LastDecoded, settings.Metric), find))
+            {
+                return false;
+            }
             DateTime t = string.IsNullOrEmpty(kind) ? s.LastHeardUtc : s.SentUtc(kind);
             if (t == DateTime.MinValue)
             {
@@ -391,9 +529,14 @@ namespace OpenGD77Companion
             return minutes <= 0 || (now - t).TotalMinutes <= minutes;
         }
 
+        private string MapFind
+        {
+            get { return (mapSearch != null) ? mapSearch.Text.Trim() : ""; }
+        }
+
         private bool MapFiltered
         {
-            get { return !string.IsNullOrEmpty(settings.MapKind) || settings.MapAgeMinutes > 0; }
+            get { return !string.IsNullOrEmpty(settings.MapKind) || settings.MapAgeMinutes > 0 || MapFind.Length > 0; }
         }
 
         // The stations through the filters, oldest first; and this station last.
@@ -431,6 +574,7 @@ namespace OpenGD77Companion
                     Picture = picture,
                     Tone = tone,
                     Old = (now - s.LastHeardUtc).TotalMinutes > MapOldMinutes,
+                    Frequency = (s.Voice != null) ? s.Voice.TabText : null,
                 });
             }
             double lat, lon;
@@ -610,7 +754,8 @@ namespace OpenGD77Companion
             string far = double.IsNaN(km) ? "" : Geo.DistanceText(km, settings.Metric) + " " + Geo.Compass(bearing) + " of you";
             string heardAgo = "heard " + HeardList.AgoText(DateTime.UtcNow - s.LastHeardUtc);
             string where = s.LastOn.Known ? "Heard on " + s.LastOn.Text : "";
-            mapCard.Fill(s.Call, picture, tone, s.What, heardAgo, far, bearing, HeardList.DetailsText(s.LastDecoded, settings.Metric), where);
+            mapCard.Fill(s.Call, picture, tone, s.What, heardAgo, far, bearing, HeardList.DetailsText(s.LastDecoded, settings.Metric), where,
+                         (s.Voice != null) ? s.Voice.Text : "", Qrz.Callsign(s.Call) != null);
         }
 
         // Beside the station, inside the map; hidden while the station is off it.

@@ -13,6 +13,10 @@
 // until the next one. When its packet was for another station (a message, an
 // ack) that one is edged in red, with a red arrow to it. A plate top left
 // names the last one heard; a click on it goes to the station.
+//
+// A station that names a voice frequency in its packets (VoiceChannel) has
+// it beside its callsign, on the radio display's green, and a green corner on
+// its picture: its card can tune the radio there.
 
 using System;
 using System.Collections.Generic;
@@ -34,6 +38,7 @@ namespace OpenGD77Companion
         public Tone Tone;
         public bool Old;    // not heard for a while: drawn grey
         public bool Me;     // this station
+        public string Frequency;   // the voice frequency it names, "145.310"; null for none
     }
 
     internal sealed class MapView : Control
@@ -293,7 +298,7 @@ namespace OpenGD77Companion
             int chip = Theme.S(26);
             int labelHigh = Theme.SmallBold.Height + Theme.S(4);
             int left = at.X - chip / 2;
-            int right = at.X + chip / 2 + Theme.S(3) + LabelWidth(call);
+            int right = at.X + chip / 2 + Theme.S(3) + LabelWidth(FindMark(call) ?? new MapMark { Call = call });
             int high = Math.Max(chip, labelHigh);
             area = new Rectangle(left, at.Y - high / 2, right - left, high);
             return true;
@@ -546,15 +551,21 @@ namespace OpenGD77Companion
             }
         }
 
-        private int LabelWidth(string call)
+        // The callsign's part of the label, and the frequency's after it.
+        private int TextWidth(string text)
         {
             int width;
-            if (!labelWidths.TryGetValue(call, out width))
+            if (!labelWidths.TryGetValue(text, out width))
             {
-                width = Theme.Measure(call, Theme.SmallBold).Width + Theme.S(10);
-                labelWidths[call] = width;
+                width = Theme.Measure(text, Theme.SmallBold).Width + Theme.S(10);
+                labelWidths[text] = width;
             }
             return width;
+        }
+
+        private int LabelWidth(MapMark m)
+        {
+            return TextWidth(m.Call) + ((m.Frequency != null) ? TextWidth(m.Frequency) - Theme.EdgeWidth : 0);
         }
 
         private void DrawMarks(Graphics g)
@@ -581,7 +592,7 @@ namespace OpenGD77Companion
             var taken = new List<Rectangle>();
             foreach (Placed p in order)
             {
-                var label = new Rectangle((int)(p.Chip.Right + Theme.S(3)), (int)(p.At.Y - labelHigh / 2f), LabelWidth(p.Mark.Call), labelHigh);
+                var label = new Rectangle((int)(p.Chip.Right + Theme.S(3)), (int)(p.At.Y - labelHigh / 2f), LabelWidth(p.Mark), labelHigh);
                 if (!taken.Exists(t => t.IntersectsWith(label)))
                 {
                     p.Label = label;
@@ -730,6 +741,14 @@ namespace OpenGD77Companion
                     Theme.FillRound(g, picked ? Theme.BlueInk : Theme.Red, ring, Theme.Corner + Theme.S(2));
                 }
                 Icons.DrawChip(g, m.Picture, m.Old ? Tone.Grey : m.Tone, p.Chip);
+                if (m.Frequency != null)
+                {
+                    // A corner of the radio display's green: the radio can be tuned to it.
+                    float d = Theme.S(10f);
+                    var dot = new RectangleF(p.Chip.Right - d * 0.7f, p.Chip.Top - d * 0.3f, d, d);
+                    Theme.FillRound(g, Theme.Lit, dot, Theme.S(2));
+                    Theme.StrokeRound(g, Theme.LitDark, dot, Theme.S(2), Theme.S(1.5f));
+                }
                 if (forIt && !picked)
                 {
                     Theme.StrokeRound(g, Theme.Red, RectangleF.Inflate(ring, Theme.S(1), Theme.S(1)), Theme.Corner + Theme.S(3), Theme.S(2.5f));
@@ -772,9 +791,20 @@ namespace OpenGD77Companion
                 edge = (m.Call == pointed) ? Theme.Text : Theme.LineStrong;
                 ink = m.Old ? Theme.TextMuted : Theme.Text;
             }
-            Theme.FillRound(g, back, p.Label, Theme.Corner);
-            Theme.StrokeRound(g, edge, p.Label, Theme.Corner, edgeWide);
-            Theme.DrawCentre(g, m.Call, Theme.SmallBold, p.Label, ink);
+            Rectangle name = p.Label;
+            if (m.Frequency != null)
+            {
+                // The frequency after the callsign, as the radio's display would show it.
+                int part = TextWidth(m.Frequency);
+                var tab = new Rectangle(p.Label.Right - part, p.Label.Y, part, p.Label.Height);
+                name = new Rectangle(p.Label.X, p.Label.Y, p.Label.Width - part + Theme.EdgeWidth, p.Label.Height);
+                Theme.FillRound(g, Theme.Lit, tab, Theme.Corner);
+                Theme.StrokeRound(g, Theme.LitDark, tab, Theme.Corner, Theme.EdgeWidth);
+                Theme.DrawCentre(g, m.Frequency, Theme.SmallBold, tab, Theme.LitDark);
+            }
+            Theme.FillRound(g, back, name, Theme.Corner);
+            Theme.StrokeRound(g, edge, name, Theme.Corner, edgeWide);
+            Theme.DrawCentre(g, m.Call, Theme.SmallBold, name, ink);
         }
 
         // A bar a round number of miles or feet long (km or m), bottom left.
@@ -1182,6 +1212,8 @@ namespace OpenGD77Companion
 
         public readonly FlatButton MessageKey;
         public readonly FlatButton DetailsKey;
+        public readonly FlatButton QrzKey;
+        public readonly FlatButton TuneKey;
         public readonly FlatButton CloseKey;
 
         private string call = "";
@@ -1193,6 +1225,8 @@ namespace OpenGD77Companion
         private double bearing = double.NaN;
         private string comment = "";
         private string heardOn = "";
+        private string voice = "";
+        private bool qrzShown;
 
         public MapCard()
         {
@@ -1206,19 +1240,45 @@ namespace OpenGD77Companion
             MessageKey.FitWidth();
             DetailsKey = new FlatButton { Text = "Details", Icon = Glyph.Stack, Compact = true, Height = key };
             DetailsKey.FitWidth();
+            QrzKey = new FlatButton { Text = "QRZ", Compact = true, Height = key, AccessibleName = "Look up on qrz.com" };
+            QrzKey.FitWidth();
+            TuneKey = new FlatButton { Text = "Tune radio", Icon = Glyph.Radio, Compact = true, Height = key, Visible = false };
+            TuneKey.FitWidth();
             Controls.Add(CloseKey);
             Controls.Add(MessageKey);
             Controls.Add(DetailsKey);
+            Controls.Add(QrzKey);
+            Controls.Add(TuneKey);
             MessageKey.TabIndex = 0;
             DetailsKey.TabIndex = 1;
-            CloseKey.TabIndex = 2;
+            QrzKey.TabIndex = 2;
+            TuneKey.TabIndex = 3;
+            CloseKey.TabIndex = 4;
         }
 
         private int Pad { get { return Theme.S(10); } }
         private int HeadHigh { get { return Theme.S(40); } }
 
-        public void Fill(string station, Glyph glyph, Tone glyphTone, string what, string heardAgo, string far, double way, string said, string where)
+        // talkOn: the voice frequency it names, as VoiceChannel.Text says it;
+        // "" for none, and then no Tune radio key. lookUp: a callsign qrz.com
+        // can look up (not an object's name), for the QRZ key.
+        public void Fill(string station, Glyph glyph, Tone glyphTone, string what, string heardAgo, string far, double way, string said, string where, string talkOn, bool lookUp)
         {
+            voice = talkOn ?? "";
+            TuneKey.Visible = voice.Length > 0;
+            QrzKey.Visible = lookUp;
+            // Wide enough for the keys in one row (Tune radio makes four).
+            int keys = MessageKey.Width + Theme.S(6) + DetailsKey.Width;
+            if (lookUp)
+            {
+                keys += Theme.S(6) + QrzKey.Width;
+            }
+            if (voice.Length > 0)
+            {
+                keys += Theme.S(6) + TuneKey.Width;
+            }
+            Width = Math.Max(Theme.S(330), Pad * 2 + keys);
+            qrzShown = lookUp;
             call = station ?? "";
             picture = glyph;
             tone = glyphTone;
@@ -1249,12 +1309,28 @@ namespace OpenGD77Companion
             {
                 y += Theme.Small.Height + Theme.S(4);
             }
+            if (voice.Length > 0)
+            {
+                y += VoiceHigh + Theme.S(4);
+            }
             y += Theme.S(6);
             int key = MessageKey.Height;
             MessageKey.Location = new Point(Pad, y);
             DetailsKey.Location = new Point(MessageKey.Right + Theme.S(6), y);
+            QrzKey.Location = new Point(DetailsKey.Right + Theme.S(6), y);
+            TuneKey.Location = new Point((qrzShown ? QrzKey.Right : DetailsKey.Right) + Theme.S(6), y);
             CloseKey.Location = new Point(Width - Theme.S(6) - CloseKey.Width, (HeadHigh - CloseKey.Height) / 2);
             return y + key + Pad;
+        }
+
+        // The plate saying what Tune radio sets: two lines when it needs them.
+        private int VoiceHigh
+        {
+            get
+            {
+                int most = Theme.SmallBold.Height * 2;
+                return Math.Min(most, Theme.MeasureWrapped("Talk on " + voice, Theme.SmallBold, Width - Pad * 2 - Theme.S(16))) + Theme.S(8);
+            }
         }
 
         private int CommentHigh()
@@ -1305,6 +1381,16 @@ namespace OpenGD77Companion
             if (heardOn.Length > 0)
             {
                 Theme.Draw(g, heardOn, Theme.Small, new Rectangle(Pad, y, Width - Pad * 2, Theme.Small.Height + Theme.S(2)), Theme.TextSoft);
+                y += Theme.Small.Height + Theme.S(4);
+            }
+            if (voice.Length > 0)
+            {
+                // What Tune radio sets, on the display's green.
+                var plate = new Rectangle(Pad, y, Width - Pad * 2, VoiceHigh);
+                Theme.FillRound(g, Theme.Lit, plate, Theme.Corner);
+                Theme.StrokeRound(g, Theme.LitEdge, plate, Theme.Corner, Theme.EdgeWidth);
+                Theme.Draw(g, "Talk on " + voice, Theme.SmallBold, Rectangle.Inflate(plate, -Theme.S(8), -Theme.S(4)), Theme.LitDark,
+                           TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
             }
 
             using (var pen = new Pen(Theme.LineStrong, edge))

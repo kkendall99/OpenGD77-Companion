@@ -147,6 +147,7 @@ namespace OpenGD77Companion.Core
         public int Channel { get; private set; }       // the channel's number in the codeplug, 1 to 1024
         public int ChannelShown { get; private set; }  // its number as the radio's screen gives it (Ch:): its place in the zone, or in All Channels the codeplug's; 0 when the radio does not say
         public int Slot { get; private set; }          // the DMR time slot, 1 or 2; 0 on FM and when the radio does not say
+        public int ColourCode { get; private set; } = -1; // the DMR colour code, 0 to 15; -1 on FM and when the radio does not say
         public string ChannelName { get; private set; } = "";
         public int Squelch { get; private set; }       // 1 (open) to 21 (100%) on FM; 0 on DMR and when the radio does not say
         public int Sound { get; private set; } = -1;   // 1 while the radio sends what it plays to the PC, 0 while it does not; -1 when it does not say
@@ -180,6 +181,18 @@ namespace OpenGD77Companion.Core
         // Firmware that says which channels its scan leaves out (skip in
         // CHANNEL), and sets that for the PC (SKIP): the Scan-skip box.
         public bool KnowsSkip { get { return Version >= 8; } }
+
+        // Firmware whose TUNE also sets the frequency to transmit on and the
+        // tones: a repeater named in a station's packets, set up whole.
+        public bool KnowsRepeater { get { return Version >= 9; } }
+
+        // Firmware that writes this station's SSID to its APRS settings for
+        // the PC (Connection.Ssid).
+        public bool KnowsSsid { get { return Version >= 9; } }
+
+        // Firmware that adds a zone or a channel to its codeplug for the PC
+        // (NEWZONE, NEWCH), and lists its TG lists (TGLISTS): the New key.
+        public bool KnowsNew { get { return Version >= 10; } }
 
         public bool SendsSound { get { return Sound == 1; } }
 
@@ -240,6 +253,8 @@ namespace OpenGD77Companion.Core
             s.Squelch = (squelch >= RadioSettings.SquelchMin && squelch <= RadioSettings.SquelchMax) ? (int)squelch : 0;
             long slot = Number(fields, "ts");
             s.Slot = (slot == 1 || slot == 2) ? (int)slot : 0;
+            long cc;
+            s.ColourCode = (fields.ContainsKey("cc") && long.TryParse(Field(fields, "cc"), NumberStyles.None, CultureInfo.InvariantCulture, out cc) && cc <= 15) ? (int)cc : -1;
             s.Sound = fields.ContainsKey("au") ? ((Field(fields, "au") == "1") ? 1 : 0) : -1;
             int zone;
             if (fields.ContainsKey("zone") && int.TryParse(Field(fields, "zone"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out zone))
@@ -632,6 +647,28 @@ namespace OpenGD77Companion.Core
         }
     }
 
+    // One of the radio's TG lists, for a new DMR channel: TGLIST n=2 name=BM Arizona
+    public sealed class RadioTgList
+    {
+        public int Number { get; private set; }
+        public string Name { get; private set; } = "";
+
+        public static RadioTgList Parse(string text)
+        {
+            if (text == null || !text.StartsWith("TGLIST ", StringComparison.Ordinal))
+            {
+                return null;
+            }
+            string name;
+            var f = RadioStatus.Fields(text, out name);
+            if (!f.ContainsKey("n"))
+            {
+                return null;
+            }
+            return new RadioTgList { Number = (int)RadioStatus.Number(f, "n"), Name = name ?? "" };
+        }
+    }
+
     // One channel of a zone, in the order the knob steps through them:
     // CHANNEL zone=0 n=1 ch=17 rx=144390000 tx=144390000 mode=FM bw=25 aprs=1 rxonly=0 skip=0 name=APRS
     public sealed class RadioChannel
@@ -647,6 +684,19 @@ namespace OpenGD77Companion.Core
         public bool RxOnly { get; private set; }
         public bool Skip { get; set; }             // the radio's scan leaves it out (link version 8); set by the window when it changes it
         public string Name { get; private set; } = "";
+
+        // What the window that edits it starts from (link version 10, the
+        // firmware that has EDITCH): on FM the tones as TUNE says them ("0"
+        // none, "1000" for 100.0 Hz, "D023", "D023I"); on DMR the colour
+        // code, the time slot, the talk group of its contact (0: none) and
+        // its TG list (0: none).
+        public bool HasDetails { get; private set; }
+        public string RxTone { get; private set; } = "0";
+        public string TxTone { get; private set; } = "0";
+        public int ColourCode { get; private set; } = 1;
+        public int Slot { get; private set; } = 1;
+        public int TalkGroup { get; private set; }
+        public int TgList { get; private set; }
 
         public string RxText { get { return (RxHz / 1000000.0).ToString("0.0000", CultureInfo.InvariantCulture); } }
 
@@ -719,6 +769,13 @@ namespace OpenGD77Companion.Core
                 RxOnly = RadioStatus.Field(f, "rxonly") == "1",
                 Skip = RadioStatus.Field(f, "skip") == "1",
                 Name = name ?? "",
+                HasDetails = f.ContainsKey("rxtone") || f.ContainsKey("cc"),
+                RxTone = f.ContainsKey("rxtone") ? RadioStatus.Field(f, "rxtone") : "0",
+                TxTone = f.ContainsKey("txtone") ? RadioStatus.Field(f, "txtone") : "0",
+                ColourCode = f.ContainsKey("cc") ? (int)RadioStatus.Number(f, "cc") : 1,
+                Slot = (RadioStatus.Field(f, "ts") == "2") ? 2 : 1,
+                TalkGroup = (int)RadioStatus.Number(f, "tg"),
+                TgList = (int)RadioStatus.Number(f, "list"),
             };
         }
     }

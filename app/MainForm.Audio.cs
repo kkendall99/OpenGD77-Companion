@@ -20,9 +20,13 @@
 // The filter: All, DMR, VHF and UHF (recordings made on the VFO, in DMR or
 // in FM on that band), then the radio's saved channels (its All Channels
 // zone, read when it connects), then any other channel a recording names.
-// Each time the page is opened it goes to where the radio is: the channel it
-// is on, or DMR, VHF or UHF on its VFO; All while it scans. Back, Forward and
-// the playing on to the next keep to the recordings the filter shows.
+// It follows the radio, whichever page is open: each time the radio goes to
+// another channel (or DMR, VHF or UHF on its VFO), and each time its scan
+// stops on a station that breaks the squelch, the filter goes there. While
+// the scan moves on it stays on the last station heard. A choice made by hand
+// stays until the radio goes somewhere else; while a recording plays the
+// filter waits for it to end. Back, Forward and the playing on to the next
+// keep to the recordings the filter shows.
 
 using System;
 using System.Collections.Generic;
@@ -81,6 +85,10 @@ namespace OpenGD77Companion
         private List<string> savedChannelNames = new List<string>();   // the radio's All Channels as last listed; kept when it goes
         private List<string> filterChannels = new List<string>();      // the channels in the filter's menu, after the four fixed
         private bool filterChoicesSet;
+        private string filterRadioPlace;      // where the radio was at the last look: "" while its scan moves, null not known
+        private bool filterWanted;      // the radio has gone somewhere the filter has not yet followed
+        private RecordingFilterKind wantedKind;
+        private string wantedChannel = "";
         private readonly Dictionary<string, int> recordingsOfChannel = new Dictionary<string, int>(StringComparer.Ordinal);
         private readonly int[] recordingsOfKind = new int[FixedFilterText.Length];
 
@@ -599,37 +607,59 @@ namespace OpenGD77Companion
             RefreshRecordingsNow();
         }
 
-        // The page has been opened: the filter goes to where the radio is.
-        // True when it changed. Not connected, it stays as it was.
-        private bool PointFilterAtRadio()
+        // At each word from the radio: when it has gone to another channel, or
+        // its scan has stopped on a station, the filter follows. While its
+        // scan moves on, nothing changes. While a recording plays the filter
+        // waits, and follows when it ends.
+        private void FollowRadio(LinkSnapshot s, bool connected)
         {
-            RadioStatus radio = ConnectedRadio();
-            if (radio == null || recordingFilter == null)
+            if (recordingFilter == null)
             {
-                return false;
+                return;
             }
+            string place = null;
             RecordingFilterKind kind = RecordingFilterKind.All;
             string name = "";
-            if (ScanMoving())
+            if (connected)
             {
-                // On its way through the channels: none of them in particular.
+                RadioStatus radio = s.Radio;
+                if (s.Meter != null && s.Meter.Scan == 1)
+                {
+                    place = ""; // on its way through the channels: none of them in particular
+                }
+                else if (radio.IsVfo || RecordingFilter.IsVfo(radio.ChannelName))
+                {
+                    kind = RecordingFilter.ForVfo(radio.Mode == "DMR", radio.FrequencyHz);
+                }
+                else if (radio.ChannelName.Length > 0)
+                {
+                    kind = RecordingFilterKind.Channel;
+                    name = radio.ChannelName;
+                }
+                if (place == null && (kind != RecordingFilterKind.All))
+                {
+                    place = (int)kind + "/" + name;
+                }
             }
-            else if (radio.IsVfo || RecordingFilter.IsVfo(radio.ChannelName))
+            if (!string.IsNullOrEmpty(place) && place != filterRadioPlace)
             {
-                kind = RecordingFilter.ForVfo(radio.Mode == "DMR", radio.FrequencyHz);
+                filterWanted = true;
+                wantedKind = kind;
+                wantedChannel = name;
             }
-            else if (radio.ChannelName.Length > 0)
+            filterRadioPlace = place;
+            if (!filterWanted || s == null || s.ClipPlaying)
             {
-                kind = RecordingFilterKind.Channel;
-                name = radio.ChannelName;
+                return;
             }
-            if (kind == filterKind && name == filterChannel)
+            filterWanted = false;
+            if (wantedKind == filterKind && wantedChannel == filterChannel)
             {
-                return false;
+                return;
             }
-            filterKind = kind;
-            filterChannel = name;
-            return true;
+            filterKind = wantedKind;
+            filterChannel = wantedChannel;
+            RefreshRecordings();
         }
 
         // The radio has listed its All Channels zone.
@@ -1046,6 +1076,7 @@ namespace OpenGD77Companion
                 playingKey = key;
                 recordingsView.Invalidate(); // the row playing is lit
             }
+            FollowRadio(s, connected);
             if (currentPage == audioPage)
             {
                 ShowDeck();
@@ -1088,6 +1119,8 @@ namespace OpenGD77Companion
                 v.Hz = s.RecordingHz;
                 v.Mode = s.Radio.ModeText;
                 v.LengthMs = s.RecordingMs;
+                v.LevelDb = s.RecordingLevelDb;
+                v.PeakDb = s.RecordingPeakDb;
                 v.When = DeckTime(DateTime.UtcNow.AddMilliseconds(-s.RecordingMs));
             }
             else if (picked != null)

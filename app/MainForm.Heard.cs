@@ -32,23 +32,30 @@ namespace OpenGD77Companion
         {
             heardPage = NewPage();
 
-            // Above the list: the search box, how many there are, the save button.
+            // Above the list: the search box, how many there are; at the right
+            // how the last beacon went, Send Beacon, the save button.
             var top = new Panel { Dock = DockStyle.Top, Height = S(52), BackColor = Theme.Page };
+            heardTop = top;
             heardSearch = new InputBox { Icon = Glyph.Search, Cue = "Search the stations", Width = S(300), EscapeClears = true };
             heardSearch.Box.TextChanged += (s, e) => RefreshHeardNow();
             heardCount = Words.Line("", Theme.Small, Theme.TextSoft);
-            var save = new FlatButton { Text = "Save as CSV...", Icon = Glyph.Download };
-            save.FitWidth();
-            save.Click += (s, e) => SaveHeardCsv();
-            top.Resize += (s, e) =>
-            {
-                heardSearch.Location = new System.Drawing.Point(0, 0);
-                save.Location = new System.Drawing.Point(top.Width - save.Width, 0);
-                heardCount.SetBounds(heardSearch.Right + S(16), 0, Math.Max(0, save.Left - heardSearch.Right - S(32)), S(40));
-            };
+            beaconLine = Words.Line("", Theme.Small, Theme.TextSoft);
+            beaconLine.AlignRight = true;
+            beaconNextLine = Words.Line("", Theme.Small, Theme.TextSoft);
+            beaconNextLine.AlignRight = true;
+            beaconKey = new FlatButton { Text = "Send Beacon", Icon = Glyph.Pin };
+            beaconKey.FitWidth();
+            beaconKey.Click += (s, e) => OpenBeacon();
+            heardSave = new FlatButton { Text = "Save as CSV...", Icon = Glyph.Download };
+            heardSave.FitWidth();
+            heardSave.Click += (s, e) => SaveHeardCsv();
+            top.Resize += (s, e) => ArrangeHeardTop();
             top.Controls.Add(heardSearch);
             top.Controls.Add(heardCount);
-            top.Controls.Add(save);
+            top.Controls.Add(beaconLine);
+            top.Controls.Add(beaconNextLine);
+            top.Controls.Add(beaconKey);
+            top.Controls.Add(heardSave);
 
             Card card = FillCard();
             heard = new DataList
@@ -108,6 +115,41 @@ namespace OpenGD77Companion
             TabOrder(top, card);
             pageFocus[heardPage] = heard;
             return heardPage;
+        }
+
+        private Panel heardTop;
+        private FlatButton heardSave;
+
+        private void ArrangeHeardTop()
+        {
+            if (heardTop == null)
+            {
+                return;
+            }
+            heardSearch.Location = new System.Drawing.Point(0, 0);
+            heardSave.Location = new System.Drawing.Point(heardTop.Width - heardSave.Width, 0);
+            beaconKey.Location = new System.Drawing.Point(heardSave.Left - S(10) - beaconKey.Width, 0);
+            int countLeft = heardSearch.Right + S(16);
+            // How the last beacon went; under it, while they are timed, when the next goes.
+            int line = Math.Max(Measured(beaconLine), Measured(beaconNextLine));
+            line = Math.Min(line, Math.Max(0, beaconKey.Left - S(16) - countLeft - S(110)));   // the count keeps some room
+            int lineLeft = beaconKey.Left - S(16) - line;
+            if (beaconNextLine.Text.Length == 0)
+            {
+                beaconLine.SetBounds(lineLeft, 0, line, S(40));
+                beaconNextLine.SetBounds(lineLeft, S(40), line, 0);
+            }
+            else
+            {
+                beaconLine.SetBounds(lineLeft, 0, line, S(21));
+                beaconNextLine.SetBounds(lineLeft, S(19), line, S(21));
+            }
+            heardCount.SetBounds(countLeft, 0, Math.Max(0, lineLeft - countLeft - S(16)), S(40));
+        }
+
+        private int Measured(TextLabel label)
+        {
+            return (label.Text.Length == 0) ? 0 : Theme.Measure(label.Text, label.Font).Width + S(4);
         }
 
         // One cell of the list: the station with its picture, the kind of

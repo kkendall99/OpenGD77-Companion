@@ -48,6 +48,8 @@ namespace OpenGD77Companion
         public string RecordingChannel;
         public long RecordingHz;
         public int RecordingMs;
+        public double RecordingLevelDb = SoundRecorder.MeterFloorDb;   // the deck's meter while recording: SoundRecorder.LevelDb
+        public double RecordingPeakDb = SoundRecorder.MeterFloorDb;
         public string ClipKey;        // the file of the recording playing or paused; null when none
         public bool ClipPlaying;
         public int ClipPositionMs;
@@ -85,6 +87,7 @@ namespace OpenGD77Companion
         public event Action<Ax25Frame, string> SendFinished;
         public event Action<List<RadioZone>> ZonesListed;
         public event Action<int, List<RadioChannel>> ChannelsListed;
+        public event Action<List<RadioTgList>> TgListsListed;
         public event Action<int, int, string> SelectFinished;
         public event Action<string, string> ScanFinished;
         public event Action<string, string, string> SetFinished;
@@ -146,6 +149,7 @@ namespace OpenGD77Companion
             link.SendFinished += (frame, result) => Post(() => SendFinished?.Invoke(frame, result));
             link.ZonesListed += zones => Post(() => ZonesListed?.Invoke(zones));
             link.ChannelsListed += (zone, list) => Post(() => ChannelsListed?.Invoke(zone, list));
+            link.TgListsListed += list => Post(() => TgListsListed?.Invoke(list));
             link.SelectFinished += (zone, channel, result) => Post(() => SelectFinished?.Invoke(zone, channel, result));
             link.ScanFinished += (what, result) => Post(() => ScanFinished?.Invoke(what, result));
             link.SetFinished += (what, value, result) => Post(() => SetFinished?.Invoke(what, value, result));
@@ -203,6 +207,53 @@ namespace OpenGD77Companion
                 if (!link.RequestChannels(zone))
                 {
                     Post(() => ChannelsListed?.Invoke(zone, null));
+                }
+            });
+        }
+
+        public void RequestTgLists()
+        {
+            commands.Enqueue(() =>
+            {
+                if (!link.RequestTgLists())
+                {
+                    Post(() => TgListsListed?.Invoke(null));
+                }
+            });
+        }
+
+        // A zone or a channel added to the radio's codeplug (the New key):
+        // SetFinished answers, with Connection.SetNewZone or SetNewChannel and
+        // the name.
+        public void NewZone(string name)
+        {
+            commands.Enqueue(() =>
+            {
+                if (!link.NewZone(name))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetNewZone, name, "link lost"));
+                }
+            });
+        }
+
+        public void AddChannel(NewChannel channel)
+        {
+            commands.Enqueue(() =>
+            {
+                if (!link.AddChannel(channel))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetNewChannel, channel.Name, "link lost"));
+                }
+            });
+        }
+
+        public void EditChannel(NewChannel channel)
+        {
+            commands.Enqueue(() =>
+            {
+                if (!link.EditChannel(channel))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetEditChannel, channel.Name, "link lost"));
                 }
             });
         }
@@ -279,6 +330,28 @@ namespace OpenGD77Companion
             });
         }
 
+        public void ColourCode(int cc)
+        {
+            commands.Enqueue(() =>
+            {
+                if (!link.ColourCode(cc))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetColourCode, cc.ToString(CultureInfo.InvariantCulture), "link lost"));
+                }
+            });
+        }
+
+        public void Ssid(int ssid)
+        {
+            commands.Enqueue(() =>
+            {
+                if (!link.Ssid(ssid))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetSsid, ssid.ToString(CultureInfo.InvariantCulture), "link lost"));
+                }
+            });
+        }
+
         public void Skip(int channel, bool skip)
         {
             commands.Enqueue(() =>
@@ -297,6 +370,17 @@ namespace OpenGD77Companion
                 if (!link.Tune(hz, mode, squelch))
                 {
                     Post(() => SetFinished?.Invoke(Connection.SetTune, hz.ToString(CultureInfo.InvariantCulture), "link lost"));
+                }
+            });
+        }
+
+        public void TuneTo(VoiceChannel v)
+        {
+            commands.Enqueue(() =>
+            {
+                if (!link.TuneTo(v))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetTune, v.RxHz.ToString(CultureInfo.InvariantCulture), "link lost"));
                 }
             });
         }
@@ -429,6 +513,8 @@ namespace OpenGD77Companion
                 RecordingChannel = recorder.Channel,
                 RecordingHz = recorder.FrequencyHz,
                 RecordingMs = recorder.Ms,
+                RecordingLevelDb = recorder.LevelDb,
+                RecordingPeakDb = recorder.PeakDb,
                 ClipKey = clip.Key,
                 ClipPlaying = clip.Playing,
                 ClipPositionMs = clip.PositionMs,

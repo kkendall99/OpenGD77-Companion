@@ -59,10 +59,15 @@ namespace OpenGD77Companion
         private static readonly Color SilverBottom = Color.FromArgb(0xB6, 0xBA, 0xB6);
         internal static readonly Color SilverLit = Color.FromArgb(0xD0, 0xD3, 0xCF);
         internal static readonly Color SilverInk = Color.FromArgb(0x12, 0x13, 0x15);
-        private static readonly Color PlateTop = Color.FromArgb(0x10, 0x1B, 0x2C);
-        private static readonly Color PlateBottom = Color.FromArgb(0x08, 0x10, 0x1C);
-        private static readonly Color PlateEdge = Color.FromArgb(0x2B, 0x40, 0x61);
-        private static readonly Color Rim = Color.FromArgb(0x03, 0x07, 0x0D);
+        // The panel the glass, keys and knob are set in (RadioKey.cs and
+        // VolumeKnob.cs take these too): a grey lighter than the band it sits
+        // in, so that it stands out from it, with the band's own slight
+        // coolness and no more, edged as the band ends. It was navy until the
+        // user asked for grey.
+        internal static readonly Color PlateTop = Color.FromArgb(0x4D, 0x53, 0x59);
+        internal static readonly Color PlateBottom = Color.FromArgb(0x45, 0x4B, 0x51);
+        private static readonly Color PlateEdge = Theme.InkEdge;
+        internal static readonly Color Rim = Color.FromArgb(0x13, 0x15, 0x18);
         internal static readonly Color GreenOn = Color.FromArgb(0x3D, 0xF0, 0x9A);
         internal static readonly Color GreenOff = Color.FromArgb(0x16, 0x3A, 0x2C);
         internal static readonly Color RedOn = Color.FromArgb(0xFF, 0x4B, 0x52);
@@ -307,16 +312,18 @@ namespace OpenGD77Companion
 
         // ------------------------------------------------------------------
         // The flags that are clicked: the power, the mode and, on DMR, the
-        // time slot
+        // time slot and the colour code
 
         public const int FlagNone = 0;
         public const int FlagPower = 1;
         public const int FlagMode = 2;
         public const int FlagSlot = 3;
+        public const int FlagColour = 4;
 
         private Rectangle powerFlag;   // where each was last drawn, in the band; empty when it was not
         private Rectangle modeFlag;
         private Rectangle slotFlag;
+        private Rectangle colourFlag;
 
         // The flag under the pointer, drawn darker, and whether the mouse's
         // button is down on it. The band sets them and draws again.
@@ -340,6 +347,10 @@ namespace OpenGD77Companion
             {
                 return FlagSlot;
             }
+            if (!colourFlag.IsEmpty && Rectangle.Inflate(colourFlag, dx, dy).Contains(p))
+            {
+                return FlagColour;
+            }
             return FlagNone;
         }
 
@@ -351,7 +362,8 @@ namespace OpenGD77Companion
         private static readonly string[] PowerWords = { "100mW", "250mW", "500mW", "750mW", "+W-", "SCAN" };
         private static readonly string[] ModeWords = { "FM", "FMN", "DMR" };
         private static readonly string[] SlotWords = { "TS1", "TS2" };
-        private static int powerFlagWidth, modeFlagWidth, slotFlagWidth;
+        private static readonly string[] ColourWords = { "CC0", "CC8", "CC10", "CC15" };
+        private static int powerFlagWidth, modeFlagWidth, slotFlagWidth, colourFlagWidth;
 
         private static int FlagWidth(int which)
         {
@@ -360,8 +372,9 @@ namespace OpenGD77Companion
                 powerFlagWidth = WidestWord(PowerWords) + Theme.S(5) * 2;
                 modeFlagWidth = WidestWord(ModeWords) + Theme.S(5) * 2;
                 slotFlagWidth = WidestWord(SlotWords) + Theme.S(5) * 2;
+                colourFlagWidth = WidestWord(ColourWords) + Theme.S(5) * 2;
             }
-            return (which == FlagPower) ? powerFlagWidth : (which == FlagSlot) ? slotFlagWidth : modeFlagWidth;
+            return (which == FlagPower) ? powerFlagWidth : (which == FlagSlot) ? slotFlagWidth : (which == FlagColour) ? colourFlagWidth : modeFlagWidth;
         }
 
         private static int WidestWord(string[] words)
@@ -438,8 +451,8 @@ namespace OpenGD77Companion
         public Size Natural(bool compact)
         {
             // The glass holds a channel's number to 999 and a name of sixteen
-            // characters beside the three flags DMR has.
-            int flags = FlagWidth(FlagPower) + FlagWidth(FlagSlot) + FlagWidth(FlagMode) + Theme.S(4) * 3;
+            // characters beside the four flags DMR has.
+            int flags = FlagWidth(FlagPower) + FlagWidth(FlagSlot) + FlagWidth(FlagColour) + FlagWidth(FlagMode) + Theme.S(4) * 4;
             int glass = Theme.S(9) * 2 + ChannelNumberWidth(3, compact) + NameWidth(16, compact) + Theme.S(6) + Math.Max(Theme.S(82), flags);
             return new Size(Theme.S(13) + LampsWidth + Theme.S(12) + glass + RightOfGlass(compact), PanelHeight(compact));
         }
@@ -463,6 +476,7 @@ namespace OpenGD77Companion
             powerFlag = Rectangle.Empty;
             modeFlag = Rectangle.Empty;
             slotFlag = Rectangle.Empty;
+            colourFlag = Rectangle.Empty;
             Array.Clear(figureBoxes, 0, figureBoxes.Length);
             try
             {
@@ -484,17 +498,23 @@ namespace OpenGD77Companion
         }
 
         // The panel the lights and the glass are set in: a little darker than
-        // the band, with an edge that catches the light.
+        // the band, its corners rounded inside a hard dark edge as the page's
+        // panels and keys are, with a line of light under its upper edge.
         internal static void PaintPlate(Graphics g, Rectangle box)
         {
             Theme.Smooth(g);
-            float radius = Theme.S(11f);
+            float radius = Theme.PanelCorner;
+            float w = Math.Max(1f, Theme.S(1f));
             using (var fill = new LinearGradientBrush(new Rectangle(box.X, box.Y - 1, box.Width, box.Height + 2), PlateTop, PlateBottom, 90f))
             using (GraphicsPath path = Theme.RoundPath(box, radius))
             {
                 g.FillPath(fill, path);
             }
-            Theme.StrokeRound(g, PlateEdge, box, radius, Math.Max(1f, Theme.S(1f)));
+            using (var light = new SolidBrush(Color.FromArgb(34, Color.White)))
+            {
+                g.FillRectangle(light, box.X + w + radius, box.Y + w, box.Width - (w + radius) * 2f, w);
+            }
+            Theme.StrokeRound(g, PlateEdge, box, radius, w);
         }
 
         private void PaintLamps(Graphics g, int x, Rectangle box)
@@ -541,6 +561,13 @@ namespace OpenGD77Companion
         // glow around it.
         internal static void PaintLamp(Graphics g, float cx, float cy, float r, bool on, Color lit, Color unlit, string word)
         {
+            PaintLamp(g, cx, cy, r, on, lit, unlit, word, Rim, Theme.OnInk, Theme.OnInkMuted);
+        }
+
+        // The same light with its own rim and word colours: on the Audio
+        // deck's light panel, a grey rim and dark words.
+        internal static void PaintLamp(Graphics g, float cx, float cy, float r, bool on, Color lit, Color unlit, string word, Color rim, Color wordOn, Color wordOff)
+        {
             Theme.Smooth(g);
             if (on)
             {
@@ -549,7 +576,7 @@ namespace OpenGD77Companion
                     Theme.FillCircle(g, Color.FromArgb(22 + (3 - ring) * 16, lit), cx, cy, r + ring * Theme.S(2.2f));
                 }
             }
-            Theme.FillCircle(g, Rim, cx, cy, r + Theme.S(1.2f));
+            Theme.FillCircle(g, rim, cx, cy, r + Theme.S(1.2f));
             Theme.FillCircle(g, on ? lit : unlit, cx, cy, r);
             if (on)
             {
@@ -563,7 +590,7 @@ namespace OpenGD77Companion
 
             int h = Theme.Caps.Height;
             int left = (int)Math.Round(cx + r + Theme.S(6));
-            Theme.Draw(g, word, Theme.Caps, new Rectangle(left, (int)Math.Round(cy - h / 2f), Theme.Measure(word, Theme.Caps).Width + Theme.S(2), h), on ? Theme.OnInk : Theme.OnInkMuted);
+            Theme.Draw(g, word, Theme.Caps, new Rectangle(left, (int)Math.Round(cy - h / 2f), Theme.Measure(word, Theme.Caps).Width + Theme.S(2), h), on ? wordOn : wordOff);
         }
 
         // The glass: lit evenly from behind, a little shadow under its upper
@@ -573,17 +600,22 @@ namespace OpenGD77Companion
             PaintGlass(g, glass, LitTop, LitBottom, Dark);
         }
 
-        // The Audio page's deck: the same glass in silver.
+        // The Audio page's deck: the same glass in silver, set in the page's
+        // light panel with a grey rim, as the page's boxes are edged.
         internal static void PaintSilverGlass(Graphics g, Rectangle glass)
         {
-            PaintGlass(g, glass, SilverTop, SilverBottom, SilverInk);
+            PaintGlass(g, glass, SilverTop, SilverBottom, SilverInk, Theme.LineStrong, Theme.Corner);
         }
 
         private static void PaintGlass(Graphics g, Rectangle glass, Color top, Color bottom, Color dark)
         {
+            PaintGlass(g, glass, top, bottom, dark, Rim, Theme.Corner);
+        }
+
+        private static void PaintGlass(Graphics g, Rectangle glass, Color top, Color bottom, Color dark, Color rim, float radius)
+        {
             Theme.Smooth(g);
-            float radius = Theme.S(5f);
-            Theme.FillRound(g, Rim, RectangleF.Inflate(glass, Theme.S(1.5f), Theme.S(1.5f)), radius + Theme.S(1.5f));
+            Theme.FillRound(g, rim, RectangleF.Inflate(glass, Theme.S(1.5f), Theme.S(1.5f)), radius + Theme.S(1.5f));
             using (GraphicsPath path = Theme.RoundPath(glass, radius))
             {
                 using (var fill = new LinearGradientBrush(new Rectangle(glass.X, glass.Y - 1, glass.Width, glass.Height + 2), top, bottom, 90f))
@@ -629,8 +661,8 @@ namespace OpenGD77Companion
 
         // The channel's number and name in dots, and at the right the small
         // flags a display has: the mode as the radio's own screen names it
-        // (FM, FMN for a narrow channel, DMR), on DMR the time slot (TS1,
-        // TS2), and the power the radio is set to.
+        // (FM, FMN for a narrow channel, DMR), on DMR the colour code (CC1)
+        // and the time slot (TS1, TS2), and the power the radio is set to.
         // While the radio scans, SCAN stands in the power's place: a scanning
         // radio does not transmit. It blinks while the scan moves, and its
         // off turn is the faint shape a display's unlit flag has.
@@ -640,8 +672,9 @@ namespace OpenGD77Companion
             bool scanning = meter != null && meter.Scanning;
             string power = (meter != null) ? (meter.HasPower ? meter.PowerNumber + meter.PowerUnit : "+W-") : "";
             string slot = (radio.Slot > 0) ? "TS" + radio.Slot.ToString(CultureInfo.InvariantCulture) : "";
-            string[] flags = { scanning ? "SCAN" : power, slot, radio.ModeText, RecordOn ? "REC" : "" };
-            int[] kinds = { FlagPower, FlagSlot, FlagMode, FlagNone };
+            string colour = (radio.ColourCode >= 0 && radio.Slot > 0) ? "CC" + radio.ColourCode.ToString(CultureInfo.InvariantCulture) : "";
+            string[] flags = { scanning ? "SCAN" : power, slot, colour, radio.ModeText, RecordOn ? "REC" : "" };
+            int[] kinds = { FlagPower, FlagSlot, FlagColour, FlagMode, FlagNone };
             int number = radio.ChannelShown;
             int numberWidth = (number > 0) ? ChannelNumberWidth(number.ToString(CultureInfo.InvariantCulture).Length, compact) : 0;
             for (int i = 0; i < flags.Length; i++)
@@ -651,7 +684,7 @@ namespace OpenGD77Companion
                 {
                     continue;
                 }
-                bool rec = i == 3;
+                bool rec = i == 4;
                 bool unlit = i == 0 && scanning && !blinkOn;
                 int width = rec ? RecFlagWidth : Math.Max(FlagWidth(kinds[i]), Theme.Measure(flag, Theme.Caps).Width + Theme.S(5) * 2);
                 int height = Math.Min(row.Height, Theme.Caps.Height + Theme.S(2));
@@ -678,6 +711,10 @@ namespace OpenGD77Companion
                 else if (which == FlagSlot)
                 {
                     slotFlag = box;
+                }
+                else if (which == FlagColour)
+                {
+                    colourFlag = box;
                 }
                 else if (which == FlagPower)
                 {

@@ -200,6 +200,16 @@ namespace OpenGD77Companion.Core
         public const int RelabelMs = 1000;         // the radio moves channel this soon after a recording began: it is the new channel's
         public const int MostLostFrames = 25;      // frames the radio or the cable lost, filled with silence up to this many
 
+        // The level meter on the Audio page's deck, while a recording is made:
+        // how loud the sound is as it comes from the radio, before it is
+        // levelled for the file, in dB below the loudest a sample can be. It
+        // moves as a VU meter does: up at once with each frame's average,
+        // down at MeterFallDbPerSecond; the peak mark stays MeterHoldMs at the
+        // loudest sample, then falls the same way.
+        public const double MeterFloorDb = -48.0;
+        public const double MeterFallDbPerSecond = 30.0;
+        public const int MeterHoldMs = 1000;
+
         private readonly IClock clock;
         private readonly string folder;
         private readonly SoundShaper shaper = new SoundShaper { Volume = SoundShaper.VolumeMax };
@@ -218,6 +228,8 @@ namespace OpenGD77Companion.Core
         private long gapFrameAt;       // when the first frame after it came, and its number
         private int gapNumber;
         private Recording after;       // what came after it, should it be a recording of its own
+        private double meterDb = MeterFloorDb, peakDb = MeterFloorDb;
+        private long meterAt, peakAt;
 
         public SoundRecorder(string folder, IClock clock)
         {
@@ -260,6 +272,45 @@ namespace OpenGD77Companion.Core
         public bool Going { get { return going; } }
 
         public int Ms { get { return (int)((long)count * 1000 / SoundFrame.Rate); } }
+
+        // The meter's level and its peak mark now, MeterFloorDb to 0; the
+        // floor while no recording is being made.
+        public double LevelDb { get { return going ? Fallen(meterDb, clock.NowMs - meterAt) : MeterFloorDb; } }
+
+        public double PeakDb { get { return going ? Fallen(peakDb, clock.NowMs - peakAt - MeterHoldMs) : MeterFloorDb; } }
+
+        private static double Fallen(double db, long ms)
+        {
+            return (ms <= 0) ? db : Math.Max(MeterFloorDb, db - MeterFallDbPerSecond * ms / 1000.0);
+        }
+
+        private static double Db(double value)
+        {
+            return (value <= 0.0) ? MeterFloorDb : Math.Max(MeterFloorDb, Math.Min(0.0, 20.0 * Math.Log10(value / 32768.0)));
+        }
+
+        // A frame's sound, as the radio sent it, onto the meter.
+        private void Measure(SoundFrame frame, long now)
+        {
+            double sum = 0.0;
+            int peak = 0;
+            for (int i = 0; i < SoundFrame.Samples; i++)
+            {
+                int s = MuLaw.Decode(frame.Data[SoundFrame.HeaderSize + i]);
+                sum += (double)s * s;
+                peak = Math.Max(peak, Math.Abs(s));
+            }
+            double level = Db(Math.Sqrt(sum / SoundFrame.Samples));
+            double shown = Fallen(meterDb, now - meterAt);
+            meterDb = Math.Max(shown, level);
+            meterAt = now;
+            double top = Db(peak);
+            if (top >= Fallen(peakDb, now - peakAt - MeterHoldMs))
+            {
+                peakDb = top;
+                peakAt = now;
+            }
+        }
 
         public string Channel { get { return going ? current.Channel : ""; } }
 
@@ -312,6 +363,8 @@ namespace OpenGD77Companion.Core
                 current = new Recording { StartUtc = DateTime.UtcNow };
                 Label(current, frame, radio);
                 shaper.Start();
+                meterDb = peakDb = MeterFloorDb;
+                meterAt = peakAt = now;
             }
             else
             {
@@ -338,6 +391,7 @@ namespace OpenGD77Companion.Core
                 }
             }
 
+            Measure(frame, now);
             shaper.Shape(frame, frameSamples);
             Append(frameSamples, SoundFrame.Samples);
             lastNumber = frame.Number;

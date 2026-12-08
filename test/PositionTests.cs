@@ -28,6 +28,8 @@ namespace OpenGD77Companion.Tests
             OtherKinds();
             BrokenPackets();
             Distances();
+            VoiceFrequencies();
+            Beacons();
         }
 
         // ------------------------------------------------------------------
@@ -341,6 +343,43 @@ namespace OpenGD77Companion.Tests
             Program.Check(thrown == null, tries.Count + " broken packets read without an exception: " + (thrown ?? "none"));
         }
 
+        // The voice frequency a station names (VoiceChannel), as the APRS
+        // frequency spec writes it and as people write it.
+        private static void VoiceFrequencies()
+        {
+            VoiceChannel v = VoiceChannel.Find("145.310MHz C107 -060 Back in Q_%", 144390000);
+            Program.Check(v != null && v.RxHz == 145310000 && v.TxHz == 144710000 && v.TxTone == "1072" && v.RxTone == "1072" && v.Mode == "FM" && !v.ShiftAssumed,
+                  "the spec's repeater: " + (v == null ? "none" : v.Text));
+            Program.Equal("145.310 MHz FM, -600 kHz, tone 107.2 Hz both ways", v == null ? "" : v.Text, "what the card says");
+            v = VoiceChannel.Find("442.440MHz T107 -500 Repeater", 0);
+            Program.Check(v != null && v.TxHz == 437440000 && v.TxTone == "1072" && v.RxTone == "0", "T, 5 MHz down: " + (v == null ? "none" : v.Text));
+            v = VoiceChannel.Find("146.52 MHz Enroute Alabama", 0);
+            Program.Check(v != null && v.RxHz == 146520000 && v.TxHz == 146520000 && v.TxTone == "0", "simplex: " + (v == null ? "none" : v.Text));
+            v = VoiceChannel.Find("146.940MHz T162 R40m Phoenix", 0);
+            Program.Check(v != null && v.TxHz == 146340000 && v.ShiftAssumed && v.TxTone == "1622", "no shift: the band plan's: " + (v == null ? "none" : v.Text));
+            v = VoiceChannel.Find("146.805MHz D023 R25k", 0);
+            Program.Check(v != null && v.TxTone == "D023" && v.RxTone == "0", "DCS: " + (v == null ? "none" : v.Text));
+            v = VoiceChannel.Find("145.50 MHz t077 Simplex", 0);
+            Program.Check(v != null && v.Mode == "FMN" && v.TxTone == "770" && v.TxHz == 145500000, "narrow, 77.0 Hz: " + (v == null ? "none" : v.Text));
+            v = VoiceChannel.Find("147.200MHz Toff -000 forced simplex", 0);
+            Program.Check(v != null && v.TxHz == 147200000 && v.TxTone == "0", "Toff -000: " + (v == null ? "none" : v.Text));
+            v = VoiceChannel.Find("Mobile, monitoring 446.000 and 146.52", 0);
+            Program.Check(v != null && v.RxHz == 446000000, "a frequency in the words, no MHz: " + (v == null ? "none" : v.Text));
+            Program.Check(VoiceChannel.Find("144.390MHz iGate, 145.825 too", 0) == null, "APRS frequencies are not voice ones");
+            Program.Check(VoiceChannel.Find("446.500MHz D-STAR>W7XYZ  B", 0) == null, "a D-STAR repeater is left alone");
+            Program.Check(VoiceChannel.Find("3324.51N/11203.12W, 1450 ft, 12.5 V", 0) == null, "figures that are not a frequency");
+            v = VoiceChannel.Find("DMR RPTR 447.500 -5 CC1 TS1&2 2M RPTR 145.180 -600, PL103.5", 144390000);
+            Program.Check(v != null && v.Dmr && v.RxHz == 447500000 && v.TxHz == 442500000 && v.ColourCode == 1 && v.Slot == 1 && !v.ShiftAssumed,
+                  "a DMR repeater, DMR before the frequency: " + (v == null ? "none" : v.Text));
+            Program.Equal("447.500 MHz DMR, -5 MHz, CC1, TS1", v == null ? "" : v.Text, "what the card says of a DMR repeater");
+            v = VoiceChannel.Find("2M RPTR 145.180 -600, PL103.5", 0);
+            Program.Check(v != null && !v.Dmr && v.TxHz == 144580000 && v.TxTone == "1035", "-600 on 2 m is 600 kHz, PL is a tone: " + (v == null ? "none" : v.Text));
+            v = VoiceChannel.Find("446.075MHz DMR CC 3 TS2", 0);
+            Program.Check(v != null && v.Dmr && v.ColourCode == 3 && v.Slot == 2 && v.TxHz == 446075000, "DMR after the frequency, CC 3: " + (v == null ? "none" : v.Text));
+            v = VoiceChannel.Find("146.520MHz then 147.320MHz T100", 146520000);
+            Program.Check(v != null && v.RxHz == 147320000 && v.TxHz == 147920000 && v.TxTone == "1000", "the one it was heard on passed over: " + (v == null ? "none" : v.Text));
+        }
+
         private static void Distances()
         {
             // Phoenix 33.4484 N 112.0740 W to Flagstaff 35.1983 N 111.6513 W.
@@ -380,6 +419,24 @@ namespace OpenGD77Companion.Tests
         }
 
         // ------------------------------------------------------------------
+
+        // The Send Beacon key's packet (core/Beacon.cs), read back by the decoder.
+        private static void Beacons()
+        {
+            // 33.0581 N: 0.0581 x 60 = 3.486 minutes, 03.49. 112.0476 W: 2.856, 02.86.
+            string info = Beacon.BuildPosition(33.0581, -112.0476, Beacon.Symbols[0], "  Mike, Maricopa  ");
+            Program.Equal("=3303.49N/11202.86W-Mike, Maricopa", info, "a beacon from Maricopa, a house");
+            AprsDecoded d = AprsDecoded.Parse(Aprs.ToCall, info);
+            Program.Check(d.Position != null && Math.Abs(d.Position.Latitude - 33.0581) < 0.0001 && Math.Abs(d.Position.Longitude + 112.0476) < 0.0001 &&
+                          d.Position.SymbolTable == '/' && d.Position.SymbolCode == '-' && d.Comment == "Mike, Maricopa",
+                          "the beacon read back: " + Line(d));
+            // 0.999999 degrees is 59.99994 minutes: 60.00 is carried into the degrees.
+            Program.Equal("=3400.00S/00100.00E>", Beacon.BuildPosition(-33.999999, 0.999999, Beacon.Symbols[1], ""), "minutes rounded to 60 carried");
+            Program.Equal("abc d", Beacon.CleanComment("a|b~c\u00e9 d"), "the comment: no | ~ or letters APRS is not sure of");
+            Program.Equal(Beacon.MaxComment, Beacon.CleanComment(new string('x', 60)).Length, "the comment cut to 43");
+            Program.Check(Beacon.IsAprsFrequency(144390000) && Beacon.IsAprsFrequency(144800000) && Beacon.IsAprsFrequency(144391000) &&
+                          !Beacon.IsAprsFrequency(146520000) && !Beacon.IsAprsFrequency(144400000), "APRS frequencies");
+        }
 
         private static AprsDecoded Expect(string destination, string info, string expected, string what)
         {

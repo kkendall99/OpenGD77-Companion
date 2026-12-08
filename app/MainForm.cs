@@ -123,6 +123,7 @@ namespace OpenGD77Companion
             header.ModeAsked += OnModeAsked;
             header.PowerAsked += OnPowerAsked;
             header.SlotAsked += OnSlotAsked;
+            header.ColourCodeAsked += OnColourCodeAsked;
             header.FigureAsked += OnFigureAsked;
             header.KeyboardLeaving += GiveKeyboardBack;
             WireTalk();
@@ -344,7 +345,8 @@ namespace OpenGD77Companion
                 {
                     InputBox search = (currentPage == heardPage) ? heardSearch
                         : (currentPage == messagesPage) ? messageSearch
-                        : (currentPage == packetsPage) ? packetSearch : null;
+                        : (currentPage == packetsPage) ? packetSearch
+                        : (currentPage == mapPage) ? mapSearch : null;
                     if (search != null)
                     {
                         search.Box.Focus();
@@ -386,9 +388,14 @@ namespace OpenGD77Companion
             worker.StatusChanged += ShowStatus;
             worker.Detail += AddDetail;
             worker.PacketReceived += OnPacket;
-            worker.SendFinished += (frame, result) => messenger.OnSendFinished(frame, result);
+            worker.SendFinished += (frame, result) =>
+            {
+                messenger.OnSendFinished(frame, result);
+                OnBeaconFinished(frame, result);
+            };
             worker.ZonesListed += OnZonesListed;
             worker.ChannelsListed += OnChannelsListed;
+            worker.TgListsListed += list => newForm?.SetTgLists(list);
             worker.SelectFinished += OnSelectFinished;
             worker.ScanFinished += OnScanFinished;
             worker.SetFinished += OnSetFinished;
@@ -787,11 +794,14 @@ namespace OpenGD77Companion
             UpdateActivity();
             UpdateSummary();
             UpdateHeardCount();
+            BeaconTick();
+            UpdateBeaconLine();
             UpdateMapCount();
             AgeMap();
             UpdateChannelHeader();
             UpdateMessagesHeader();
             UpdateSettingsPlace();
+            UpdateSettingsSsid();
         }
 
         private void OnTabChanged()
@@ -825,7 +835,7 @@ namespace OpenGD77Companion
             }
             else if (currentPage == audioPage)
             {
-                if (PointFilterAtRadio() || (recordingsStale && !Holding(recordingsView)))
+                if (recordingsStale && !Holding(recordingsView))
                 {
                     RefreshRecordingsNow();
                 }
@@ -840,20 +850,21 @@ namespace OpenGD77Companion
             }
         }
 
-        // Where this station is, for distances: the radio's location, else the
-        // one typed on the Settings page. NaN when neither is known.
+        // Where this station is, for distances: the place typed on the Settings
+        // page, else the radio's location. NaN when neither is known. A place
+        // typed by hand is a choice, and wins over what the radio says.
         private void MyLocation(out double lat, out double lon)
         {
             LinkSnapshot s = snapshot;
-            if (s != null && s.Radio != null && s.Radio.HasLocation)
-            {
-                lat = s.Radio.Latitude;
-                lon = s.Radio.Longitude;
-            }
-            else if (settings.HasMyLocation)
+            if (settings.HasMyLocation)
             {
                 lat = settings.MyLatitude;
                 lon = settings.MyLongitude;
+            }
+            else if (s != null && s.Radio != null && s.Radio.HasLocation)
+            {
+                lat = s.Radio.Latitude;
+                lon = s.Radio.Longitude;
             }
             else
             {
@@ -984,6 +995,7 @@ namespace OpenGD77Companion
                 AddDetail("Could not save it to " + log.FilePath + ": " + e.Message);
             }
             messenger.OnPacket(frame);
+            OnBeaconHeard(frame);
             lastPacketTick = Clock.Now;
             header.Pulse();
             fade.Start();

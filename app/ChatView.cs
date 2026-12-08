@@ -488,8 +488,8 @@ namespace OpenGD77Companion
                 Color edge = b.Mine ? Theme.LitEdge : (b.Fresh ? Theme.Mix(Theme.AmberSoft, Theme.AmberInk, 0.45f) : Theme.Mix(Theme.Line, Theme.LineStrong, 0.45f));
                 Color bar = b.Mine ? Theme.LitStrong : (b.Fresh ? Theme.Amber : Theme.LineStrong);
                 Theme.Smooth(g);
-                Theme.FillRound(g, ground, box, Theme.Corner);
-                Theme.StrokeRound(g, edge, box, Theme.Corner, Theme.EdgeWidth);
+                Theme.FillRound(g, ground, box, Theme.PanelCorner);
+                Theme.StrokeRound(g, edge, box, Theme.PanelCorner, Theme.EdgeWidth);
                 Theme.Fill(g, bar, new Rectangle(b.Mine ? box.Right - Theme.S(4) : box.X, box.Y, Theme.S(4), box.Height));
                 if (b.Lines != null)
                 {

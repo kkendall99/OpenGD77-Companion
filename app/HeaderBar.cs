@@ -112,6 +112,10 @@ namespace OpenGD77Companion
         public event Action PowerAsked;
         public event Action SlotAsked;
 
+        // The colour code on the glass was clicked: one up, or down with
+        // Shift held.
+        public event Action<bool> ColourCodeAsked;
+
         // A figure of the frequency on the glass was clicked: the one that
         // counts in that many Hz (1000000 for the MHz), up, or down with
         // Shift held.
@@ -602,7 +606,7 @@ namespace OpenGD77Companion
 
         private static string Described(RadioStatus r)
         {
-            return (r == null) ? "" : r.CallWithSsid + "|" + r.ChannelName + "|" + r.FrequencyText + "|" + r.ModeText + "|" + r.Slot + "|" + r.ChannelShown + "|" + (r.KnowsScan ? "s" : "") + (r.IsVfo ? "v" : "");
+            return (r == null) ? "" : r.CallWithSsid + "|" + r.ChannelName + "|" + r.FrequencyText + "|" + r.ModeText + "|" + r.Slot + "|" + r.ColourCode + "|" + r.ChannelShown + "|" + (r.KnowsScan ? "s" : "") + (r.IsVfo ? "v" : "");
         }
 
         // counts: packets in each of the last Minutes minutes, the newest last;
@@ -869,7 +873,7 @@ namespace OpenGD77Companion
             if (onDisplay != hoverDisplay || flag != hoverFlag || (figure != 0) != (hoverFigure != 0))
             {
                 hoverDisplay = onDisplay;
-                tip.SetToolTip(this, (flag == RadioDisplay.FlagMode) ? ModeTip : (flag == RadioDisplay.FlagPower) ? PowerTip : (flag == RadioDisplay.FlagSlot) ? SlotTip
+                tip.SetToolTip(this, (flag == RadioDisplay.FlagMode) ? ModeTip : (flag == RadioDisplay.FlagPower) ? PowerTip : (flag == RadioDisplay.FlagSlot) ? SlotTip : (flag == RadioDisplay.FlagColour) ? ColourTip
                                    : (figure != 0) ? FigureTip : onDisplay ? DisplayTip : null);
                 SetHoverFlag(flag);
             }
@@ -991,6 +995,7 @@ namespace OpenGD77Companion
         }
 
         private const string SlotTip = "Click to change the DMR time slot: TS1 or TS2.\nThe channel stored in the radio is not changed.";
+        private const string ColourTip = "The DMR colour code. Click for the next one up, Shift+click down, 0 to 15.\nThe channel stored in the radio is not changed.";
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
@@ -1054,6 +1059,10 @@ namespace OpenGD77Companion
             else if (flag == RadioDisplay.FlagSlot)
             {
                 SlotAsked?.Invoke();
+            }
+            else if (flag == RadioDisplay.FlagColour)
+            {
+                ColourCodeAsked?.Invoke((ModifierKeys & Keys.Shift) != 0);
             }
             else
             {
@@ -1380,15 +1389,19 @@ namespace OpenGD77Companion
                 Rectangle r = t.Bounds;
                 bool on = i == selected, under = i == hoverTab;
                 var plate = Rectangle.FromLTRB(r.X, plateTop, r.Right, r.Bottom);
+                float round = Theme.Corner;
                 if (on)
                 {
-                    Theme.Fill(g, Theme.Page, plate);
-                    Theme.Fill(g, Theme.Lit, new Rectangle(plate.X, plate.Y, plate.Width, lit));
+                    Theme.Smooth(g);
+                    Theme.FillTopRound(g, Theme.Lit, plate, round);
+                    Theme.Fill(g, Theme.Page, Rectangle.FromLTRB(plate.X, plate.Y + lit, plate.Right, plate.Bottom));
                 }
                 else if (under)
                 {
-                    Theme.Fill(g, Theme.InkRaised, Rectangle.FromLTRB(plate.X, plate.Y, plate.Right, plate.Bottom - edge));
-                    Theme.Fill(g, Theme.InkLine, new Rectangle(plate.X, plate.Y, plate.Width, edge));
+                    Theme.Smooth(g);
+                    var raised = Rectangle.FromLTRB(plate.X, plate.Y, plate.Right, plate.Bottom - edge);
+                    Theme.FillTopRound(g, Theme.InkLine, raised, round);
+                    Theme.FillTopRound(g, Theme.InkRaised, Rectangle.FromLTRB(raised.X + edge, raised.Y + edge, raised.Right - edge, raised.Bottom), Math.Max(0f, round - edge));
                 }
                 var inside = Rectangle.FromLTRB(plate.X, plate.Y + lit, plate.Right, plate.Bottom - edge);
                 Color ink = on ? Theme.Text : (under ? Theme.OnInk : Theme.OnInkMuted);

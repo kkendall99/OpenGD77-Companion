@@ -146,7 +146,7 @@ namespace OpenGD77Companion
             // This station's place
             Card place = SettingsCard("Where this station is, for distances and directions");
             radioPlace = Words.Wrapping("", Theme.Body, Theme.TextSoft, S(400));
-            TextLabel useLabel = Words.Line("Otherwise, use", Theme.Body, Theme.Text);
+            TextLabel useLabel = Words.Line("Or type it", Theme.Body, Theme.Text);
             useLabel.Width = Theme.Measure(useLabel.Text, Theme.Body).Width + S(8);
             typedPlace = new InputBox
             {
@@ -210,6 +210,9 @@ namespace OpenGD77Companion
                 return placeNote.Bottom + foot;
             };
 
+            // This station's SSID
+            Card station = BuildSsidCard(left, first, foot);
+
             // Data folder
             Card folder = SettingsCard("Where this program keeps what it hears");
             TextLabel path = Words.Wrapping(Program.DataFolder, Theme.Body, Theme.TextSoft, S(400));
@@ -241,8 +244,8 @@ namespace OpenGD77Companion
             Card talk = BuildTalkCard(left, first, foot);
 
             // Two columns in a wide window, one in a narrow one.
-            Card[] all = { units, old, alerts, listen, talk, place, folder };
-            Card[] leftColumn = { units, old, alerts, talk }, rightColumn = { listen, place, folder };
+            Card[] all = { units, old, alerts, listen, talk, station, place, folder };
+            Card[] leftColumn = { units, old, alerts, talk }, rightColumn = { listen, station, place, folder };
             foreach (Card card in all)
             {
                 settingsArea.Content.Controls.Add(card);
@@ -346,9 +349,14 @@ namespace OpenGD77Companion
             }
             RadioStatus radio = ConnectedRadio();
             string text;
-            if (radio != null && radio.HasLocation)
+            if (settings.HasMyLocation)
             {
-                text = "The radio's location is used: " + Geo.FormatLatLon(radio.Latitude, radio.Longitude) + ".";
+                text = "The place typed below is used: " + Geo.FormatLatLon(settings.MyLatitude, settings.MyLongitude) + "."
+                    + ((radio != null && radio.HasLocation) ? " The radio's own, " + Geo.FormatLatLon(radio.Latitude, radio.Longitude) + ", is not; Clear goes back to it." : "");
+            }
+            else if (radio != null && radio.HasLocation)
+            {
+                text = "The radio's location is used: " + Geo.FormatLatLon(radio.Latitude, radio.Longitude) + ". A place typed below is used instead.";
             }
             else if (radio != null && radio.KnowsChannels)
             {

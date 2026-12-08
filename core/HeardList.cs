@@ -27,6 +27,13 @@ namespace OpenGD77Companion.Core
         public int Count { get; internal set; }
         public HeardOn LastOn { get; internal set; } = HeardOn.Unknown; // where the radio was for its last packet
 
+        // The voice frequency it names in its comment or status (VoiceChannel);
+        // null when none. Kept until a newer packet of the same kind says
+        // something else without one.
+        public VoiceChannel Voice { get; internal set; }
+        internal string VoiceKind;
+        internal DateTime VoiceUtc;
+
         // When it last sent each kind of packet (Aprs.KindOf): Position, Weather, Telemetry...
         internal readonly Dictionary<string, DateTime> KindsUtc = new Dictionary<string, DateTime>(StringComparer.Ordinal);
 
@@ -217,6 +224,17 @@ namespace OpenGD77Companion.Core
 
             // An object or an item is somewhere else than the station that sends it.
             AprsDecoded d = record.Decoded;
+            if (d != null && d.ObjectName == null && (d.Kind == "Position" || d.Kind == "Status" || d.Kind == "Weather") &&
+                !string.IsNullOrWhiteSpace(d.Comment) && whenUtc >= s.VoiceUtc)
+            {
+                VoiceChannel voice = VoiceChannel.Find(d.Comment, record.On.FrequencyHz);
+                if (voice != null || s.VoiceKind == d.Kind)
+                {
+                    s.Voice = voice;
+                    s.VoiceKind = d.Kind;
+                    s.VoiceUtc = whenUtc;
+                }
+            }
             if (d != null && d.Position != null && d.ObjectName == null && (s.Position == null || whenUtc >= s.PositionUtc))
             {
                 s.Position = d.Position;

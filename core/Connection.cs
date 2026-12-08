@@ -47,6 +47,7 @@ namespace OpenGD77Companion.Core
         {
             Zones,
             Channels,
+            TgLists,
             Select,
             Scan,
             Set,
@@ -73,8 +74,13 @@ namespace OpenGD77Companion.Core
         public const string SetPower = "POWER";
         public const string SetSquelch = "SQUELCH";
         public const string SetSlot = "SLOT";   // the DMR time slot, 1 or 2
+        public const string SetColourCode = "CC"; // the DMR colour code, 0 to 15
         public const string SetTune = "TUNE";
+        public const string SetSsid = "SSID";   // this station's SSID, 0 (none) to 15, in the radio's APRS settings
         public const string SetSkip = "SKIP";   // a channel's Scan-skip: SetFinished gives "<channel> on" or "<channel> off"
+        public const string SetNewZone = "NEWZONE";  // a zone added to the codeplug: SetFinished gives its name
+        public const string SetNewChannel = "NEWCH"; // a channel added to the codeplug: SetFinished gives its name
+        public const string SetEditChannel = "EDITCH"; // a channel of the codeplug written again: SetFinished gives its name
 
         // What Scan() takes.
         public const string ScanStart = "start";
@@ -99,6 +105,9 @@ namespace OpenGD77Companion.Core
         public const string FirmwareForSound = "KD7YCX Edition v1.3 or later"; // the first with the radio's sound (link version 6)
         public const string FirmwareForPtt = "KD7YCX Edition v1.4 or later";   // the first that transmits this PC's sound (link version 7)
         public const string FirmwareForSkip = "KD7YCX Edition v1.4 or later";  // the first with Scan-skip (link version 8)
+        public const string FirmwareForRepeater = "KD7YCX Edition v1.5 or later"; // the first whose TUNE sets a shift and tones (link version 9)
+        public const string FirmwareForSsid = "KD7YCX Edition v1.5 or later";     // the first that sets the SSID for the PC (link version 9)
+        public const string FirmwareForNew = "KD7YCX Edition v1.5 or later";      // the first that adds zones and channels for the PC (link version 10)
         public const int PttAnswerMs = 600;           // PTT on or off asked again when not answered this soon
         public const int PttTries = 3;
 
@@ -155,6 +164,7 @@ namespace OpenGD77Companion.Core
         private long lastControlAt = long.MinValue / 2;
         private readonly List<RadioZone> zonesSoFar = new List<RadioZone>();
         private readonly List<RadioChannel> channelsSoFar = new List<RadioChannel>();
+        private readonly List<RadioTgList> tgListsSoFar = new List<RadioTgList>();
         private bool listenWanted;
         private bool listenAsking;        // an AUDIO request is waiting to go or for its answer
         private int listenUnanswered;     // AUDIO requests given up since the last answer
@@ -234,6 +244,10 @@ namespace OpenGD77Companion.Core
         // The channels of a zone; null when the radio did not finish the list.
         public event Action<int, List<RadioChannel>> ChannelsListed;
 
+        // The radio's TG lists, for a new DMR channel; null when the radio did
+        // not finish the list.
+        public event Action<List<RadioTgList>> TgListsListed;
+
         // What became of Select(zone, channel): "ok", or why not.
         public event Action<int, int, string> SelectFinished;
 
@@ -302,6 +316,56 @@ namespace OpenGD77Companion.Core
             return Ask(new Request { Kind = RequestKind.Channels, Zone = zone, Text = "CHANNELS zone=" + zone.ToString(CultureInfo.InvariantCulture) });
         }
 
+        // The radio's TG lists; TgListsListed answers. False when not
+        // connected, or the radio's firmware cannot list them.
+        public bool RequestTgLists()
+        {
+            if (Radio == null || !Radio.KnowsNew)
+            {
+                return false;
+            }
+            return Ask(new Request { Kind = RequestKind.TgLists, Text = "TGLISTS" });
+        }
+
+        // A zone, empty, added to the radio's codeplug. SetFinished answers,
+        // with SetNewZone and the name. Asked once only: asked again after an
+        // answer that was lost, it would be refused as a name that exists.
+        public bool NewZone(string name)
+        {
+            string clean = NewChannel.CleanName(name);
+            if (clean.Length == 0 || Radio == null || !Radio.KnowsNew)
+            {
+                return false;
+            }
+            return Ask(new Request { Kind = RequestKind.Set, What = SetNewZone, Value = clean, Text = "NEWZONE name=" + clean });
+        }
+
+        // A channel added to the radio's codeplug, in All Channels and the
+        // zone it names. SetFinished answers, with SetNewChannel and the name.
+        // Asked once only: asked again after an answer that was lost, it would
+        // make the channel twice.
+        public bool AddChannel(NewChannel channel)
+        {
+            if (channel == null || channel.Problem() != null || Radio == null || !Radio.KnowsNew)
+            {
+                return false;
+            }
+            return Ask(new Request { Kind = RequestKind.Set, What = SetNewChannel, Value = channel.Name, Text = channel.RequestText() });
+        }
+
+        // A channel of the radio's codeplug (channel.Number) written again
+        // with what channel says. SetFinished answers, with SetEditChannel
+        // and the name. Unlike AddChannel this can be asked again: it writes
+        // the same channel the same way.
+        public bool EditChannel(NewChannel channel)
+        {
+            if (channel == null || !channel.Editing || channel.Problem() != null || Radio == null || !Radio.KnowsNew)
+            {
+                return false;
+            }
+            return Ask(new Request { Kind = RequestKind.Set, What = SetEditChannel, Channel = channel.Number, Value = channel.Name, Text = channel.RequestText() });
+        }
+
         // Changes the radio's channel, as its knob would; SelectFinished answers.
         // channel is RadioChannel.Number.
         public bool Select(int zone, int channel)
@@ -362,6 +426,14 @@ namespace OpenGD77Companion.Core
             return (slot == 1 || slot == 2) && Radio != null && Radio.Slot > 0 && Set(SetSlot, value, "SLOT ts=" + value);
         }
 
+        // The colour code of a DMR channel or VFO, 0 to 15. Only firmware that
+        // says the colour code (RadioStatus.ColourCode) can set it.
+        public bool ColourCode(int cc)
+        {
+            string value = cc.ToString(CultureInfo.InvariantCulture);
+            return cc >= 0 && cc <= 15 && Radio != null && Radio.ColourCode >= 0 && Set(SetColourCode, value, "CC cc=" + value);
+        }
+
         // Tunes the radio's VFO to a frequency, to receive and to transmit
         // on, in a mode; squelch 0 leaves the VFO's squelch as it is.
         // SetFinished answers, with SetTune and the frequency in Hz.
@@ -378,6 +450,47 @@ namespace OpenGD77Companion.Core
                 text += " sq=" + squelch.ToString(CultureInfo.InvariantCulture);
             }
             return Set(SetTune, value, text);
+        }
+
+        // Tunes the VFO to a repeater or a simplex frequency a station names
+        // (VoiceChannel): its frequency, the one to transmit on, and its tones,
+        // in FM or FMN, with the VFO's squelch; on DMR its colour code and
+        // time slot in place of the tones, those it names. Firmware before link version 9
+        // takes the frequency alone (Radio.KnowsRepeater says which). SetFinished
+        // answers as for Tune().
+        public bool TuneTo(VoiceChannel v)
+        {
+            if (v == null || Radio == null)
+            {
+                return false;
+            }
+            if (!Radio.KnowsRepeater)
+            {
+                return Tune(v.RxHz, v.Mode, 0);
+            }
+            string value = v.RxHz.ToString(CultureInfo.InvariantCulture);
+            string text = "TUNE freq=" + value + " mode=" + v.Mode + " tx=" + v.TxHz.ToString(CultureInfo.InvariantCulture);
+            if (v.Dmr)
+            {
+                text += ((v.ColourCode >= 0) ? " cc=" + v.ColourCode.ToString(CultureInfo.InvariantCulture) : "") +
+                        ((v.Slot > 0) ? " ts=" + v.Slot.ToString(CultureInfo.InvariantCulture) : "");
+            }
+            else
+            {
+                text += " txtone=" + v.TxTone + " rxtone=" + v.RxTone;
+            }
+            return Set(SetTune, value, text);
+        }
+
+        // This station's SSID, 0 (none) to 15. Like Skip() it is written to
+        // the radio's codeplug: the sender's SSID in the APRS settings the
+        // radio sends with now, which its own menu sets as well, so the
+        // radio's own messages and beacons go out with it too. INFO follows
+        // with the new SSID. SetFinished answers, with SetSsid and the number.
+        public bool Ssid(int ssid)
+        {
+            string value = ssid.ToString(CultureInfo.InvariantCulture);
+            return ssid >= 0 && ssid <= 15 && Radio != null && Radio.KnowsSsid && Set(SetSsid, value, "SSID ssid=" + value);
         }
 
         // Leaves channel number channel (RadioChannel.Number) out of the
@@ -434,7 +547,7 @@ namespace OpenGD77Companion.Core
             // is only a copy of the one asked just before it. A change of
             // channel asked twice goes to the radio once and is answered
             // twice: whoever asked keeps count of what is still to come.
-            if (r.Kind == RequestKind.Zones || r.Kind == RequestKind.Channels)
+            if (r.Kind == RequestKind.Zones || r.Kind == RequestKind.Channels || r.Kind == RequestKind.TgLists)
             {
                 if (asking != null && asking.Text == r.Text)
                 {
@@ -1104,6 +1217,9 @@ namespace OpenGD77Companion.Core
                 // on now: asked again three seconds later, they could land on
                 // the next one it stops on.
                 bool forThisMoment = r.Kind == RequestKind.Scan && (r.What == ScanNuisance || r.What == ScanContinue);
+                // A zone or a channel added may have been added, its answer lost.
+                bool writesOnce = r.Kind == RequestKind.Set && (r.What == SetNewZone || r.What == SetNewChannel);
+                forThisMoment = forThisMoment || writesOnce;
                 if (r.Tries < RequestTries && !forThisMoment)
                 {
                     Say("No answer from the radio to " + r.Text + ": asking again.");
@@ -1139,6 +1255,7 @@ namespace OpenGD77Companion.Core
             lastControlAt = now;
             zonesSoFar.Clear();
             channelsSoFar.Clear();
+            tgListsSoFar.Clear();
             Write(Kiss.EncodeText(next.Text));
         }
 
@@ -1176,6 +1293,20 @@ namespace OpenGD77Companion.Core
                 {
                     asking = null;
                     ChannelsListed?.Invoke(r.Zone, new List<RadioChannel>(channelsSoFar));
+                }
+            }
+            else if (r.Kind == RequestKind.TgLists)
+            {
+                RadioTgList t = RadioTgList.Parse(text);
+                if (t != null)
+                {
+                    tgListsSoFar.Add(t);
+                    askingDeadline = now + AnswerTimeoutMs;
+                }
+                else if (text.StartsWith("TGLISTS done", StringComparison.Ordinal))
+                {
+                    asking = null;
+                    TgListsListed?.Invoke(new List<RadioTgList>(tgListsSoFar));
                 }
             }
             else if (r.Kind == RequestKind.Select && text.StartsWith("SELECT ", StringComparison.Ordinal))
@@ -1247,6 +1378,9 @@ namespace OpenGD77Companion.Core
                     break;
                 case RequestKind.Channels:
                     ChannelsListed?.Invoke(r.Zone, null);
+                    break;
+                case RequestKind.TgLists:
+                    TgListsListed?.Invoke(null);
                     break;
                 case RequestKind.Scan:
                     ScanFinished?.Invoke(r.What, why);

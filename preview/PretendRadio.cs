@@ -40,7 +40,7 @@ namespace OpenGD77Companion.Preview
     internal sealed class PretendRadio : IPortSystem, IRadioPort
     {
         public const string Call = "KD7YCX";
-        public const int Ssid = 7;
+        public int Ssid = 7;
 
         private readonly object gate = new object();
         private readonly Stopwatch watch = Stopwatch.StartNew();
@@ -458,7 +458,9 @@ namespace OpenGD77Companion.Preview
                             " ch=" + c.Number.ToString(CultureInfo.InvariantCulture) + " rx=" + c.Rx.ToString(CultureInfo.InvariantCulture) +
                             " tx=" + c.Tx.ToString(CultureInfo.InvariantCulture) + " mode=" + Mode(c) +
                             " aprs=" + (c.Aprs ? "1" : "0") + " rxonly=" + (c.RxOnly ? "1" : "0") +
-                            ((LinkVersion >= 8) ? " skip=" + (c.Skip ? "1" : "0") : "") + " name=" + c.Name);
+                            ((LinkVersion >= 8) ? " skip=" + (c.Skip ? "1" : "0") : "") +
+                            ((LinkVersion >= 10) ? ((Mode(c) == "DMR") ? " cc=1 ts=2 tg=3100 list=0" : " rxtone=0 txtone=" + ((c.Tx != c.Rx) ? "1000" : "0")) : "") +
+                            " name=" + c.Name);
                     }
                 }
                 Say("CHANNELS done zone=" + z.ToString(CultureInfo.InvariantCulture) + " n=" + n.ToString(CultureInfo.InvariantCulture));
@@ -561,6 +563,30 @@ namespace OpenGD77Companion.Preview
                     Say(Info(), 90);
                     SayLights(100);
                 }
+            }
+            else if (text.StartsWith("SSID ", StringComparison.Ordinal) && LinkVersion >= 9)
+            {
+                int n = Field(text, "ssid");
+                if (n < 0 || n > 15)
+                {
+                    Say("SSID no bad request", 100);
+                }
+                else
+                {
+                    Ssid = n;
+                    Say("SSID ok", 100);
+                    Say(Info(), 110);
+                }
+            }
+            else if (text == "TGLISTS" && LinkVersion >= 10)
+            {
+                Say("TGLIST n=1 name=BM Arizona", 60);
+                Say("TGLIST n=3 name=Local TGs", 70);
+                Say("TGLISTS done n=2", 80);
+            }
+            else if ((text.StartsWith("NEWZONE ", StringComparison.Ordinal) || text.StartsWith("NEWCH ", StringComparison.Ordinal) || text.StartsWith("EDITCH ", StringComparison.Ordinal)) && LinkVersion >= 10)
+            {
+                Say(text.Substring(0, text.IndexOf(' ')) + " ok", 300); // nothing is added to the pretend lists
             }
             else if (text.StartsWith("SKIP ", StringComparison.Ordinal) && LinkVersion >= 8)
             {

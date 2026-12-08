@@ -2,6 +2,47 @@
 
 Every version needs the TYT MD-9600 to run the [KD7YCX Edition firmware](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX) with the USB link, version 1.2 or later. Where a version of the program uses something newer in the link, an older firmware still works with it, without that part, and the program says what is missing.
 
+## 1.13, 8 December 2026: channels made on the PC, repeaters from the map, beacons
+
+Needs newer firmware for some of it: KD7YCX Edition v1.5 or later (link version 10) for New, editing a channel, Tune radio with the shift and tone, the colour code and the SSID. With v1.4 those are dim or say that newer firmware is needed, and everything else works as before.
+
+**Channels**
+
+- **New**, on the Channel page between Mode and Squelch: add a zone (a name), or a channel. For a channel, choose FM, FMN or DMR, then its name, the zone to put it in, the receive frequency and the offset, then the tones (FM) or the colour code, time slot, talk group and TG list (DMR). It is written to the radio's memory, as the radio's own Radio Setup would.
+- **Double-click a channel** to edit it in the same window: name, mode, frequency and offset, tones, colour code, time slot, talk group and TG list. Power, squelch and the radio's other settings for the channel stay as they were.
+- **CC flag** on the radio's display on DMR, beside TS1: the colour code. Click it to count it up, with Shift held to count it down.
+
+**Maps**
+
+- **Tune radio.** Some stations say in their packets which repeater or frequency they are on. The map now marks those stations with a green corner and the frequency beside the callsign, and the station's card says what to set ("Talk on 145.310 MHz FM, -600 kHz, tone 107.2 Hz both ways"). **Tune radio** on the card puts the radio there on its VFO, with the shift and tone, or the colour code and time slot for a DMR repeater. The radio leaves the APRS frequency when it does, so packets stop until you go back.
+- **QRZ** on a station's card opens its page on qrz.com in your browser.
+- **A search box** at the left of the Maps bar: as you type, only the stations that match stay on the map. Enter fits the map to them. Street, Topo and Dark moved to the right end of the bar.
+- **Center on new waits while a station's card is open**, so the map does not jump away from the station you are reading.
+
+**APRS**
+
+- **Send Beacon**, beside Save as CSV: sends this station's position from the PC, with a picture for the map (house, car, truck, van, RV, person on foot or boat) and an optional comment. **How often**: just once, or every 10, 15, 20, 30 minutes or every hour until you stop it. Beside the key it says whether it went out and whether a digipeater repeated it. It waits, and says why, when the radio is not on an APRS frequency, is on DMR, is scanning or does not know where it is.
+
+**Settings**
+
+- **This station's SSID**: the number after your callsign (KD7YCX-7), chosen from the usual list. It is set in the radio itself, so the radio's own beacon and messages use it too.
+
+**Audio**
+
+- **The Channel filter follows the radio.** When the radio goes to another channel, or its scan stops on a station, the list shows that channel's recordings. A channel picked by hand stays until the radio moves.
+- **A level meter while recording**: the bars at the bottom of the deck show how loud the sound coming from the radio is.
+- The deck is now light, like the rest of the page.
+
+**Fixed**
+
+- **Your own place on the map and in distances** was wrong for anyone with a location set in the radio (KD7YCX showed near Maricopa instead of north Phoenix). The fault was in the firmware; v1.5 fixes it.
+- **A place typed on the Settings page now wins** over the radio's. Before, it was ignored whenever the radio had a location of its own. Clear goes back to the radio's.
+
+**Look**
+
+- The radio's panel at the top is grey instead of blue, lighter than the band behind it, with keys to match.
+- Keys, panels, tick boxes and tabs have softly rounded corners again.
+
 ## 1.12, 7 December 2026: the stations on a map
 
 No new firmware: the same as 1.11 (KD7YCX Edition v1.4 or later for everything; older versions work with less, as before).

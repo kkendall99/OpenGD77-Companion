@@ -12,6 +12,9 @@
 // band: channel up and down go through the channels of the zone picked here,
 // and a click on the mode or the power there goes to the next one round.
 //
+// New, between the mode and the squelch, adds a channel or a zone to the
+// radio's memory (NewForm; NEWCH, NEWZONE).
+//
 // The radio says no while a menu is open on it, while it transmits, while it
 // sends a packet and while it scans: the reason is shown in words, with what
 // to do. For something asked on this page, at the foot of the page; for a key
@@ -30,7 +33,7 @@ namespace OpenGD77Companion
     {
         private Panel channelPage;
         private Card tuneCard;
-        private readonly int[] tuneRules = { -1, -1, -1 };   // where the lines between the bar's groups are; -1 for none
+        private readonly int[] tuneRules = { -1, -1, -1, -1 };   // where the lines between the bar's groups are; -1 for none
         private bool tuneTwoRows;
         private TextLabel frequencyCaption;
         private TextLabel mhzCaption;
@@ -42,6 +45,10 @@ namespace OpenGD77Companion
         private InputBox tuneBox;
         private FlatButton tuneButton;
         private Segmented tuneMode;
+        private FlatButton newButton;
+        private NewForm newForm;                      // open while a zone or a channel is being added
+        private string zoneToPick;                    // the zone to show once the zones are read again: where something was just added
+        private string newSaid;                       // what was added, said again once the lists have been read again (the reading says its own words meanwhile)
         private Slider tuneSquelch;
         private TextLabel tuneSquelchText;
         private Segmented tuneSlot;
@@ -82,6 +89,7 @@ namespace OpenGD77Companion
         private readonly Asked<string> modeAsked = new Asked<string>(windowClock);
         private readonly Asked<int> powerAsked = new Asked<int>(windowClock);
         private readonly Asked<int> slotAsked = new Asked<int>(windowClock);
+        private readonly Asked<int> colourAsked = new Asked<int>(windowClock);
         private bool slotFromBand;
         private readonly Asked<int> squelchAsked = new Asked<int>(windowClock);
         // Changes of channel the radio has not answered yet, by the place asked
@@ -130,14 +138,17 @@ namespace OpenGD77Companion
             tuneMode = new Segmented { TabIndex = 2, AccessibleName = "Mode", Compact = true };
             tuneMode.SetChoices(RadioSettings.Modes, 0);
             tuneMode.Follow(-1);
+            newButton = new FlatButton { Text = "New", Icon = Glyph.Plus, Height = StripKey, Compact = true, TabIndex = 3, AccessibleName = "Add a channel or a zone to the radio" };
+            newButton.FitWidth();
+            newButton.Click += (s, e) => OpenNew();
             squelchCaption = Words.Line("Squelch", Theme.SmallBold, Theme.Text);
-            tuneSquelch = new Slider { TabIndex = 3, AccessibleName = "Squelch" };
+            tuneSquelch = new Slider { TabIndex = 4, AccessibleName = "Squelch" };
             tuneSquelch.SetRange(RadioSettings.SquelchMin, RadioSettings.SquelchMax);
             tuneSquelchText = Words.Line("", Theme.SmallBold, Theme.Text);
 
             // On DMR the squelch's place holds the time slot.
             slotCaption = Words.Line("Time slot", Theme.SmallBold, Theme.Text);
-            tuneSlot = new Segmented { TabIndex = 3, AccessibleName = "Time slot", Compact = true };
+            tuneSlot = new Segmented { TabIndex = 4, AccessibleName = "Time slot", Compact = true };
             tuneSlot.SetChoices(new[] { "TS1", "TS2" }, 0);
             tuneSlot.Follow(-1);
             slotCaption.Visible = false;
@@ -145,7 +156,8 @@ namespace OpenGD77Companion
             tuneTips = new ToolTip();
             tuneTips.SetToolTip(stepUp, "Up 0.01 MHz. Shift-click: up 0.1 MHz.");
             tuneTips.SetToolTip(stepDown, "Down 0.01 MHz. Shift-click: down 0.1 MHz.");
-            channelSearch = new InputBox { Icon = Glyph.Search, Cue = "Search channels", Height = StripKey, EscapeClears = true, TabIndex = 4 };
+            tuneTips.SetToolTip(newButton, "Add a channel or a zone to the radio's memory.");
+            channelSearch = new InputBox { Icon = Glyph.Search, Cue = "Search channels", Height = StripKey, EscapeClears = true, TabIndex = 5 };
             channelSearch.Box.AccessibleName = "Search the channels of the zone picked, by name or frequency";
             channelSearch.Box.TextChanged += (s, e) => ShowChannelsOfSelectedZone();
             channelCount = Words.Line("", Theme.Small, Theme.TextSoft);
@@ -153,7 +165,7 @@ namespace OpenGD77Companion
             {
                 words.Width = Theme.Measure(words.Text, words.Font).Width + S(4);
             }
-            tuneCard.Controls.AddRange(new Control[] { frequencyCaption, stepUp, stepDown, tuneBox, mhzCaption, tuneButton, modeCaption, tuneMode, squelchCaption, tuneSquelch, tuneSquelchText, slotCaption, tuneSlot, channelSearch, channelCount });
+            tuneCard.Controls.AddRange(new Control[] { frequencyCaption, stepUp, stepDown, tuneBox, mhzCaption, tuneButton, modeCaption, tuneMode, newButton, squelchCaption, tuneSquelch, tuneSquelchText, slotCaption, tuneSlot, channelSearch, channelCount });
             tuneCard.Resize += (s, e) => PlaceTuneBar();
             tuneCard.Paint += (s, e) =>
             {
@@ -277,7 +289,7 @@ namespace OpenGD77Companion
             {
                 Dock = DockStyle.Fill,
                 AccessibleName = "Channels",
-                AccessibleDescription = "Click a channel to switch the radio to it",
+                AccessibleDescription = "Click a channel to switch the radio to it, double-click it to edit it",
                 EmptyGlyph = Glyph.Radio,
                 OneClick = true,
                 RowHeight = S(34),
@@ -306,6 +318,7 @@ namespace OpenGD77Companion
             channelList.LookAt = row => new RowLook { Tone = IsCurrentChannel(row) ? Tone.Lit : Tone.None };
             channelList.RowClicked += SwitchToRow;
             channelList.RowActivated += SwitchToRow;
+            channelList.RowDoubleClicked += OpenEdit;   // the first click has put the radio on it
             right.Controls.Add(channelList);
 
             // Under the lists: what came of the last thing asked on this page.
@@ -358,7 +371,7 @@ namespace OpenGD77Companion
             int x = edge + pad;
             int steps = StripKey * 2 + S(2) + S(6);
             int fixedPart = frequencyCaption.Width + S(6) + steps + S(96) + S(6) + mhzCaption.Width + S(6) + tuneButton.Width + gap * 2 +
-                            modeCaption.Width + S(6) + tuneMode.Width + gap * 2 + squelchCaption.Width + S(6) + figure + S(8);
+                            modeCaption.Width + S(6) + tuneMode.Width + gap * 2 + newButton.Width + gap * 2 + squelchCaption.Width + S(6) + figure + S(8);
             int searchPart = gap * 2 + searchWidth + S(10) + countWidth;
             bool twoRows = x + fixedPart + S(60) + searchPart + pad + edge > tuneCard.Width;
             int want = StripHigh * (twoRows ? 2 : 1) + edge * 2;
@@ -380,7 +393,9 @@ namespace OpenGD77Companion
             modeCaption.SetBounds(x, y, modeCaption.Width, key);
             tuneMode.Location = new Point(modeCaption.Right + S(6), y);
             tuneRules[1] = tuneMode.Right + gap;
-            x = tuneRules[1] + gap;
+            newButton.Location = new Point(tuneRules[1] + gap, y);
+            tuneRules[3] = newButton.Right + gap;
+            x = tuneRules[3] + gap;
             squelchCaption.SetBounds(x, y, squelchCaption.Width, key);
             slotCaption.SetBounds(x, y, slotCaption.Width, key);
             tuneSlot.Location = new Point(slotCaption.Right + S(6), y);
@@ -522,6 +537,7 @@ namespace OpenGD77Companion
             modeAsked.Clear();
             powerAsked.Clear();
             slotAsked.Clear();
+            colourAsked.Clear();
             squelchAsked.Clear();
             radioZoneSeen = int.MinValue;
             tuneTyping = false;
@@ -594,6 +610,14 @@ namespace OpenGD77Companion
                 {
                     pick = i;
                 }
+            }
+            if (zoneToPick != null)
+            {
+                // Where a zone or a channel was just added: shown, whatever
+                // zone the radio is on.
+                int added = (zoneToPick == "All Channels") ? list.Count - 1 : list.FindLastIndex(z => z.Name == zoneToPick);
+                pick = (added >= 0) ? added : pick;
+                zoneToPick = null;
             }
             fillingZones = true;
             try
@@ -713,6 +737,11 @@ namespace OpenGD77Companion
             DoneReading();
             // The zone picked may have changed while the radio answered.
             ShowChannelsOfSelectedZone();
+            if (newSaid != null && askingChannelsOf == int.MinValue)
+            {
+                SayOutcome(newSaid, Tone.Green);
+                newSaid = null;
+            }
         }
 
         // The number of the All Channels zone (the radio lists it last), or
@@ -1145,6 +1174,26 @@ namespace OpenGD77Companion
             UpdateTuneCard();
         }
 
+        // A click on the colour code on the radio's display: one up, or down
+        // with Shift, 15 round to 0 and 0 round to 15.
+        private void OnColourCodeAsked(bool down)
+        {
+            ForgetOutcome();
+            LinkSnapshot now = Fresh();
+            if (now == null || !CanSet(now, true, "the colour code") || now.Radio.ColourCode < 0)
+            {
+                return;
+            }
+            if (now.Meter != null && now.Meter.Scanning)
+            {
+                SayScan(WhyNot("scanning", "", ""));
+                return;
+            }
+            int next = (colourAsked.From(now.Radio.ColourCode) + (down ? 15 : 1)) % 16;
+            colourAsked.Set(next);
+            worker.ColourCode(next);
+        }
+
         // A figure of the frequency on the radio's display clicked: it counts
         // up one, or down with Shift, 9 round to 0 and 0 round to 9, without
         // carrying into the figure before it. The display shows the new
@@ -1405,9 +1454,19 @@ namespace OpenGD77Companion
 
         private void OnSetFinished(string what, string value, string result)
         {
+            if (what == Connection.SetNewZone || what == Connection.SetNewChannel || what == Connection.SetEditChannel)
+            {
+                newForm?.Finished(what, value, result);
+                return;
+            }
             if (what == Connection.SetSkip)
             {
                 OnSkipFinished(value, result);
+                return;
+            }
+            if (what == Connection.SetSsid)
+            {
+                OnSsidFinished(value, result);
                 return;
             }
             bool ok = result == "ok";
@@ -1458,6 +1517,19 @@ namespace OpenGD77Companion
                     }
                     break;
 
+                case Connection.SetColourCode:
+                    if (ok)
+                    {
+                        colourAsked.Answered(number);
+                    }
+                    else
+                    {
+                        colourAsked.Refused(number);
+                        SayScan((result == "FM") ? "The colour code is for DMR. This channel is FM."
+                                                 : WhyNot(result, "The radio is not connected.", "The radio did not change the colour code: "));
+                    }
+                    break;
+
                 case Connection.SetSquelch:
                     if (!ok)
                     {
@@ -1478,6 +1550,10 @@ namespace OpenGD77Companion
                     long hz;
                     long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out hz);
                     string mhz = RadioSettings.FrequencyText(hz) + " MHz";
+                    if (MapTuneFinished(hz, ok, result))
+                    {
+                        break;   // Tune radio on the Maps page: said there
+                    }
                     if (ok)
                     {
                         // The box keeps what was typed until the radio's own
@@ -1776,6 +1852,122 @@ namespace OpenGD77Companion
             if (!PointerOnChannelList())
             {
                 channelList.EnsureVisible(at);
+            }
+        }
+
+        // New: the window that asks what to add, and hands it to the radio.
+        // After it, the zones and channels are read again, and the zone where
+        // something went is shown.
+        private void OpenNew()
+        {
+            RadioStatus radio = ConnectedRadio();
+            if (radio == null || worker == null)
+            {
+                SayOutcome("The radio is not connected.", Tone.Amber);
+                return;
+            }
+            if (!radio.KnowsNew)
+            {
+                SayOutcome("Adding channels and zones needs newer firmware on the radio: " + Connection.FirmwareForNew + ".", Tone.Amber);
+                return;
+            }
+            if (zones == null || zones.Count == 0)
+            {
+                EnsureChannels();
+                SayOutcome("Reading the radio's zones first. Press New again in a moment.", Tone.Amber);
+                return;
+            }
+            RadioZone picked = SelectedZone();
+            bool handed = false;
+            using (var form = new NewForm(scale, zones, (picked != null) ? picked.Number : -1, radio.FrequencyHz, radio.ModeText,
+                                          name => { handed = true; worker.NewZone(name); return null; },
+                                          c => { handed = true; worker.AddChannel(c); return null; },
+                                          () => worker.RequestTgLists()))
+            {
+                newForm = form;
+                DialogResult result;
+                try
+                {
+                    result = form.ShowDialog(this);
+                }
+                finally
+                {
+                    newForm = null;
+                }
+                if (!handed)
+                {
+                    return;
+                }
+                // Read again whatever came of it: an answer that was lost may
+                // still have added it.
+                bool ok = result == DialogResult.OK;
+                bool zone = form.SavedKind == "zone";
+                zoneToPick = ok ? (zone ? form.SavedName : form.SavedZone) : null;
+                ForgetChannels();
+                EnsureChannels();
+                newSaid = null;
+                if (ok)
+                {
+                    AddDetail(zone ? "The radio added the zone " + form.SavedName + "." : "The radio added the channel " + form.SavedName + " to " + form.SavedZone + ".");
+                    newSaid = zone ? "The zone " + form.SavedName + " is saved in the radio. Add channels to it with New." :
+                                     form.SavedName + " is saved in the radio, in " + form.SavedZone + ".";
+                    SayOutcome(newSaid, Tone.Green);
+                }
+            }
+        }
+
+        // A double click on a channel: the New window, filled in from it, to
+        // change it in the radio's memory (EDITCH).
+        private void OpenEdit(int row)
+        {
+            RadioChannel c = (row >= 0 && row < shownChannels.Count) ? shownChannels[row] : null;
+            RadioStatus radio = ConnectedRadio();
+            RadioZone z = SelectedZone();
+            if (c == null || z == null || newForm != null)
+            {
+                return;
+            }
+            if (radio == null || worker == null)
+            {
+                SayOutcome("The radio is not connected.", Tone.Amber);
+                return;
+            }
+            if (!radio.KnowsNew || !c.HasDetails)
+            {
+                SayOutcome("Editing channels needs newer firmware on the radio: " + Connection.FirmwareForNew + ".", Tone.Amber);
+                return;
+            }
+            bool handed = false;
+            using (var form = new NewForm(scale, zones, z.Number, c.RxHz, c.ModeText, null,
+                                          ch => { handed = true; worker.EditChannel(ch); return null; },
+                                          () => worker.RequestTgLists(), c))
+            {
+                newForm = form;
+                DialogResult result;
+                try
+                {
+                    result = form.ShowDialog(this);
+                }
+                finally
+                {
+                    newForm = null;
+                }
+                if (!handed)
+                {
+                    return;
+                }
+                // Read again: the list shows what the radio now has (a lost
+                // answer may have been a write all the same).
+                zoneToPick = z.Name;
+                ForgetChannels();
+                EnsureChannels();
+                newSaid = null;
+                if (result == DialogResult.OK)
+                {
+                    AddDetail("The radio saved the channel " + form.SavedName + (form.SavedName != c.Name ? " (was " + c.Name + ")." : "."));
+                    newSaid = form.SavedName + " is saved in the radio.";
+                    SayOutcome(newSaid, Tone.Green);
+                }
             }
         }
 

@@ -18,6 +18,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 namespace OpenGD77Companion
@@ -124,6 +125,7 @@ namespace OpenGD77Companion
         public event EventHandler SelectedIndexChanged;
         public event Action<int> RowActivated;       // double-click, or Enter
         public event Action<int> RowClicked;         // one click: the left button pressed and let go on the same row
+        public event Action<int> RowDoubleClicked;   // a double click on a row, outside its Button and Tick columns, OneClick or not
         public event Action<int, int> CellClicked;   // one click in a Button or Tick column (or Space, in a Tick column): the row and the column
 
         // A list whose rows act on one click (RowClicked): the pointer is a
@@ -560,9 +562,13 @@ namespace OpenGD77Companion
             base.OnMouseDoubleClick(e);
             int row = RowAtY(e.Y);
             int column = ColumnAtX(e.X);
-            if (e.Button == MouseButtons.Left && row >= 0 && !OneClick && !(column >= 0 && (columns[column].Button || columns[column].Tick)))
+            if (e.Button == MouseButtons.Left && row >= 0 && !(ShowHeader && e.Y < HeaderHeight) && !(column >= 0 && (columns[column].Button || columns[column].Tick)))
             {
-                RowActivated?.Invoke(row);
+                RowDoubleClicked?.Invoke(row);
+                if (!OneClick)
+                {
+                    RowActivated?.Invoke(row);
+                }
             }
         }
 
@@ -993,7 +999,7 @@ namespace OpenGD77Companion
             Theme.Draw(g, c.Text, font, r, ink, right ? (Theme.OneLine | TextFormatFlags.Right) : Theme.OneLine);
         }
 
-        // A square box with a hard edge, in the middle of where: empty, or lit
+        // A box with softly rounded corners, in the middle of where: empty, or lit
         // as the radio's display is with a tick (all) or a bar (some) in it.
         public static void DrawTickBox(Graphics g, Rectangle where, CheckState state, bool hover, bool enabled)
         {
@@ -1006,9 +1012,13 @@ namespace OpenGD77Companion
             bool on = state != CheckState.Unchecked;
             Color face = !enabled ? Theme.Surface : (on ? Theme.Lit : Color.White);
             Color edge = !enabled ? Theme.Disabled : (on ? Theme.LitStrong : (hover ? Theme.Text : Theme.LineStrong));
-            Theme.Fill(g, edge, box);
+            SmoothingMode before = g.SmoothingMode;
+            Theme.Smooth(g);
+            float radius = Theme.S(3f);
+            Theme.FillRound(g, edge, box, radius);
             int w = Theme.EdgeWidth * ((hover && enabled) ? 2 : 1);
-            Theme.Fill(g, face, new Rectangle(box.X + w, box.Y + w, box.Width - w * 2, box.Height - w * 2));
+            Theme.FillRound(g, face, new Rectangle(box.X + w, box.Y + w, box.Width - w * 2, box.Height - w * 2), Math.Max(0f, radius - w));
+            g.SmoothingMode = before;
             Color ink = enabled ? Theme.LitDark : Theme.Disabled;
             if (state == CheckState.Checked)
             {

@@ -172,6 +172,7 @@ namespace OpenGD77Companion.Preview
             new Station { Call = "W7RST", Path = "SHAWBT*,WIDE2-1", Info = ":BLN1     :Club net tonight at 7 on 146.82", Weight = 1 },
             new Station { Call = "N7UVW-5", Path = "WIDE1*,WIDE2-1", Info = "=3318.20N/11144.70W-Gilbert. Solar powered station", Weight = 1 },
             new Station { Call = "KI7CDE-9", Path = "SHAWBT*,WIDE2-1", Info = "!3338.30N/11213.40W>270/045 Westbound on the 101", Weight = 2 },
+            new Station { Call = "N7CHS-9", Path = "SHAWBT*,WIDE2-1", Info = "!3341.20N/11159.10W>145.310MHz C107 -060 Back in QTH", Weight = 2 },
         };
 
         private static Ax25Frame FrameOf(Station s)
@@ -273,6 +274,32 @@ namespace OpenGD77Companion.Preview
             typeof(SlimScroll).GetProperty("Value").SetValue(bar, Math.Max(0, r.Top - Theme.S(12)), null);
         }
 
+        private static NewForm OpenNewForm()
+        {
+            foreach (Form f in Application.OpenForms)
+            {
+                var n = f as NewForm;
+                if (n != null)
+                {
+                    return n;
+                }
+            }
+            throw new InvalidOperationException("no New window is open");
+        }
+
+        private static BeaconForm OpenBeaconForm()
+        {
+            foreach (Form f in Application.OpenForms)
+            {
+                var b = f as BeaconForm;
+                if (b != null)
+                {
+                    return b;
+                }
+            }
+            throw new InvalidOperationException("no Send Beacon window is open");
+        }
+
         private static T Get<T>(string field) where T : class
         {
             FieldInfo f = typeof(MainForm).GetField(field, Hidden);
@@ -355,9 +382,94 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "beacon")
+            {
+                // Send Beacon: the window, a comment typed, every 10 minutes
+                // chosen, sent; the window again while the half-minute wait
+                // runs, with Stop beaconing; the beacon repeated by a
+                // digipeater and the line beside the key; the next one due.
+                After(300, () => radio.State = Pretend.Working);
+                After(5200, () => radio.Hear(FrameOf(stations[0])));
+                After(400, () => form.BeginInvoke((Action)(() => Do("OpenBeacon"))));
+                After(800, () => Shot("beacon-window"));
+                After(100, () => ((InputBox)typeof(BeaconForm).GetField("comment", Hidden).GetValue(OpenBeaconForm())).Text = "Mike, Maricopa, monitoring 146.52");
+                After(100, () => ((ChoiceButton)typeof(BeaconForm).GetField("every", Hidden).GetValue(OpenBeaconForm())).Choose(1));
+                After(300, () => Shot("beacon-typed"));
+                After(100, () => typeof(BeaconForm).GetMethod("TrySend", Hidden).Invoke(OpenBeaconForm(), null));
+                After(1500, () => Shot("beacon-sent"));
+                After(100, () => form.BeginInvoke((Action)(() => Do("OpenBeacon"))));
+                After(800, () => Shot("beacon-wait"));
+                After(100, () => OpenBeaconForm().Close());
+                After(300, () =>
+                {
+                    string info = (string)typeof(MainForm).GetField("beaconInfo", Hidden).GetValue(form);
+                    var path = new List<Ax25Address> { new Ax25Address("W7MOT", 3, true), new Ax25Address("WIDE2", 1) };
+                    radio.Hear(new Ax25Frame(Ax25Address.Parse(Aprs.ToCall), new Ax25Address(PretendRadio.Call, radio.Ssid), path, System.Text.Encoding.ASCII.GetBytes(info ?? "")));
+                });
+                After(1200, () => Shot("beacon-repeated"));
+                // The next one made due now, past the half-minute after the
+                // last: it goes by itself.
+                After(25000, () => Set("beaconNextUtc", DateTime.UtcNow));
+                After(2500, () => Shot("beacon-timed"));
+                Run();
+                return;
+            }
+            if (only == "ssid")
+            {
+                // The SSID card on the Settings page, set from here to -9.
+                radio.LinkVersion = 9;
+                After(300, () => radio.State = Pretend.Working);
+                After(5200, () => Page("settingsPage"));
+                After(400, () => Shot("ssid-settings"));
+                After(100, () => Do("AskSsid", 9));
+                After(1500, () => Shot("ssid-changed"));
+                Run();
+                return;
+            }
             if (only == "map")
             {
                 PlayMap();
+                Run();
+                return;
+            }
+            if (only == "new")
+            {
+                // New on the Channel page: the window for a channel on FM with
+                // a repeater typed, on DMR, and for a zone.
+                radio.LinkVersion = 10;
+                After(300, () => radio.State = Pretend.Working);
+                After(5000, () => Page("channelPage"));
+                After(2500, () => Shot("new-bar"));
+                After(100, () => form.BeginInvoke((Action)(() => Do("OpenNew"))));
+                After(800, () =>
+                {
+                    NewForm f = OpenNewForm();
+                    ((InputBox)typeof(NewForm).GetField("channelName", Hidden).GetValue(f)).Text = "T-Bird 70cm";
+                    ((InputBox)typeof(NewForm).GetField("rxBox", Hidden).GetValue(f)).Text = "446.150";
+                    ((Segmented)typeof(NewForm).GetField("offset", Hidden).GetValue(f)).SelectedIndex = 2;
+                    ((InputBox)typeof(NewForm).GetField("txTone", Hidden).GetValue(f)).Text = "100.0";
+                });
+                After(400, () => Shot("new-channel-fm"));
+                After(100, () => ((Segmented)typeof(NewForm).GetField("mode", Hidden).GetValue(OpenNewForm())).SelectedIndex = 1);
+                After(1200, () => Shot("new-channel-dmr"));
+                After(100, () => ((Segmented)typeof(NewForm).GetField("kind", Hidden).GetValue(OpenNewForm())).SelectedIndex = 1);
+                After(400, () => Shot("new-zone"));
+                After(100, () => ((InputBox)typeof(NewForm).GetField("zoneName", Hidden).GetValue(OpenNewForm())).Text = "Mesa Rptrs");
+                After(100, () => typeof(NewForm).GetMethod("Save", Hidden).Invoke(OpenNewForm(), null));
+                After(1500, () => Shot("new-zone-saved"));
+                Run();
+                return;
+            }
+            if (only == "edit")
+            {
+                // A double click on a channel of the Channel page: the window filled in from it.
+                radio.LinkVersion = 10;
+                After(300, () => radio.State = Pretend.Working);
+                After(5000, () => Page("channelPage"));
+                After(2500, () => form.BeginInvoke((Action)(() => Do("OpenEdit", 2))));
+                After(800, () => Shot("edit-channel"));
+                After(100, () => typeof(NewForm).GetMethod("Save", Hidden).Invoke(OpenNewForm(), null));
+                After(1500, () => Shot("edit-channel-saved"));
                 Run();
                 return;
             }
@@ -992,12 +1104,17 @@ namespace OpenGD77Companion.Preview
             After(4000, () => Shot("map-01c-message-after"));
             After(100, () => Do("PickOnMap", "W7ABC-9"));
             After(600, () => Shot("map-02-card"));
+            After(100, () => Do("PickOnMap", "N7CHS-9"));
+            After(600, () => Shot("map-02b-tune-card"));
             After(100, () => Get<Segmented>("mapLayerChoice").SelectedIndex = 2);
             After(1500, () => Shot("map-03-dark"));
             After(100, () => Get<Segmented>("mapLayerChoice").SelectedIndex = 1);
             After(100, () => Do("PickOnMap", new object[] { null }));
             After(100, () => Do("FitMapToStations"));
             After(1500, () => Shot("map-04-topo-all"));
+            After(100, () => Get<InputBox>("mapSearch").Text = "W7");
+            After(800, () => Shot("map-04b-search"));
+            After(100, () => Get<InputBox>("mapSearch").Text = "");
             After(100, () => typeof(ChoiceButton).GetMethod("Open", Hidden).Invoke(Get<ChoiceButton>("mapKindChoice"), null));
             After(800, () => Shot("map-06-type-menu"));
             After(100, () =>

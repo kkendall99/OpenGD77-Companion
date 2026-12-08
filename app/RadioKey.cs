@@ -47,8 +47,8 @@ namespace OpenGD77Companion
     internal sealed class RadioKey : Button
     {
         // The panel's colours (RadioDisplay.cs).
-        private static readonly Color PlateTop = Color.FromArgb(0x10, 0x1B, 0x2C);
-        private static readonly Color PlateBottom = Color.FromArgb(0x08, 0x10, 0x1C);
+        private static readonly Color PlateTop = RadioDisplay.PlateTop;
+        private static readonly Color PlateBottom = RadioDisplay.PlateBottom;
         private static readonly Color Glow = RadioDisplay.Glow;
         private static readonly Color FocusRing = Color.FromArgb(0x7A, 0xA7, 0xFF);
 
@@ -67,6 +67,10 @@ namespace OpenGD77Companion
         private KeyPicture picture;
         private bool redLamp;
         private bool holding;      // HoldToUse: held now, HoldStarted raised and HoldEnded not yet
+
+        // Drawn as the page's own keys are (Theme.Key), on a light panel: the
+        // Audio page's deck. Off, the key is the band's dark key.
+        public bool Light { get; set; }
 
         // Pressed with the mouse, and the press has been reported: the
         // keyboard, which the click gave it, is not wanted here.
@@ -408,7 +412,11 @@ namespace OpenGD77Companion
             }
 
             // The panel under the key.
-            if (plate.Height > 0)
+            if (Light)
+            {
+                g.Clear(Theme.Surface);
+            }
+            else if (plate.Height > 0)
             {
                 using (var ground = new LinearGradientBrush(new Rectangle(0, plate.Y - Top - 1, Width, plate.Height + 2), PlateTop, PlateBottom, 90f))
                 {
@@ -424,35 +432,39 @@ namespace OpenGD77Companion
             bool pressed = down && ready;
             float inset = Math.Max(1f, Theme.S(1f));
             var body = new RectangleF(inset / 2f, inset / 2f, Width - inset, Height - inset);
-            float radius = Math.Min(Theme.S(5f), body.Height / 2f);
+            float radius = Math.Min(Theme.Corner, body.Height / 2f);
 
             Color top, bottom, edge, ink;
-            if (!ready)
+            if (Light)
             {
-                top = Color.FromArgb(0x13, 0x1E, 0x30);
-                bottom = Color.FromArgb(0x0E, 0x17, 0x26);
-                edge = Color.FromArgb(0x1F, 0x2E, 0x47);
-                ink = Color.FromArgb(0x71, 0x84, 0xA2);
+                LightColours(pressed, out top, out bottom, out edge, out ink);
+            }
+            else if (!ready)
+            {
+                top = Color.FromArgb(0x50, 0x56, 0x5C);
+                bottom = Color.FromArgb(0x4A, 0x50, 0x56);
+                edge = Color.FromArgb(0x33, 0x37, 0x3C);
+                ink = Color.FromArgb(0x99, 0xA1, 0xAA);
             }
             else if (pressed)
             {
-                top = Color.FromArgb(0x12, 0x1C, 0x2E);
-                bottom = Color.FromArgb(0x1A, 0x28, 0x40);
-                edge = Color.FromArgb(0x4A, 0x64, 0x90);
+                top = Color.FromArgb(0x41, 0x46, 0x4C);
+                bottom = Color.FromArgb(0x4D, 0x53, 0x59);
+                edge = Color.FromArgb(0x15, 0x18, 0x1B);
                 ink = Theme.OnInk;
             }
             else if (hover)
             {
-                top = Color.FromArgb(0x33, 0x47, 0x68);
-                bottom = Color.FromArgb(0x1E, 0x2E, 0x49);
-                edge = Color.FromArgb(0x62, 0x80, 0xB0);
+                top = Color.FromArgb(0x7A, 0x82, 0x8B);
+                bottom = Color.FromArgb(0x60, 0x67, 0x6E);
+                edge = Color.FromArgb(0x15, 0x18, 0x1B);
                 ink = Theme.OnInk;
             }
             else
             {
-                top = Color.FromArgb(0x28, 0x39, 0x55);
-                bottom = Color.FromArgb(0x17, 0x24, 0x3A);
-                edge = Color.FromArgb(0x41, 0x59, 0x80);
+                top = Color.FromArgb(0x6E, 0x75, 0x7D);
+                bottom = Color.FromArgb(0x57, 0x5D, 0x64);
+                edge = Theme.InkEdge;
                 ink = Theme.OnInkSoft;
             }
             if (lit && redLamp && ready)
@@ -468,6 +480,9 @@ namespace OpenGD77Companion
             {
                 edge = Theme.Mix(edge, RadioDisplay.RedOn, 0.60f);
                 ink = Theme.OnInk;
+            }
+            else if (Light)
+            {
             }
             else if (lit)
             {
@@ -487,7 +502,7 @@ namespace OpenGD77Companion
                     // Light from above, along the key's upper edge.
                     GraphicsState inside = g.Save();
                     g.SetClip(path, CombineMode.Intersect);
-                    using (var shine = new SolidBrush(Color.FromArgb(34, Color.White)))
+                    using (var shine = new SolidBrush(Color.FromArgb(Light ? 255 : 46, Color.White)))
                     {
                         g.FillRectangle(shine, 0, 0, Width, Math.Max(1f, Theme.S(1.2f)) + inset / 2f);
                     }
@@ -497,7 +512,7 @@ namespace OpenGD77Companion
             Theme.StrokeRound(g, edge, body, radius, inset);
             if (Focused && ShowFocusCues)
             {
-                Theme.StrokeRound(g, FocusRing, body, radius, Theme.S(2f));
+                Theme.StrokeRound(g, Light ? Theme.Blue : FocusRing, body, radius, Theme.S(2f));
             }
 
             // The lamp and the word, together in the middle; a pressed key sits lower.
@@ -549,8 +564,48 @@ namespace OpenGD77Companion
             Theme.Draw(g, Text, Font, new Rectangle(x, drop, Math.Max(1, Width - x - Theme.S(2)), Height), ink);
         }
 
+        // The light key's colours, as the page's keys have them (FlatButton);
+        // REC, while recording is on, red all over as on the dark key.
+        private void LightColours(bool pressed, out Color top, out Color bottom, out Color edge, out Color ink)
+        {
+            if (lit && redLamp && ready)
+            {
+                top = pressed ? Color.FromArgb(0xA8, 0x24, 0x2B) : hover ? Color.FromArgb(0xE0, 0x48, 0x4D) : Theme.Red;
+                bottom = pressed ? Color.FromArgb(0xC0, 0x2E, 0x34) : hover ? Color.FromArgb(0xB8, 0x2C, 0x32) : Color.FromArgb(0xAE, 0x26, 0x2C);
+                edge = Theme.RedInk;
+                ink = Color.White;
+            }
+            else if (!ready)
+            {
+                top = bottom = Theme.GreySoft;
+                edge = Theme.Line;
+                ink = Theme.Disabled;
+            }
+            else if (pressed)
+            {
+                top = Theme.KeyDown;
+                bottom = Theme.KeyBottom;
+                edge = Theme.TextSoft;
+                ink = Theme.Text;
+            }
+            else
+            {
+                top = Theme.KeyTop;
+                bottom = hover ? Theme.KeyBottomHover : Theme.KeyBottom;
+                edge = hover ? Theme.TextSoft : Theme.LineStrong;
+                ink = Theme.Text;
+            }
+        }
+
         private void PaintLamp(Graphics g, float cx, float cy, float lamp)
         {
+            if (Light && !lit)
+            {
+                // A dark lens set in the light key, not as black as on the band.
+                Theme.FillCircle(g, Theme.TextMuted, cx, cy, lamp + Theme.S(1f));
+                Theme.FillCircle(g, redLamp ? Color.FromArgb(0x8A, 0x4A, 0x4F) : Color.FromArgb(0x5E, 0x6E, 0x4A), cx, cy, lamp);
+                return;
+            }
             // On the red face of a lit REC key, the lamp burns nearly white.
             Color light = !redLamp ? Glow : lit ? Color.FromArgb(0xFF, 0xD8, 0xDA) : RadioDisplay.RedOn;
             if (lit)
@@ -558,7 +613,7 @@ namespace OpenGD77Companion
                 Theme.FillCircle(g, Color.FromArgb(46, light), cx, cy, lamp + Theme.S(3f));
                 Theme.FillCircle(g, Color.FromArgb(80, light), cx, cy, lamp + Theme.S(1.5f));
             }
-            Theme.FillCircle(g, Color.FromArgb(0x04, 0x09, 0x10), cx, cy, lamp + Theme.S(1f));
+            Theme.FillCircle(g, RadioDisplay.Rim, cx, cy, lamp + Theme.S(1f));
             Theme.FillCircle(g, lit ? light : (redLamp ? RadioDisplay.RedOff : Color.FromArgb(0x24, 0x33, 0x25)), cx, cy, lamp);
             if (lit)
             {

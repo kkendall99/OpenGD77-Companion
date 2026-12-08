@@ -33,19 +33,19 @@ namespace OpenGD77Companion
     internal sealed class VolumeKnob : Control
     {
         // The panel's colours (RadioDisplay.cs, RadioKey.cs).
-        private static readonly Color PlateTop = Color.FromArgb(0x10, 0x1B, 0x2C);
-        private static readonly Color PlateBottom = Color.FromArgb(0x08, 0x10, 0x1C);
+        private static readonly Color PlateTop = RadioDisplay.PlateTop;
+        private static readonly Color PlateBottom = RadioDisplay.PlateBottom;
         private static readonly Color Glow = RadioDisplay.Glow;
         private static readonly Color FocusRing = Color.FromArgb(0x7A, 0xA7, 0xFF);
-        private static readonly Color Rim = Color.FromArgb(0x03, 0x07, 0x0D);
+        private static readonly Color Rim = RadioDisplay.Rim;
 
         // The knob: lit from above, as the keys are.
-        private static readonly Color SkirtTop = Color.FromArgb(0x68, 0x74, 0x85);
-        private static readonly Color SkirtBottom = Color.FromArgb(0x10, 0x15, 0x1D);
-        private static readonly Color FaceTop = Color.FromArgb(0x3A, 0x44, 0x52);
-        private static readonly Color FaceBottom = Color.FromArgb(0x1E, 0x25, 0x2F);
-        private static readonly Color PointerOff = Color.FromArgb(0xD5, 0xDB, 0xE3);
-        private static readonly Color PointerDim = Color.FromArgb(0x71, 0x84, 0xA2);
+        private static readonly Color SkirtTop = Color.FromArgb(0x86, 0x8D, 0x94);
+        private static readonly Color SkirtBottom = Color.FromArgb(0x26, 0x29, 0x2D);
+        private static readonly Color FaceTop = Color.FromArgb(0x5A, 0x61, 0x68);
+        private static readonly Color FaceBottom = Color.FromArgb(0x3A, 0x3F, 0x44);
+        private static readonly Color PointerOff = Color.FromArgb(0xE1, 0xE5, 0xEA);
+        private static readonly Color PointerDim = Color.FromArgb(0x99, 0xA1, 0xAA);
 
         // A dot that is not lit: the dark lens of the keys' lamps.
         private static readonly Color DotDark = Color.FromArgb(0x24, 0x33, 0x25);
@@ -56,6 +56,11 @@ namespace OpenGD77Companion
         private bool hover;
         private bool pressed;      // the left button went down on it and has not come up
         private Rectangle plate;
+
+        // Drawn for a light panel, the Audio page's deck: a brushed light
+        // knob, the volume's dots in dark grey, lit in the display's strong
+        // green while the sound plays. Off, the band's dark knob.
+        public bool Light { get; set; }
 
         // Turned by the person at the PC: the new volume.
         public event Action<int> Turned;
@@ -359,7 +364,11 @@ namespace OpenGD77Companion
             }
 
             // The panel under the knob.
-            if (plate.Height > 0)
+            if (Light)
+            {
+                g.Clear(Theme.Surface);
+            }
+            else if (plate.Height > 0)
             {
                 using (var ground = new LinearGradientBrush(new Rectangle(0, plate.Y - Top - 1, Width, plate.Height + 2), PlateTop, PlateBottom, 90f))
                 {
@@ -392,7 +401,7 @@ namespace OpenGD77Companion
             if (Focused && ShowFocusCues)
             {
                 float r = knob + Theme.S(1.5f);
-                using (var pen = new Pen(FocusRing, Math.Max(1f, Theme.S(1.5f))))
+                using (var pen = new Pen(Light ? Theme.Blue : FocusRing, Math.Max(1f, Theme.S(1.5f))))
                 {
                     g.DrawEllipse(pen, cx - r, cy - r, r * 2f, r * 2f);
                 }
@@ -405,7 +414,10 @@ namespace OpenGD77Companion
         private void PaintDots(Graphics g, float cx, float cy, float ring, float dot, float halo, int value)
         {
             int most = turn.Most;
-            Color faint = Theme.Mix(DotDark, Glow, ready ? 0.50f : 0.30f);
+            Color faint = Light ? (ready ? Theme.TextSoft : Theme.Disabled) : Theme.Mix(DotDark, Glow, ready ? 0.50f : 0.30f);
+            Color unset = Light ? Theme.Slot : DotDark;
+            Color glow = Light ? Theme.LitStrong : Glow;
+            Color dotRim = Light ? Theme.Line : Rim;
             float rim = Math.Max(0.6f, Theme.S(0.7f));
             for (int i = 0; i <= most; i++)
             {
@@ -417,11 +429,11 @@ namespace OpenGD77Companion
                 bool on = set && lit && ready;
                 if (on)
                 {
-                    Theme.FillCircle(g, Color.FromArgb(64, Glow), x, y, r + halo);
+                    Theme.FillCircle(g, Color.FromArgb(Light ? 110 : 64, Glow), x, y, r + halo);
                 }
-                Theme.FillCircle(g, Rim, x, y, r + rim);
-                Theme.FillCircle(g, on ? Glow : set ? faint : DotDark, x, y, r);
-                if (on && r >= 1.6f)
+                Theme.FillCircle(g, dotRim, x, y, r + rim);
+                Theme.FillCircle(g, on ? glow : set ? faint : unset, x, y, r);
+                if (on && r >= 1.6f && !Light)
                 {
                     Theme.FillCircle(g, Color.FromArgb(200, Color.White), x - r * 0.2f, y - r * 0.25f, r * 0.35f);
                 }
@@ -432,12 +444,16 @@ namespace OpenGD77Companion
         // face, and the line that points at the volume.
         private void PaintKnob(Graphics g, float cx, float cy, float knob, float angle, bool live)
         {
-            Theme.FillCircle(g, Color.FromArgb(150, 0, 0, 0), cx, cy + Theme.S(1.6f), knob + Theme.S(0.8f));
-            Theme.FillCircle(g, Rim, cx, cy, knob + Math.Max(1f, Theme.S(0.9f)));
+            Color skirtTop = Light ? Color.FromArgb(0xFA, 0xFB, 0xFC) : SkirtTop;
+            Color skirtBottom = Light ? Color.FromArgb(0x9A, 0xA3, 0xAE) : SkirtBottom;
+            Color faceTop = Light ? Color.FromArgb(0xE9, 0xEC, 0xEF) : FaceTop;
+            Color faceBottom = Light ? Color.FromArgb(0xC4, 0xCA, 0xD2) : FaceBottom;
+            Theme.FillCircle(g, Color.FromArgb(Light ? 55 : 150, 0, 0, 0), cx, cy + Theme.S(1.6f), knob + Theme.S(0.8f));
+            Theme.FillCircle(g, Light ? Theme.LineStrong : Rim, cx, cy, knob + Math.Max(1f, Theme.S(0.9f)));
 
-            Color top = live ? Theme.Mix(SkirtTop, Color.White, 0.12f) : SkirtTop;
+            Color top = live ? Theme.Mix(skirtTop, Color.White, 0.12f) : skirtTop;
             var box = new RectangleF(cx - knob, cy - knob, knob * 2f, knob * 2f);
-            using (var skirt = new LinearGradientBrush(RectangleF.Inflate(box, 0f, 1f), top, SkirtBottom, 90f))
+            using (var skirt = new LinearGradientBrush(RectangleF.Inflate(box, 0f, 1f), top, skirtBottom, 90f))
             {
                 g.FillEllipse(skirt, box);
             }
@@ -454,8 +470,8 @@ namespace OpenGD77Companion
             float face = knob - Theme.S(3.4f);
             int ridges = Math.Max(16, Math.Min(36, (int)Math.Round(2.0 * Math.PI * knob / Theme.S(4f))));
             float inner = face + Theme.S(0.6f), outer = knob - Theme.S(0.5f);
-            using (var dark = new Pen(Color.FromArgb(130, 0, 0, 0), Math.Max(1f, Theme.S(1.1f))))
-            using (var light = new Pen(Color.FromArgb(34, 255, 255, 255), Math.Max(0.8f, Theme.S(0.8f))))
+            using (var dark = new Pen(Color.FromArgb(Light ? 55 : 130, 0, 0, 0), Math.Max(1f, Theme.S(1.1f))))
+            using (var light = new Pen(Color.FromArgb(Light ? 150 : 34, 255, 255, 255), Math.Max(0.8f, Theme.S(0.8f))))
             {
                 for (int i = 0; i < ridges; i++)
                 {
@@ -469,15 +485,15 @@ namespace OpenGD77Companion
             // The face: flat, a little darker than the lit top of the skirt,
             // with a dark line round it and a glint along its upper left.
             var faceBox = new RectangleF(cx - face, cy - face, face * 2f, face * 2f);
-            using (var fill = new LinearGradientBrush(RectangleF.Inflate(faceBox, 0f, 1f), live ? Theme.Mix(FaceTop, Color.White, 0.08f) : FaceTop, FaceBottom, 90f))
+            using (var fill = new LinearGradientBrush(RectangleF.Inflate(faceBox, 0f, 1f), live ? Theme.Mix(faceTop, Color.White, 0.08f) : faceTop, faceBottom, 90f))
             {
                 g.FillEllipse(fill, faceBox);
             }
-            using (var edge = new Pen(Color.FromArgb(150, 0, 0, 0), Math.Max(1f, Theme.S(0.9f))))
+            using (var edge = new Pen(Color.FromArgb(Light ? 70 : 150, 0, 0, 0), Math.Max(1f, Theme.S(0.9f))))
             {
                 g.DrawEllipse(edge, faceBox);
             }
-            using (var glint = new Pen(Color.FromArgb(70, 255, 255, 255), Math.Max(1f, Theme.S(1f))))
+            using (var glint = new Pen(Color.FromArgb(Light ? 200 : 70, 255, 255, 255), Math.Max(1f, Theme.S(1f))))
             {
                 RectangleF arc = RectangleF.Inflate(faceBox, -Theme.S(1f), -Theme.S(1f));
                 g.DrawArc(glint, arc, 195f, 100f);
@@ -496,7 +512,7 @@ namespace OpenGD77Companion
                     g.DrawLine(glow, from, to);
                 }
             }
-            Color ink = on ? Glow : ready ? PointerOff : PointerDim;
+            Color ink = Light ? (on ? Theme.LitStrong : ready ? Theme.Text : Theme.Disabled) : on ? Glow : ready ? PointerOff : PointerDim;
             using (var pen = new Pen(ink, width) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
                 g.DrawLine(pen, from, to);

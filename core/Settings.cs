@@ -61,6 +61,12 @@ namespace OpenGD77Companion.Core
         public double MyLatitude { get; set; } = double.NaN;
         public double MyLongitude { get; set; } = double.NaN;
 
+        // The Send Beacon key (core/Beacon.cs): the picture this station shows
+        // as on maps, by its name in Beacon.Symbols, and the last comment sent.
+        public string BeaconSymbol { get; set; } = "";
+        public string BeaconComment { get; set; } = "";
+        public int BeaconEveryMinutes { get; set; }   // how often, as last chosen (Beacon.IntervalMinutes); 0 for once
+
         // The number of the next message identifier (MessageIds).
         public int NextMessageNumber { get; set; }
 
@@ -162,6 +168,18 @@ namespace OpenGD77Companion.Core
                     case "TalkFile":
                         s.TalkFile = value;
                         break;
+                    case "BeaconSymbol":
+                        s.BeaconSymbol = value.Trim();
+                        break;
+                    case "BeaconComment":
+                        s.BeaconComment = value;
+                        break;
+                    case "BeaconEveryMinutes":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && Array.IndexOf(Beacon.IntervalMinutes, n) >= 0)
+                        {
+                            s.BeaconEveryMinutes = n;
+                        }
+                        break;
                     case "TalkLevel":
                         if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= TalkLevelLeast && n <= TalkLevelMost)
                         {
@@ -243,6 +261,9 @@ namespace OpenGD77Companion.Core
                 "MapCentreOnNew=" + (MapCentreOnNew ? "1" : "0"),
                 "MapKind=" + OneLine(MapKind),
                 "MapAgeMinutes=" + MapAgeMinutes.ToString(CultureInfo.InvariantCulture),
+                "BeaconSymbol=" + OneLine(BeaconSymbol),
+                "BeaconComment=" + OneLine(BeaconComment),
+                "BeaconEveryMinutes=" + BeaconEveryMinutes.ToString(CultureInfo.InvariantCulture),
                 "NextMessageNumber=" + NextMessageNumber.ToString(CultureInfo.InvariantCulture),
             };
             Directory.CreateDirectory(folder);

@@ -398,10 +398,10 @@ namespace OpenGD77Companion
             {
                 int side = Theme.S(18), w = Theme.S(2);
                 var ring = new Rectangle((BoxRoom - side) / 2 - w, (Height - side) / 2 - w, side + w * 2, side + w * 2);
-                using (var pen = new Pen(Theme.Blue, w))
-                {
-                    g.DrawRectangle(pen, ring.X + w / 2, ring.Y + w / 2, ring.Width - w, ring.Height - w);
-                }
+                SmoothingMode before = g.SmoothingMode;
+                Theme.Smooth(g);
+                Theme.StrokeRound(g, Theme.Blue, ring, Theme.S(3f) + w, w);
+                g.SmoothingMode = before;
             }
             int x = BoxRoom + Theme.S(6);
             Theme.Draw(g, Text, Font, new Rectangle(x, 0, Math.Max(0, Width - x), Height), Enabled ? Theme.Text : Theme.Disabled);
@@ -1102,8 +1102,61 @@ namespace OpenGD77Companion
             g.Clear(Ground);
             Theme.Smooth(g);
             var r = new RectangleF(0, 0, Width, Height);
-            Theme.FillRound(g, Fill, r, Theme.Corner);
-            Theme.StrokeRound(g, Edge, r, Theme.Corner, Theme.EdgeWidth);
+            Theme.FillRound(g, Fill, r, Theme.PanelCorner);
+            Theme.StrokeRound(g, Edge, r, Theme.PanelCorner, Theme.EdgeWidth);
+        }
+
+        // A list or a strip that reaches the edge is cut to the rounded
+        // inside of the card, so that its corners do not stand out square.
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            ClipChildren();
+        }
+
+        protected override void OnControlAdded(ControlEventArgs e)
+        {
+            base.OnControlAdded(e);
+            e.Control.LocationChanged += (s, a) => ClipChildren();
+            e.Control.SizeChanged += (s, a) => ClipChildren();
+            e.Control.VisibleChanged += (s, a) => ClipChildren();
+        }
+
+        private void ClipChildren()
+        {
+            if (Width <= 0 || Height <= 0)
+            {
+                return;
+            }
+            float w = Theme.EdgeWidth;
+            float radius = Math.Max(0f, Theme.PanelCorner - w);
+            var inner = new RectangleF(w, w, Width - w * 2f, Height - w * 2f);
+            float reach = radius + w;
+            using (GraphicsPath path = Theme.RoundPath(inner, radius))
+            {
+                foreach (Control c in Controls)
+                {
+                    Rectangle b = c.Bounds;
+                    bool corner = (b.Left < reach || b.Right > Width - reach) && (b.Top < reach || b.Bottom > Height - reach);
+                    Region old = c.Region;
+                    if (!corner)
+                    {
+                        if (old != null)
+                        {
+                            c.Region = null;
+                            old.Dispose();
+                        }
+                        continue;
+                    }
+                    var region = new Region(path);
+                    region.Translate(-b.Left, -b.Top);
+                    c.Region = region;
+                    if (old != null)
+                    {
+                        old.Dispose();
+                    }
+                }
+            }
         }
     }
 
@@ -1169,7 +1222,7 @@ namespace OpenGD77Companion
         }
     }
 
-    // The scroll bar of the lists: a square thumb in a track of its own, that
+    // The scroll bar of the lists: a rounded thumb in a track of its own, that
     // darkens under the pointer. Value runs from 0 to Total - Page.
     internal sealed class SlimScroll : Control
     {
@@ -1332,7 +1385,9 @@ namespace OpenGD77Companion
             Rectangle thumb = across
                 ? new Rectangle(start, inset + Theme.EdgeWidth, length, Height - inset * 2 - Theme.EdgeWidth)
                 : new Rectangle(inset + Theme.EdgeWidth, start, Width - inset * 2 - Theme.EdgeWidth, length);
-            Theme.Fill(g, dragging ? Theme.TextSoft : (hover ? Theme.LineStrong : Theme.Mix(Theme.LineStrong, Theme.Hover, 0.35f)), thumb);
+            Theme.Smooth(g);
+            float narrow = Math.Min(thumb.Width, thumb.Height);
+            Theme.FillRound(g, dragging ? Theme.TextSoft : (hover ? Theme.LineStrong : Theme.Mix(Theme.LineStrong, Theme.Hover, 0.35f)), thumb, Math.Min(Theme.Corner, narrow / 2f));
         }
     }
 
