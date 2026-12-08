@@ -972,6 +972,8 @@ The program needs firmware with the USB link. The firmware's release v1.2, publi
 
 **1.11 published 7 December 2026** (tag `v1.11` at `9efe7cd`) with the firmware's v1.4 (link version 8), after the user ran both on their PC and radio ("no issues"). The 1.11 staged that morning (`89d7f30`) was never published; it is kept in `release/superseded-v1.11-staged-20261207-morning/`.
 
+**1.12 published 7 December 2026** (tag `v1.12` at `5b36722`, 1,212 checks passed): the Maps page and the rest of the 1.12 work, no new firmware; README with the user's own picture of the Maps page (`docs/screenshots/map.png`, a real capture). Zip downloaded again and its SHA-256 checked. Step 3 was skipped at the user's word: they had been running the same build, which differs only in its version number ("its fine just publish it").
+
 ---
 
 ## 10. Progress
