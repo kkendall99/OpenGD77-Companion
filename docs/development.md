@@ -996,6 +996,8 @@ The program needs firmware with the USB link. The firmware's release v1.2, publi
 
 **1.11 published 7 December 2026** (tag `v1.11` at `9efe7cd`) with the firmware's v1.4 (link version 8), after the user ran both on their PC and radio ("no issues"). The 1.11 staged that morning (`89d7f30`) was never published; it is kept in `release/superseded-v1.11-staged-20261207-morning/`.
 
+**1.13 published 8 December 2026** (tag `v1.13` at `fe410a9`, 1,235 checks passed) with the firmware's v1.5 (link version 10): everything recorded after 1.12 (New and editing channels, Tune radio, QRZ, the map search, Send Beacon, the SSID, the CC flag, the Audio filter following the radio, the level meter, the grey panel and rounded corners, the typed place winning). README pictures retaken from the preview (`map.png` and `overview.png` are the user's own captures and were kept). The user had run the 08:30 build and flashed the matching firmware before saying to publish. Zip downloaded again and its SHA-256 checked.
+
 **1.12 published 7 December 2026** (tag `v1.12` at `5b36722`, 1,212 checks passed): the Maps page and the rest of the 1.12 work, no new firmware; README with the user's own picture of the Maps page (`docs/screenshots/map.png`, a real capture). Zip downloaded again and its SHA-256 checked. Step 3 was skipped at the user's word: they had been running the same build, which differs only in its version number ("its fine just publish it").
 
 ---
