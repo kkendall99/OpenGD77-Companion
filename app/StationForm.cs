@@ -96,9 +96,10 @@ namespace OpenGD77Companion
             };
             list.Add("Time", S(160));
             list.Add("Kind", S(146));      // THIRD PARTY, in a small window
-            list.Add("Where", S(170));
+            list.Add("Heard on", S(170));  // 146.520 MHz, CH 12
+            list.Add("Where", S(130));
             list.Add("Through", S(110));
-            list.Add("Details", S(220), fill: true);
+            list.Add("Details", S(200), fill: true);
             list.CellAt = CellAt;
             list.TipAt = row => (row < rows.Count) ? PacketLog.Printable(rows[row].Frame.ToString()) : null;
             ContextMenuStrip menu = Menus.Make();
@@ -189,8 +190,10 @@ namespace OpenGD77Companion
                         return new Cell { Text = kind, Tag = (kind.Length > 0) ? StationLook.KindTone(kind) : Tone.None };
                     }
                 case 2:
-                    return new Cell { Text = MainForm.WhereText((r.Decoded != null) ? r.Decoded.Position : null, myLat, myLon, metric) };
+                    return new Cell { Text = r.On.ShortText };
                 case 3:
+                    return new Cell { Text = MainForm.WhereText((r.Decoded != null) ? r.Decoded.Position : null, myLat, myLon, metric) };
+                case 4:
                     return new Cell { Text = r.Via, Soft = true };
                 default:
                     return new Cell { Text = MainForm.PacketDetails(r.Decoded, metric) };
@@ -216,6 +219,7 @@ namespace OpenGD77Companion
                 heardText = "Last heard " + ago;
                 facts.Add(new KeyValuePair<string, string>("Last heard",
                     ago + " (" + s.LastHeardUtc.ToLocalTime().ToString("MMM d, HH:mm", CultureInfo.CurrentCulture) + ")"));
+                facts.Add(new KeyValuePair<string, string>("Heard on", s.LastOn.Known ? s.LastOn.Text : "Not recorded"));
                 facts.Add(new KeyValuePair<string, string>("Came", (s.Via == "direct") ? "directly" : "through " + s.Via));
                 facts.Add(new KeyValuePair<string, string>("Packets kept", s.Count.ToString(CultureInfo.InvariantCulture)));
                 AprsPosition p = s.Position;

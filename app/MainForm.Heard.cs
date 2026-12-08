@@ -263,6 +263,7 @@ namespace OpenGD77Companion
             if (Holding(heard))
             {
                 heardStale = true;
+                RefreshMap();   // the map does not hold still: it has no rows to move
                 return;
             }
             RefreshHeardNow();
@@ -275,6 +276,7 @@ namespace OpenGD77Companion
                 return;
             }
             heardStale = false;
+            RefreshMap();
             double lat, lon;
             MyLocation(out lat, out lon);
             string selected = SelectedHeardCall();

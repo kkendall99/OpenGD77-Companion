@@ -61,6 +61,7 @@ namespace OpenGD77Companion
         private readonly long[] keyActedAt = { Clock.LongAgo, Clock.LongAgo, Clock.LongAgo }; // when each scan key's press last went to the radio
         private int hoverFlag;                             // the flag on the glass the pointer is over: RadioDisplay.FlagMode, FlagPower or none
         private int pressedFlag;                           // and the one the mouse's button went down on
+        private long hoverFigure;                          // the figure of the frequency the pointer is over, by what it counts in Hz; 0 for none
         private long keyTurnedAt = Clock.LongAgo;          // when the Scan key last changed between SCAN and STOP
         private long listenActedAt = Clock.LongAgo;        // when a press of the Listen key last switched the sound
         private string listenState;                        // what the Listen key was last drawn for; null before the first time
@@ -110,6 +111,11 @@ namespace OpenGD77Companion
         public event Action ModeAsked;
         public event Action PowerAsked;
         public event Action SlotAsked;
+
+        // A figure of the frequency on the glass was clicked: the one that
+        // counts in that many Hz (1000000 for the MHz), up, or down with
+        // Shift held.
+        public event Action<long, bool> FigureAsked;
 
         // The keys are leaving the band while one of them has the keyboard:
         // the window says where the keyboard goes instead.
@@ -320,6 +326,20 @@ namespace OpenGD77Companion
         }
 
         // The radio as it last described itself; null when not connected.
+        // The frequency the figures on the glass were clicked to, shown until
+        // the radio is on it; -1 for the radio's own.
+        public void ShowTyped(long hz)
+        {
+            if (display.TypedHz != hz)
+            {
+                display.TypedHz = hz;
+                if (PanelShown)
+                {
+                    Invalidate(displayBox);
+                }
+            }
+        }
+
         public void SetRadio(RadioStatus r)
         {
             string before = Described(radio), after = Described(r);
@@ -805,7 +825,7 @@ namespace OpenGD77Companion
                     }
                     if (t.Badge.Length > 0)
                     {
-                        w += Theme.S(8) + Theme.TagWidth(t.Badge);
+                        w += Theme.S(8) + Theme.PillWidth(t.Badge);
                     }
                     t.Bounds = new Rectangle(x, top, w, TabsHeight);
                     x += w + Theme.S(2);
@@ -838,19 +858,22 @@ namespace OpenGD77Companion
             int tab = TabAt(e.Location);
             bool onDisplay = PanelShown && displayBox.Contains(e.Location);
             int flag = onDisplay ? display.FlagAt(e.Location) : RadioDisplay.FlagNone;
-            Cursor = (tab >= 0 || flag != RadioDisplay.FlagNone) ? Cursors.Hand : Cursors.Default;
+            long figure = (onDisplay && flag == RadioDisplay.FlagNone && radio != null && radio.KnowsSettings) ? display.FigureAt(e.Location) : 0;
+            Cursor = (tab >= 0 || flag != RadioDisplay.FlagNone || figure != 0) ? Cursors.Hand : Cursors.Default;
             if (tab != hoverTab)
             {
                 hoverTab = tab;
                 Invalidate();
             }
 
-            if (onDisplay != hoverDisplay || flag != hoverFlag)
+            if (onDisplay != hoverDisplay || flag != hoverFlag || (figure != 0) != (hoverFigure != 0))
             {
                 hoverDisplay = onDisplay;
-                tip.SetToolTip(this, (flag == RadioDisplay.FlagMode) ? ModeTip : (flag == RadioDisplay.FlagPower) ? PowerTip : (flag == RadioDisplay.FlagSlot) ? SlotTip : onDisplay ? DisplayTip : null);
+                tip.SetToolTip(this, (flag == RadioDisplay.FlagMode) ? ModeTip : (flag == RadioDisplay.FlagPower) ? PowerTip : (flag == RadioDisplay.FlagSlot) ? SlotTip
+                                   : (figure != 0) ? FigureTip : onDisplay ? DisplayTip : null);
                 SetHoverFlag(flag);
             }
+            SetHoverFigure(figure);
             if (onDisplay)
             {
                 return;
@@ -880,6 +903,7 @@ namespace OpenGD77Companion
         {
             base.OnMouseLeave(e);
             SetHoverFlag(RadioDisplay.FlagNone);
+            SetHoverFigure(0);
             if (hoverTab != -1 || hoverBar != -1 || hoverDisplay)
             {
                 hoverTab = -1;
@@ -907,7 +931,8 @@ namespace OpenGD77Companion
                        "RX is lit while the radio receives, TX while it transmits.\n" +
                        "While it transmits the meter and the figure show the power the radio is set to.\n" +
                        "SCAN blinks while the radio scans, and is steady when the scan has stopped on a channel.\n" +
-                       "Click the mode or the power at the top right of the display to change it.";
+                       "Click the mode or the power at the top right of the display to change it,\n" +
+                       "or a figure of the frequency to count it up (Shift+click: down).";
             }
         }
 
@@ -926,6 +951,24 @@ namespace OpenGD77Companion
                 Invalidate(displayBox);
             }
         }
+
+        private void SetHoverFigure(long figure)
+        {
+            if (figure == hoverFigure)
+            {
+                return;
+            }
+            hoverFigure = figure;
+            display.HotFigure = figure;
+            display.FigureDown = false;
+            if (PanelShown)
+            {
+                Invalidate(displayBox);
+            }
+        }
+
+        private const string FigureTip = "Click a figure of the frequency to count it up, Shift+click to count it down: 9 goes round to 0.\n" +
+                                         "The radio is tuned when you stop clicking. It leaves its scan and goes to its VFO.";
 
         private string ModeTip
         {
@@ -957,6 +1000,14 @@ namespace OpenGD77Companion
             {
                 SelectedIndex = tab;
             }
+            else if (e.Button == MouseButtons.Left && PanelShown && hoverFigure != 0 && display.FigureAt(e.Location) == hoverFigure)
+            {
+                // A figure of the frequency counts as the button goes down,
+                // so that quick clicks are as many steps.
+                display.FigureDown = true;
+                Invalidate(displayBox);
+                FigureAsked?.Invoke(hoverFigure, (ModifierKeys & Keys.Shift) != 0);
+            }
             else if (e.Button == MouseButtons.Left && PanelShown)
             {
                 // A flag on the glass: it acts when the button comes up on it,
@@ -973,6 +1024,14 @@ namespace OpenGD77Companion
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (display.FigureDown)
+            {
+                display.FigureDown = false;
+                if (PanelShown)
+                {
+                    Invalidate(displayBox);
+                }
+            }
             int flag = pressedFlag;
             pressedFlag = RadioDisplay.FlagNone;
             if (flag == RadioDisplay.FlagNone)
@@ -1346,23 +1405,22 @@ namespace OpenGD77Companion
                 x += words + Theme.S(8);
                 if (t.Badge.Length > 0)
                 {
-                    Theme.Smooth(g);
-                    var tag = new Rectangle(x, inside.Y, Theme.TagWidth(t.Badge), inside.Height);
+                    var pill = new Rectangle(x, inside.Y, Theme.PillWidth(t.Badge), inside.Height);
                     if (t.BadgeTone == Tone.Amber)
                     {
-                        Theme.Tag(g, t.Badge, tag, Theme.Amber, Theme.OnAmber);
+                        Theme.Pill(g, t.Badge, pill, Theme.Amber, Theme.OnAmber);
                     }
                     else if (t.BadgeTone == Tone.Red)
                     {
-                        Theme.Tag(g, t.Badge, tag, Theme.Red, Color.White); // the Audio page recording now
+                        Theme.Pill(g, t.Badge, pill, Theme.Red, Color.White); // the Audio page recording now
                     }
                     else if (on)
                     {
-                        Theme.Tag(g, t.Badge, tag, Theme.Surface, Theme.TextSoft);
+                        Theme.Pill(g, t.Badge, pill, Theme.MainKeyBottom, Theme.OnInk); // the navy of the open tab's picture
                     }
                     else
                     {
-                        Theme.Tag(g, t.Badge, tag, Theme.InkRaised, Theme.OnInkSoft);
+                        Theme.Pill(g, t.Badge, pill, Theme.InkRaised, Theme.OnInk);
                     }
                 }
             }

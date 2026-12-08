@@ -15,9 +15,9 @@ namespace OpenGD77Companion
     {
         None,
         // The pages.
-        Tower, Chat, Stack, Radio, Sliders, Pulse, Speaker,
+        Tower, Chat, Stack, Radio, Sliders, Pulse, Speaker, Map,
         // Things to press.
-        Search, Download, Plus, Send, Refresh, Check, Warning, Folder, Copy, ChevronDown, ChevronUp, Close, Trash, Play,
+        Search, Download, Plus, Minus, Send, Refresh, Check, Warning, Folder, Copy, ChevronDown, ChevronUp, Close, Trash, Play,
         // What a station is.
         Car, Home, Cloud, Person, Plane, Pin, Wave, Envelope, Boat,
     }
@@ -232,6 +232,17 @@ namespace OpenGD77Companion
                 case Glyph.Plus:
                     Lines(g, pen, 12, 5, 12, 19);
                     Lines(g, pen, 5, 12, 19, 12);
+                    break;
+
+                case Glyph.Minus:
+                    Lines(g, pen, 5, 12, 19, 12);
+                    break;
+
+                case Glyph.Map:
+                    // A map folded in three, the middle panel lower.
+                    Closed(g, pen, 3, 6, 9, 3.5f, 15, 6, 21, 3.5f, 21, 18, 15, 20.5f, 9, 18, 3, 20.5f);
+                    Lines(g, pen, 9, 3.5f, 9, 18);
+                    Lines(g, pen, 15, 6, 15, 20.5f);
                     break;
 
                 case Glyph.Send:

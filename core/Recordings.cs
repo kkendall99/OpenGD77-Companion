@@ -8,7 +8,12 @@
 // (FM: the squelch is open, and the tone is right on a channel with a tone
 // squelch) or a DMR call plays (4.7). So a stretch of frames is one opening
 // of the squelch: it begins with the first frame and ends when none has come
-// for EndAfterMs. Three things here, none of which knows about Windows:
+// for BreakMs (frames that come after that are the next recording) or, with
+// nothing after, for EndAfterMs. The radio numbers the frames it makes, so a
+// gap with no frames missing is the squelch closing, not sound lost on the
+// way; and a gap whose frames then arrive in a bunch and catch up was sound
+// held up on the way, and stays one recording. Three things here, none of
+// which knows about Windows:
 //
 //   SoundRecorder  frames to recordings, on the link's thread. Each is shaped
 //                  as the Listen key plays it (SoundShaper: the tone squelch's
@@ -186,8 +191,9 @@ namespace OpenGD77Companion.Core
 
     public sealed class SoundRecorder
     {
-        public const int EndAfterMs = 1500;        // no sound for this long: the squelch has closed, and the recording ends
-        public const int PauseMs = 200;            // no sound for this long inside a recording: as much silence is put in its place
+        public const int EndAfterMs = 1500;        // no sound for this long and none after: the recording is ended and kept
+        public const int BreakMs = 200;            // no sound for this long, none of it lost on the way: the squelch closed, and what comes next is a recording of its own
+        public const int JudgeMs = 200;            // the frames after such a gap are watched this long: if they catch up, they were held up on the way and there was no gap
         public const int ShortestMs = 500;         // shorter: the squelch only clicked open, never kept
         public const int LongestMs = 10 * 60000;   // a recording this long is ended, and the next one begun
         public const int PacketMostMs = 3000;      // no longer than this, with a packet decoded in it: it was the packet
@@ -206,6 +212,12 @@ namespace OpenGD77Companion.Core
         private long lastFrameAt;
         private int lastNumber;
         private Recording current;
+        private bool gap;              // a gap is being judged: the samples from gapAt on came after it
+        private int gapAt;
+        private long gapMs;            // how long no frame came
+        private long gapFrameAt;       // when the first frame after it came, and its number
+        private int gapNumber;
+        private Recording after;       // what came after it, should it be a recording of its own
 
         public SoundRecorder(string folder, IClock clock)
         {
@@ -261,10 +273,26 @@ namespace OpenGD77Companion.Core
                 return;
             }
             long now = clock.NowMs;
+            if (going && gap)
+            {
+                // How far ahead of a steady flow from the first frame after the
+                // gap this one came: frames held up on the way arrive together.
+                int made = (frame.Number - gapNumber) & 0xFF;
+                long ahead = (long)made * SoundFrame.Ms - (now - gapFrameAt);
+                if (gapMs - ahead < BreakMs)
+                {
+                    gap = false; // caught up: the sound went on all along
+                }
+                else if (now - gapFrameAt >= JudgeMs)
+                {
+                    Split();
+                }
+            }
+
             long hz = (radio != null) ? radio.FrequencyHz : 0;
             if (going && hz != current.FrequencyHz)
             {
-                if (Ms < RelabelMs)
+                if (Ms < RelabelMs && !gap)
                 {
                     // A scan that has stopped on a channel: its sound may come a
                     // moment before the radio says where it is.
@@ -293,12 +321,20 @@ namespace OpenGD77Companion.Core
                 {
                     Silence(lost * SoundFrame.Samples);
                 }
-                else if (quiet >= PauseMs)
+                else if (quiet >= BreakMs && !gap)
                 {
-                    // The squelch closed for a moment and opened again.
+                    // The squelch closed and opened again: another station,
+                    // most likely. What comes from here is a recording of its
+                    // own, unless the frames after this one catch up.
                     shaper.Paused();
                     shaper.Start();
-                    Silence((int)Math.Min(quiet, EndAfterMs) * SoundFrame.Rate / 1000);
+                    gap = true;
+                    gapAt = count;
+                    gapMs = quiet;
+                    gapFrameAt = now;
+                    gapNumber = frame.Number;
+                    after = new Recording { StartUtc = DateTime.UtcNow };
+                    Label(after, frame, radio);
                 }
             }
 
@@ -365,8 +401,36 @@ namespace OpenGD77Companion.Core
             {
                 return;
             }
-            going = false;
+            if (gap)
+            {
+                Split();
+            }
             shaper.Paused();
+            Keep();
+        }
+
+        // The gap was the squelch closing: what came before it is kept as one
+        // recording, and what came after goes on as the next.
+        private void Split()
+        {
+            gap = false;
+            int rest = count - gapAt;
+            var tail = new short[rest];
+            Array.Copy(samples, gapAt, tail, 0, rest);
+            count = gapAt;
+            Keep();
+            going = true;
+            packet = false;
+            count = 0;
+            current = after;
+            after = null;
+            Append(tail, rest);
+        }
+
+        // The recording is ended: its file is written, if it is long enough.
+        private void Keep()
+        {
+            going = false;
             int ms = Ms;
             if (ms < Math.Max(ShortestMs, ShortestKeptMs) || (packet && SkipPackets && ms <= PacketMostMs))
             {

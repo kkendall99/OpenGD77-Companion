@@ -551,6 +551,33 @@ namespace OpenGD77Companion
         {
             return LegendWidth(text) + S(7) * 2;
         }
+
+        // A count on a tab: its figure centred on a round-ended plate, no
+        // edge. Centred both ways, because Windows measures a legend wider
+        // than it draws it, and one set from the left looks pushed aside.
+        public static int PillHeight
+        {
+            get { return LegendHeight + S(5); }
+        }
+
+        public static int PillWidth(string text)
+        {
+            return Math.Max(PillHeight, LegendWidth(text) + PillHeight);
+        }
+
+        public static void Pill(Graphics g, string text, Rectangle r, Color back, Color ink)
+        {
+            int height = Math.Min(r.Height, PillHeight);
+            int width = Math.Min(r.Width, PillWidth(text));
+            if (width <= 0 || height <= 0)
+            {
+                return;
+            }
+            var box = new Rectangle(r.X, r.Y + (r.Height - height) / 2, width, height);
+            Smooth(g);
+            FillRound(g, back, box, height / 2f);
+            DrawLegend(g, text, box, ink, 0);
+        }
     }
 
     // The right-click menus, in the window's own colours instead of the grey

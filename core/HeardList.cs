@@ -25,15 +25,109 @@ namespace OpenGD77Companion.Core
         public AprsPosition Position { get; internal set; } // where it last said it was; null if it never has
         public DateTime PositionUtc { get; internal set; }
         public int Count { get; internal set; }
+        public HeardOn LastOn { get; internal set; } = HeardOn.Unknown; // where the radio was for its last packet
+
+        // When it last sent each kind of packet (Aprs.KindOf): Position, Weather, Telemetry...
+        internal readonly Dictionary<string, DateTime> KindsUtc = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+
+        public ICollection<string> Kinds { get { return KindsUtc.Keys; } }
+
+        // When it last sent this kind of packet; DateTime.MinValue for never.
+        public DateTime SentUtc(string kind)
+        {
+            DateTime t;
+            return KindsUtc.TryGetValue(kind ?? "", out t) ? t : DateTime.MinValue;
+        }
+    }
+
+    // Where the radio was when a packet came in: its frequency, and the
+    // channel as its screen names it. Packets kept before version 1.12 do not
+    // have it, and neither do any heard while not connected.
+    public sealed class HeardOn
+    {
+        public static readonly HeardOn Unknown = new HeardOn(0, 0, "");
+
+        public HeardOn(long frequencyHz, int number, string channel)
+        {
+            FrequencyHz = Math.Max(0, frequencyHz);
+            Number = (number > 0 && number <= 1024) ? number : 0;
+            Channel = (channel ?? "").Trim();
+        }
+
+        public long FrequencyHz { get; }
+        public int Number { get; }        // as the radio's screen gives it (Ch:); 0 on the VFO, or when the radio does not say
+        public string Channel { get; }    // the channel's name, or VFO A / VFO B; "" when the radio does not say
+
+        public bool Known { get { return FrequencyHz > 0; } }
+
+        public static HeardOn From(RadioStatus radio)
+        {
+            if (radio == null || radio.FrequencyHz <= 0)
+            {
+                return Unknown;
+            }
+            return new HeardOn(radio.FrequencyHz, radio.IsVfo ? 0 : radio.ChannelShown, radio.ChannelName);
+        }
+
+        // "144.390 MHz"
+        public string FrequencyText
+        {
+            get { return Known ? (FrequencyHz / 1000000m).ToString("0.000##", CultureInfo.InvariantCulture) + " MHz" : ""; }
+        }
+
+        // "CH 3 APRS 2M", "CH 3", "APRS 2M", "VFO A"; "" when not known.
+        public string ChannelText
+        {
+            get
+            {
+                if (Number > 0)
+                {
+                    return "CH " + Number.ToString(CultureInfo.InvariantCulture) + ((Channel.Length > 0) ? " " + Channel : "");
+                }
+                return Channel;
+            }
+        }
+
+        // "144.390 MHz, CH 3 APRS 2M"; "" when not known.
+        public string Text
+        {
+            get
+            {
+                if (!Known)
+                {
+                    return "";
+                }
+                string channel = ChannelText;
+                return (channel.Length > 0) ? FrequencyText + ", " + channel : FrequencyText;
+            }
+        }
+
+        // "144.390 MHz, CH 3": short enough for a column.
+        public string ShortText
+        {
+            get
+            {
+                if (!Known)
+                {
+                    return "";
+                }
+                if (Number > 0)
+                {
+                    return FrequencyText + ", CH " + Number.ToString(CultureInfo.InvariantCulture);
+                }
+                return (Channel.StartsWith("VFO", StringComparison.Ordinal)) ? FrequencyText + ", " + Channel : FrequencyText;
+            }
+        }
     }
 
     // One packet as it was received.
     public sealed class PacketRecord
     {
-        internal PacketRecord(DateTime whenUtc, Ax25Frame frame)
+        internal PacketRecord(DateTime whenUtc, Ax25Frame frame, HeardOn on)
         {
             WhenUtc = whenUtc;
             Frame = frame;
+            On = on ?? HeardOn.Unknown;
             Decoded = AprsDecoded.Parse(frame);
             Ax25Address via = frame.HeardVia;
             Via = (via != null) ? via.ToString() : "direct";
@@ -43,6 +137,7 @@ namespace OpenGD77Companion.Core
         public Ax25Frame Frame { get; }
         public AprsDecoded Decoded { get; }
         public string Via { get; }
+        public HeardOn On { get; }        // where the radio was; never null, HeardOn.Unknown when not known
         public string From { get { return Frame.Source.ToString(); } }
 
         // The path as APRS programs print it: WIDE1-1,W7MOT-3*,WIDE2-1
@@ -77,9 +172,10 @@ namespace OpenGD77Companion.Core
         public IList<PacketRecord> Packets { get { return packets.AsReadOnly(); } }
 
         // Takes in a packet. Returns the station's row, new or updated.
-        public HeardStation Add(Ax25Frame frame, DateTime whenUtc, string myCall)
+        // on: where the radio was when it came in; null when not known.
+        public HeardStation Add(Ax25Frame frame, DateTime whenUtc, string myCall, HeardOn on = null)
         {
-            var record = new PacketRecord(whenUtc, frame);
+            var record = new PacketRecord(whenUtc, frame, on);
             // The history file is read oldest first, and new packets come after it.
             int at = packets.Count;
             while (at > 0 && packets[at - 1].WhenUtc > whenUtc)
@@ -109,6 +205,14 @@ namespace OpenGD77Companion.Core
                 s.Via = record.Via;
                 s.LastText = info;
                 s.LastDecoded = record.Decoded;
+                s.LastOn = record.On;
+            }
+
+            string kind = Aprs.KindOf(Aprs.Describe(frame.InfoText, null));
+            DateTime before;
+            if (!s.KindsUtc.TryGetValue(kind, out before) || whenUtc > before)
+            {
+                s.KindsUtc[kind] = whenUtc;
             }
 
             // An object or an item is somewhere else than the station that sends it.
@@ -233,6 +337,21 @@ namespace OpenGD77Companion.Core
     //   2026-12-05 21:30:12Z <tab> the frame in hex <tab> the packet as text
     // The hex is what is read back; the text is for a person opening the file.
     // When the file passes MaxBytes, the older half goes.
+    // A packet as the history file kept it.
+    public sealed class LoggedPacket
+    {
+        public LoggedPacket(DateTime whenUtc, Ax25Frame frame, HeardOn on)
+        {
+            WhenUtc = whenUtc;
+            Frame = frame;
+            On = on ?? HeardOn.Unknown;
+        }
+
+        public DateTime WhenUtc { get; }
+        public Ax25Frame Frame { get; }
+        public HeardOn On { get; }
+    }
+
     public sealed class PacketLog
     {
         public const long MaxBytes = 4 * 1024 * 1024;
@@ -247,7 +366,10 @@ namespace OpenGD77Companion.Core
 
         public string FilePath { get { return path; } }
 
-        public void Append(DateTime whenUtc, byte[] frame, Ax25Frame decoded)
+        // A line: the time, the bytes, the packet as text, then (from 1.12)
+        // the frequency in Hz, the channel's number and its name. Versions
+        // before 1.12 read only the first two, so they still read the file.
+        public void Append(DateTime whenUtc, byte[] frame, Ax25Frame decoded, HeardOn on = null)
         {
             var line = new StringBuilder();
             line.Append(whenUtc.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append("Z\t");
@@ -255,7 +377,14 @@ namespace OpenGD77Companion.Core
             {
                 line.Append(b.ToString("X2", CultureInfo.InvariantCulture));
             }
-            line.Append('\t').Append(Printable(decoded.ToString())).Append("\r\n");
+            line.Append('\t').Append(Printable(decoded.ToString()));
+            if (on != null && on.Known)
+            {
+                line.Append('\t').Append(on.FrequencyHz.ToString(CultureInfo.InvariantCulture))
+                    .Append('\t').Append(on.Number.ToString(CultureInfo.InvariantCulture))
+                    .Append('\t').Append(Printable(on.Channel));
+            }
+            line.Append("\r\n");
 
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path));
             File.AppendAllText(path, line.ToString(), Encoding.UTF8);
@@ -268,9 +397,9 @@ namespace OpenGD77Companion.Core
         }
 
         // The packets in the file, oldest first: at most the last `most`.
-        public List<KeyValuePair<DateTime, Ax25Frame>> Load(int most)
+        public List<LoggedPacket> Load(int most)
         {
-            var result = new List<KeyValuePair<DateTime, Ax25Frame>>();
+            var result = new List<LoggedPacket>();
             if (!File.Exists(path))
             {
                 return result;
@@ -296,10 +425,24 @@ namespace OpenGD77Companion.Core
                 Ax25Frame frame = (bytes != null) ? Ax25Frame.Decode(bytes) : null;
                 if (frame != null)
                 {
-                    result.Add(new KeyValuePair<DateTime, Ax25Frame>(when, frame));
+                    result.Add(new LoggedPacket(when, frame, ReadOn(parts)));
                 }
             }
             return result;
+        }
+
+        // The frequency and channel after the packet's text, from 1.12.
+        private static HeardOn ReadOn(string[] parts)
+        {
+            long hz;
+            int number;
+            if (parts.Length < 6
+                || !long.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out hz)
+                || !int.TryParse(parts[4], NumberStyles.None, CultureInfo.InvariantCulture, out number))
+            {
+                return HeardOn.Unknown;
+            }
+            return new HeardOn(hz, number, parts[5]);
         }
 
         private void Trim()

@@ -93,14 +93,16 @@ namespace OpenGD77Companion.Core
             // "Destination" is the AX.25 one (APRS, APOG77...), not whom a
             // message is for: that is in Details, "To W7ABC: ...".
             Line(sb, "Time", "From", "Destination", "Path", "Through", "Kind", "Latitude", "Longitude",
-                 metric ? "Distance (km)" : "Distance (miles)", "Direction", "Details", "Packet");
+                 metric ? "Distance (km)" : "Distance (miles)", "Direction", "Details", "Packet", "Frequency (MHz)", "Channel");
             foreach (PacketRecord p in packets)
             {
                 string lat, lon, dist, dir;
                 Where((p.Decoded != null) ? p.Decoded.Position : null, myLat, myLon, metric, out lat, out lon, out dist, out dir);
                 Line(sb, Time(p.WhenUtc), Text(p.From), Text(p.Frame.Destination.ToString()), Text(p.PathText), Text(p.Via),
                      Text((p.Decoded != null) ? p.Decoded.Kind : ""), lat, lon, dist, dir,
-                     Text(HeardList.PacketText(p.Decoded, metric)), Text(PacketLog.Printable(p.Frame.InfoText)));
+                     Text(HeardList.PacketText(p.Decoded, metric)), Text(PacketLog.Printable(p.Frame.InfoText)),
+                     p.On.Known ? (p.On.FrequencyHz / 1000000m).ToString("0.000##", CultureInfo.InvariantCulture) : "",
+                     Text(p.On.ChannelText));
             }
             return sb.ToString();
         }

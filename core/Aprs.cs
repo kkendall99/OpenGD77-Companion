@@ -114,6 +114,37 @@ namespace OpenGD77Companion.Core
             return true;
         }
 
+        // The kinds of packet the Maps page can show the stations of, in the
+        // order its Type menu lists them. A kind not here goes after them.
+        public static readonly string[] KindOrder =
+        {
+            "Position", "Weather", "Telemetry", "Status", "Message", "Ack", "Reject",
+            "Bulletin", "Object", "Item", "Third party", "Other", "Empty",
+        };
+
+        // Describe's words without whom a message was for: "Message to W7ABC"
+        // and "Message for you" are both Message, "Ack to W7ABC" is Ack.
+        public static string KindOf(string described)
+        {
+            if (string.IsNullOrEmpty(described))
+            {
+                return "Empty";
+            }
+            if (described.StartsWith("Message ", StringComparison.Ordinal))
+            {
+                return "Message";
+            }
+            if (described.StartsWith("Ack ", StringComparison.Ordinal))
+            {
+                return "Ack";
+            }
+            if (described.StartsWith("Reject ", StringComparison.Ordinal))
+            {
+                return "Reject";
+            }
+            return described;
+        }
+
         // A word or two for the Heard list: what kind of packet this was.
         public static string Describe(string info, string myCall)
         {

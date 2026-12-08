@@ -80,7 +80,7 @@ namespace OpenGD77Companion
         private readonly ConcurrentQueue<Action> commands = new ConcurrentQueue<Action>();
 
         public event Action<string> StatusChanged;
-        public event Action<Ax25Frame, byte[], DateTime> PacketReceived;
+        public event Action<Ax25Frame, byte[], DateTime, HeardOn> PacketReceived;
         public event Action<string> Detail;
         public event Action<Ax25Frame, string> SendFinished;
         public event Action<List<RadioZone>> ZonesListed;
@@ -140,7 +140,8 @@ namespace OpenGD77Companion
             link.PacketReceived += (frame, bytes) =>
             {
                 DateTime when = DateTime.UtcNow;
-                Post(() => PacketReceived?.Invoke(frame, bytes, when));
+                HeardOn on = HeardOn.From(link.Radio); // where the radio is as it comes in, not by the time the window takes it
+                Post(() => PacketReceived?.Invoke(frame, bytes, when, on));
             };
             link.SendFinished += (frame, result) => Post(() => SendFinished?.Invoke(frame, result));
             link.ZonesListed += zones => Post(() => ZonesListed?.Invoke(zones));

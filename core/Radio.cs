@@ -514,6 +514,13 @@ namespace OpenGD77Companion.Core
             return true;
         }
 
+        // Whether the MD-9600 tunes to a frequency: 127 to 178 MHz and 380
+        // to 564 MHz, as its firmware says "out of band" outside them.
+        public static bool CanTune(long hz)
+        {
+            return (hz >= 127000000 && hz <= 178000000) || (hz >= 380000000 && hz <= 564000000);
+        }
+
         // "449.545", "446.00625": MHz, as it would be typed.
         public static string FrequencyText(long hz)
         {

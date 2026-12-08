@@ -2,6 +2,23 @@
 
 Every version needs the TYT MD-9600 to run the [KD7YCX Edition firmware](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX) with the USB link, version 1.2 or later. Where a version of the program uses something newer in the link, an older firmware still works with it, without that part, and the program says what is missing.
 
+## 1.12, 7 December 2026: the stations on a map
+
+No new firmware: the same as 1.11 (KD7YCX Edition v1.4 or later for everything; older versions work with less, as before).
+
+- **A new Maps page**, the second tab. Every station the radio hears that sends a position is shown on a map, with its callsign beside it. Drag the map to move it; zoom with the mouse wheel, the **-** and **+** keys, or a double-click. Three maps: **Street**, **Topo** (hills and contours) and **Dark**. A station not heard for 30 minutes turns grey.
+- **Click a station** to open its card: what kind of station it is, when it was heard, how far away it is and in which direction, what it said, and where the radio heard it. **Message** starts a conversation with it, **Details** opens its window.
+- **The sender and the receiver stand out.** The station that sent the last packet is drawn in red: red rings spread from it as its packet comes in, and its label stays red until the next packet. When the packet is a message or an acknowledgement for another station, that receiver is edged in red and a red arrow points from the sender to it, even when it is off the edge of the map. The **Last heard** plate at the top left says who sent it and what they sent; click it to go there.
+- **Center on new**: tick it and the map glides to each station as it is heard.
+- **Type** and **Heard** filters: show only the stations that sent one kind of packet (the list fills in by itself with the kinds heard so far), and only those heard in the last minute, 5 minutes, and so on up to 24 hours, or any time. Each line in the menus says how many stations it would show.
+- **Center on me** goes to this station; **All stations** fits them all on the map. The map opens where you left it.
+- The map is the first part of the program that uses the internet: the map pictures come from OpenStreetMap and OpenTopoMap. They are kept on the PC for a week, so places already seen show without the internet. The stations themselves still come only from the radio.
+- **Click the figures of the frequency** on the radio's display to change them: a click counts that figure up, a click with Shift held counts it down. A moment after the last click the radio goes to the new frequency, on its VFO, which also stops a scan.
+- **The Heard page is now called APRS.**
+- **Heard on**: every packet now keeps the frequency and the channel it was heard on. A station's window shows it, and so does the packets' CSV file.
+- **Audio page:** each time the squelch closes, what comes next is a recording of its own (before, one recording ran on across several stations). An **All** key beside Channel shows every channel's recordings. The deck's display is silver.
+- The numbers on the tabs are on round badges.
+
 ## 1.11, 7 December 2026: talk on the radio from this PC
 
 Needs newer firmware: KD7YCX Edition v1.4 or later (link version 8). With older firmware the PTT key is dim, Scan-skip and the time slot are missing, and everything else works as before.

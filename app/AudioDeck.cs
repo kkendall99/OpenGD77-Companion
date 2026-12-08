@@ -2,7 +2,7 @@
 // see license.txt. No commercial use.
 //
 // The Audio page's deck, made like the radio's panel in the band
-// (RadioDisplay.cs): the same dark plate and lit glass, two lamps at the left
+// (RadioDisplay.cs): the same dark plate, its glass silver with black figures, two lamps at the left
 // (REC, red while a recording is being made; PLAY, green while one plays),
 // and at the right the keys (RadioKey.cs): the recording before, play or
 // pause, the recording after, the volume knob for playing (VolumeKnob.cs, a
@@ -166,7 +166,7 @@ namespace OpenGD77Companion
             {
                 return;
             }
-            RadioDisplay.PaintGlass(g, glass);
+            RadioDisplay.PaintSilverGlass(g, glass);
             int padX = Theme.S(10), padY = Theme.S(7);
             var inner = new Rectangle(glass.X + padX, glass.Y + padY, glass.Width - padX * 2, glass.Height - padY * 2);
             int pitch = RadioDisplay.Dot(false);
@@ -177,8 +177,8 @@ namespace OpenGD77Companion
             {
                 return;
             }
-            using (var ink = new SolidBrush(Color.FromArgb(238, RadioDisplay.Dark)))
-            using (var ghost = new SolidBrush(Color.FromArgb(20, RadioDisplay.Dark)))
+            using (var ink = new SolidBrush(Color.FromArgb(238, RadioDisplay.SilverInk)))
+            using (var ghost = new SolidBrush(Color.FromArgb(20, RadioDisplay.SilverInk)))
             {
                 PaintTopRow(g, ink, new Rectangle(inner.X, inner.Y, inner.Width, nameHeight), pitch);
                 PaintFigures(g, ink, ghost, new Rectangle(inner.X, inner.Y + nameHeight + Theme.S(4), inner.Width, figuresHeight));
@@ -194,7 +194,7 @@ namespace OpenGD77Companion
             {
                 int flagWidth = RadioDisplay.RecFlagWidth;
                 int flagHeight = Math.Min(row.Height + Theme.S(2), Theme.Caps.Height + Theme.S(2));
-                RadioDisplay.PaintRecFlag(g, new Rectangle(row.Right - flagWidth, row.Y + (row.Height - flagHeight) / 2, flagWidth, flagHeight));
+                RadioDisplay.PaintRecFlag(g, new Rectangle(row.Right - flagWidth, row.Y + (row.Height - flagHeight) / 2, flagWidth, flagHeight), RadioDisplay.SilverInk, RadioDisplay.SilverLit);
                 row.Width -= flagWidth + Theme.S(10);
             }
             int fits = row.Width / (LcdFont.Columns * pitch);
@@ -246,10 +246,10 @@ namespace OpenGD77Companion
             }
             RadioDisplay.PaintNumber(g, ink, ghost, mhz, left, row.Bottom - small, small);
             var unit = new Rectangle((int)Math.Ceiling(left + freqWidth + Theme.S(5)), row.Bottom - words + Theme.S(1), unitWidth + Theme.S(2), words);
-            Theme.Draw(g, "MHz", Theme.Caps, unit, RadioDisplay.Dark);
+            Theme.Draw(g, "MHz", Theme.Caps, unit, RadioDisplay.SilverInk);
             if (modeWidth > 0)
             {
-                Theme.Draw(g, mode, Theme.Caps, new Rectangle(row.Right - modeWidth + Theme.S(10), row.Bottom - words + Theme.S(1), modeWidth, words), RadioDisplay.Dark);
+                Theme.Draw(g, mode, Theme.Caps, new Rectangle(row.Right - modeWidth + Theme.S(10), row.Bottom - words + Theme.S(1), modeWidth, words), RadioDisplay.SilverInk);
             }
         }
 
@@ -262,12 +262,12 @@ namespace OpenGD77Companion
             bool volume = VolumeShown;
             if (!view.Loaded && !view.Live && !volume)
             {
-                Theme.Draw(g, view.Note ?? "", Theme.Caps, new Rectangle(row.X, wordTop, row.Width, words), RadioDisplay.Dark);
+                Theme.Draw(g, view.Note ?? "", Theme.Caps, new Rectangle(row.X, wordTop, row.Width, words), RadioDisplay.SilverInk);
                 return;
             }
             int labelWidth = Theme.Measure("PAUSE", Theme.Caps).Width;
             string label = volume ? "VOL" : view.Live ? (view.Blink ? "" : "REC") : view.Playing ? "PLAY" : view.Paused ? "PAUSE" : "";
-            Theme.Draw(g, label, Theme.Caps, new Rectangle(row.X, wordTop, labelWidth + Theme.S(2), words), RadioDisplay.Dark);
+            Theme.Draw(g, label, Theme.Caps, new Rectangle(row.X, wordTop, labelWidth + Theme.S(2), words), RadioDisplay.SilverInk);
 
             float left = row.X + labelWidth + Theme.S(8);
             float right = row.Right;

@@ -7,7 +7,7 @@
 // and the details for when something does not work. Written in code, without the designer, and drawn
 // with the program's own parts instead of Windows' standard ones
 // (docs/development.md, 7.2 and 7.5: Theme.cs is the look). One file
-// per page: MainForm.Heard.cs, .Messages.cs, .Packets.cs, .Channel.cs,
+// per page: MainForm.Heard.cs, .Map.cs, .Messages.cs, .Packets.cs, .Channel.cs,
 // .Audio.cs, .Settings.cs.
 
 using System;
@@ -106,7 +106,8 @@ namespace OpenGD77Companion
 
             header = new HeaderBar { Version = Program.Name + " " + Program.Version };
             pageHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Page };
-            AddPage(BuildHeardPage(), "Heard", Glyph.Tower);
+            AddPage(BuildHeardPage(), "APRS", Glyph.Tower);
+            AddPage(BuildMapPage(), "Maps", Glyph.Map);
             AddPage(BuildMessagesPage(), "Messages", Glyph.Chat);
             AddPage(BuildPacketsPage(), "Packets", Glyph.Stack);
             AddPage(BuildChannelPage(), "Channel", Glyph.Radio);
@@ -122,6 +123,7 @@ namespace OpenGD77Companion
             header.ModeAsked += OnModeAsked;
             header.PowerAsked += OnPowerAsked;
             header.SlotAsked += OnSlotAsked;
+            header.FigureAsked += OnFigureAsked;
             header.KeyboardLeaving += GiveKeyboardBack;
             WireTalk();
 
@@ -186,7 +188,14 @@ namespace OpenGD77Companion
             // Windows asks every program before it shuts down, and the shutdown
             // can still be called off: the messages are saved when asked, the
             // link and the clocks are stopped only when the window has closed.
-            FormClosing += (s, e) => SaveMessages();
+            FormClosing += (s, e) =>
+            {
+                SaveMessages();
+                if (mapSave.Enabled)
+                {
+                    SaveMapView();
+                }
+            };
             FormClosed += (s, e) => End();
             Activated += (s, e) => OnActivated();
         }
@@ -419,6 +428,7 @@ namespace OpenGD77Companion
             ShowListen(s, connected);
             ShowAudio(s, connected);
             ShowTalk(s, connected);
+            SettleFigures(s, connected);
 
             // Scan pressed while a packet of ours still waits for a clear
             // channel: the radio is asked when the packet has gone, which can
@@ -777,6 +787,8 @@ namespace OpenGD77Companion
             UpdateActivity();
             UpdateSummary();
             UpdateHeardCount();
+            UpdateMapCount();
+            AgeMap();
             UpdateChannelHeader();
             UpdateMessagesHeader();
             UpdateSettingsPlace();
@@ -799,6 +811,17 @@ namespace OpenGD77Companion
             else if (currentPage == heardPage && heardStale && !Holding(heard))
             {
                 RefreshHeardNow();
+            }
+            else if (currentPage == mapPage)
+            {
+                if (mapStale)
+                {
+                    RefreshMapNow();
+                }
+                if (!mapPlaced)
+                {
+                    PlaceMapFirst();
+                }
             }
             else if (currentPage == audioPage)
             {
@@ -948,13 +971,13 @@ namespace OpenGD77Companion
         // ------------------------------------------------------------------
         // Packets in
 
-        private void OnPacket(Ax25Frame frame, byte[] bytes, DateTime whenUtc)
+        private void OnPacket(Ax25Frame frame, byte[] bytes, DateTime whenUtc, HeardOn on)
         {
             AddDetail(PacketLog.Printable(frame.ToString()), whenUtc.ToLocalTime());
-            stations.Add(frame, whenUtc, myCall);
+            HeardStation heardNow = stations.Add(frame, whenUtc, myCall, on);
             try
             {
-                log.Append(whenUtc, bytes, frame);
+                log.Append(whenUtc, bytes, frame, on);
             }
             catch (Exception e)
             {
@@ -966,6 +989,7 @@ namespace OpenGD77Companion
             fade.Start();
             UpdateActivity();
             RefreshHeard();
+            MapHeard(heardNow);
             OnPacketAdded();
             RefreshStationForm(frame.Source.ToString());
         }
@@ -975,9 +999,9 @@ namespace OpenGD77Companion
             try
             {
                 var old = log.Load(HistoryPackets);
-                foreach (var p in old)
+                foreach (LoggedPacket p in old)
                 {
-                    stations.Add(p.Value, p.Key, null);
+                    stations.Add(p.Frame, p.WhenUtc, null, p.On);
                 }
                 AddDetail("History: " + old.Count + " packets from " + log.FilePath + ".");
             }

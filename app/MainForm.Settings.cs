@@ -51,7 +51,7 @@ namespace OpenGD77Companion
             settingsLayouts[units] = width => unitChoice.Bottom + foot;
 
             // Old stations
-            Card old = SettingsCard("The Heard list");
+            Card old = SettingsCard("The APRS list");
             TextLabel hideLabel = Words.Line("Leave out stations not heard for", Theme.Body, Theme.Text);
             hideLabel.SetBounds(left, first, Theme.Measure(hideLabel.Text, Theme.Body).Width + S(8), S(40));
             var hide = new ChoiceButton { Location = new Point(hideLabel.Right + S(8), first) };

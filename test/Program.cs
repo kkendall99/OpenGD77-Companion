@@ -43,6 +43,7 @@ namespace OpenGD77Companion.Tests
             LookingChecks();
             Section("8. Positions, weather, distance");
             PositionTests.Run();
+            MapChecks();
             Section("9. Messages, settings, CSV, and the radio's zones and channels");
             CompanionChecks();
             Section("10. The radio's sound: decoding, filtering, levelling, playing, and asking for it; the volume knob; talking from this PC");
@@ -92,6 +93,23 @@ namespace OpenGD77Companion.Tests
         private static void Section(string name)
         {
             Console.WriteLine(name);
+        }
+
+        // The Maps page's arithmetic: the tile Phoenix is on at zoom 10 (as
+        // openstreetmap.org numbers it), there and back, and the scale's lengths.
+        private static void MapChecks()
+        {
+            double world = MapMath.WorldSize(10, 256);
+            double x, y, lat, lon;
+            MapMath.ToWorld(33.4484, -112.0740, world, out x, out y);
+            Check((int)(x / 256) == 193 && (int)(y / 256) == 410, "Phoenix is on tile 10/193/410 (got " + (int)(x / 256) + "/" + (int)(y / 256) + ")");
+            MapMath.FromWorld(x, y, world, out lat, out lon);
+            Check(Math.Abs(lat - 33.4484) < 1e-9 && Math.Abs(lon + 112.0740) < 1e-9, "a place goes onto the map and back unchanged");
+            Check(MapMath.RoundDown(7.3) == 5 && MapMath.RoundDown(19) == 10 && MapMath.RoundDown(0.27) == 0.2 && MapMath.RoundDown(2) == 2, "the scale's lengths are 1, 2 or 5 times a power of ten");
+            Check(MapMath.Wrap(-1, 3) == 7 && MapMath.Wrap(8, 3) == 0, "tiles go round the world");
+            Check(MapLayers.Topo.Url(10, 193, 410) == "https://a.tile.opentopomap.org/10/193/410.png", "a tile's address: " + MapLayers.Topo.Url(10, 193, 410));
+            int z = MapMath.ZoomToFit(33.3, -112.3, 33.8, -111.5, 1000, 600, 256, 13);
+            Check(z == 10, "Phoenix and its suburbs fit 1000 by 600 pixels at zoom 10 (got " + z + ")");
         }
 
         internal static void Check(bool ok, string what)
@@ -339,15 +357,22 @@ namespace OpenGD77Companion.Tests
                 odd[odd.Length - 2] = 0xC0;
                 odd[odd.Length - 1] = 0xFF;
                 log.Append(t0, p1.Encode(), p1);
-                log.Append(t0.AddSeconds(90), odd, Ax25Frame.Decode(odd));
+                log.Append(t0.AddSeconds(90), odd, Ax25Frame.Decode(odd), new HeardOn(144390000, 3, "APRS\t2M"));
 
                 var loaded = log.Load(1000);
                 Equal(2, loaded.Count, "two packets read back");
                 if (loaded.Count == 2)
                 {
-                    Equal(t0, loaded[0].Key, "the time comes back");
-                    Check(Same(loaded[1].Value.Encode(), odd), "odd bytes come back exactly");
+                    Equal(t0, loaded[0].WhenUtc, "the time comes back");
+                    Check(!loaded[0].On.Known, "a packet without a frequency (as before 1.12) has none");
+                    Check(Same(loaded[1].Frame.Encode(), odd), "odd bytes come back exactly");
+                    Equal(144390000L, loaded[1].On.FrequencyHz, "the frequency comes back");
+                    Equal(3, loaded[1].On.Number, "the channel number comes back");
+                    Equal("APRS.2M", loaded[1].On.Channel, "a tab in the channel's name does not split the line");
+                    Equal("144.390 MHz, CH 3 APRS.2M", loaded[1].On.Text, "where it was heard");
+                    Equal("144.390 MHz, CH 3", loaded[1].On.ShortText, "short, for the column");
                 }
+                Equal("446.00625 MHz, VFO A", new HeardOn(446006250, 0, "VFO A").ShortText, "on the VFO");
                 Equal(1, log.Load(1).Count, "only the last when asked for one");
                 Equal(2, File.ReadAllLines(log.FilePath).Length, "a line feed in a packet does not split its line");
             }

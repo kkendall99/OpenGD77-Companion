@@ -1,6 +1,6 @@
 # OpenGD77 Companion
 
-A Windows program for APRS with your radio, over the radio's USB cable. The radio does the radio work: it hears and decodes the packets, and transmits. The program gives it a big screen and a keyboard. It can also play what the radio hears on the PC's speakers, record it, and work the radio's channels and scan from the PC.
+A Windows program for APRS with your radio, over the radio's USB cable. The radio does the radio work: it hears and decodes the packets, and transmits. The program gives it a big screen and a keyboard, and shows the stations on a map. It can also play what the radio hears on the PC's speakers, record it, and work the radio's channels and scan from the PC.
 
 > [!IMPORTANT]
 > **It works with one radio so far: the TYT MD-9600.** Support for more radios is on the way.
@@ -9,7 +9,7 @@ A Windows program for APRS with your radio, over the radio's USB cable. The radi
 
 ![The OpenGD77 Companion with a TYT MD-9600: the radio's display across the top, and the Audio page playing back a recording of what the radio heard](docs/screenshots/overview.png)
 
-*Above: the program at work with an MD-9600. The other pictures on this page show it with made-up sample stations.*
+*Above: the program at work with an MD-9600. The map further down is real too; the other pictures on this page show it with made-up sample stations.*
 
 - [What it does](#what-it-does)
 - [What you need](#what-you-need)
@@ -29,6 +29,7 @@ Across the top of the window is a copy of the radio's display. It shows what the
 - **The channel**, with its number as the radio shows it (CH 14), **the frequency**, the mode (FM, FMN or DMR) and the power setting. On DMR also the **time slot** (TS1 or TS2): click it to change it.
 - **RX and TX lights**: green while the radio receives, red while it transmits.
 - **The signal meter.** While the radio transmits, it shows the power instead.
+- **Click a figure of the frequency** to count it up, or click with Shift held to count it down. A moment after the last click the radio goes to the new frequency on its VFO (this also stops a scan).
 - **Click the mode** (FM) to go to the next one. **Click the power** (25W) to go to the radio's next power setting.
 - **The up and down keys** go to the channel before or after, in the zone picked on the Channel page.
 - **SCAN** starts the radio's own scan, and stops it. **NUISANCE** takes the channel it stopped on out of the scan. **CONTINUE** goes on scanning and leaves the channel in.
@@ -39,15 +40,37 @@ Across the top of the window is a copy of the radio's display. It shows what the
 |---|---|---|
 | ![Transmitting from the PTT key: the red TX light, the power, and PTT lit red](docs/screenshots/display-transmitting.png) | ![Scanning: SCAN on the display and the STOP key lit](docs/screenshots/display-scanning.png) | ![Listening: the loudspeaker key and the knob lit](docs/screenshots/display-listening.png) |
 
-### Heard
+### Maps
 
-Every station the radio hears, newest at the top, with how far away it is and in which direction.
+Every station the radio hears that sends its position, on a map, with its callsign beside it. Tune the radio to your APRS channel and watch the beacons arrive.
 
-![The Heard page: every station the radio hears, with how far away it is and in which direction](docs/screenshots/heard.png)
+![The Maps page around Phoenix: the stations heard on 144.390 MHz with their callsigns, KG0KM in red as the station heard last, and the card of KE7JVX-3 opened with its Message and Details keys](docs/screenshots/map.png)
+
+*Above: the Maps page on a real afternoon around Phoenix, on 144.390 MHz.*
+
+- **Move around**: drag the map. Zoom with the mouse wheel, the **-** and **+** keys, or a double-click where you want to look closer.
+- **Street**, **Topo** and **Dark**, at the left of the bar, choose the map: streets and towns, hills and contours, or a dark map for the evening.
+- **Center on me** goes to your own station. **All stations** fits every station on the map. The map opens where you left it.
+- **Click a station** to open its card: what kind of station it is, when it was last heard, how far away it is and in which direction, what it said, and the frequency and channel the radio heard it on. **Message** starts a conversation with it on the Messages page; **Details** opens its window with everything it sent.
+- **See who sent each packet, and who it was for.** With many stations on the map it is hard to tell which one just spoke, so the program marks it:
+  - **The sender** is drawn in red. As its packet comes in, red rings spread from it for a few seconds, and its label stays red with white letters until the next packet arrives. (In the picture above, KG0KM has just sent its position.)
+  - **The receiver**: when the packet is a message or an acknowledgement for another station, that station is edged in red, and a red arrow points from the sender to it, with a dot running along the arrow. If the receiver is off the edge of the map, the arrow still points the way.
+  - **The Last heard plate** at the top left says who sent it, what they sent and when. Click it to go to that station.
+- **Center on new**: tick it and the map glides to each station as it is heard. The zoom stays as you set it.
+- **Type**: show only the stations that sent one kind of packet (Position, Weather, Message and so on). The list fills in by itself as new kinds are heard. **Heard**: show only the stations heard in the last minute, 5 or 15 minutes, and so on up to 24 hours, or at any time. Each line in these menus says how many stations it would show, and the bar says how many of them are shown.
+- A station not heard for 30 minutes turns grey. Your own station is always shown, in the colours of the radio's display.
+
+The map needs the internet: the map pictures come from [OpenStreetMap](https://www.openstreetmap.org/copyright) and [OpenTopoMap](https://opentopomap.org). The program keeps them on the PC, so places you have already looked at show without the internet too. The stations themselves come only from your radio, never from the internet.
+
+### APRS
+
+Every station the radio hears, newest at the top, with how far away it is and in which direction. (Up to version 1.11 this page was called Heard.)
+
+![The APRS page: every station the radio hears, with how far away it is and in which direction](docs/screenshots/heard.png)
 
 - Click a column's heading to sort by it. Type in the search box to find a station or a word.
 - A message for you is marked in orange.
-- **Double-click a station** to see everything it sent: where it was, how fast it moved, its messages and its weather. **Send it a message** starts a conversation with it.
+- **Double-click a station** to see everything it sent: where it was, how fast it moved, its messages and its weather, and the frequency and channel each packet was heard on. **Send it a message** starts a conversation with it.
 - **Save as CSV** saves the list for Excel.
 
 ![A station's window: everything it sent](docs/screenshots/station.png)
@@ -66,7 +89,7 @@ APRS messages to and from other stations, set out like a phone's text messages.
 
 ### Packets
 
-Every packet the radio heard, as it was heard: when, from whom, through which digipeater, what kind and what it said. It has a search box and **Save as CSV** too.
+Every packet the radio heard, as it was heard: when, from whom, through which digipeater, what kind and what it said. It has a search box and **Save as CSV** too; the CSV file also has the frequency and channel each packet was heard on.
 
 ![The Packets page](docs/screenshots/packets.png)
 
@@ -90,10 +113,10 @@ Records what the radio hears, every time the squelch opens, and plays it back.
 
 ![The Audio page: a recording playing, and the list of recordings](docs/screenshots/audio.png)
 
-- Press **REC**. While recording is on, the key is red and a **● REC** flag shows on the radio's display at the top, so you can see it from every page.
+- Press **REC**. While recording is on, the key is red and a **● REC** flag shows on the radio's display at the top, so you can see it from every page. Each time the squelch closes, what comes next is a recording of its own, so each station's call is a separate recording.
 - **The list** shows when each recording was made, the channel, the frequency, the mode and how long it is. Click a heading to sort by it.
 - **Play**: double-click a recording, or use the keys on the deck: back to the one before, play or pause, on to the one after. When one ends, the next one plays. The knob on the deck is the volume for playing.
-- **Channel**: show only one channel's recordings, or All. Recordings made on the VFO are under DMR, VHF and UHF.
+- **Channel**: show only one channel's recordings. **All**, beside it, shows them all again. Recordings made on the VFO are under DMR, VHF and UHF.
 - Each row has a **Download** key, to save that recording where you like, and a **Delete** key.
 - **Tick boxes** to delete many at once: the box in the heading ticks them all, then **Delete selected**.
 - **Skip APRS**, in the bar over the list, skips the short bursts of a packet. **Shortest** skips anything shorter than the length it shows. Recordings stay until you delete them.
@@ -101,7 +124,7 @@ Records what the radio hears, every time the squelch opens, and plays it back.
 
 ### Settings and Details
 
-**Settings**: miles or kilometres, the sound when a message arrives, the radio's sound on the PC (the same Listen switch and volume, and **Soften FM sound**), talking on the radio from this PC (the microphone or sound file, and the level), where this station is for distances, and where the program keeps what it saves.
+**Settings**: miles or kilometres (also for the map's scale), the sound when a message arrives, the radio's sound on the PC (the same Listen switch and volume, and **Soften FM sound**), talking on the radio from this PC (the microphone or sound file, and the level), where this station is for distances, and where the program keeps what it saves.
 
 **Details**: what the program found when it looked for the radio, and what has happened since. **Copy everything** puts it on the clipboard, to paste into an e-mail when asking for help.
 
@@ -112,11 +135,12 @@ You need all of these. Without the KD7YCX Edition firmware on the radio, the pro
 - A PC with **Windows 10** (version 1903 or later) or **Windows 11**. Nothing else to install.
 - A **TYT MD-9600**. No other radio works with the program yet; more are on the way.
 - **Our firmware on it: the KD7YCX Edition, version 1.4 or later.** Get it from the [firmware's releases](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX/releases). TYT's own firmware and the standard OpenGD77 firmware will not work. Older versions of the KD7YCX Edition work too, with less: 1.3 without PTT, Scan-skip and the time slot; 1.2 also without the sound (Listen and the Audio page).
+- **The internet**, for the pictures on the Maps page only. Everything else works without it.
 - The radio's **USB cable**, and the **OpenGD77 driver** that the OpenGD77 CPS installs. If you have flashed the firmware from this PC, you already have it.
 
 ## Installing
 
-1. Open the [latest release](https://github.com/kkendall99/OpenGD77-Companion/releases/latest) and click **OpenGD77-Companion-v1.10.zip** (the number may be higher) to download it.
+1. Open the [latest release](https://github.com/kkendall99/OpenGD77-Companion/releases/latest) and click **OpenGD77-Companion-v1.12.zip** (the number may be higher) to download it.
 2. Open the downloaded zip. Inside is one file, **OpenGD77-Companion.exe**. Drag it onto your Desktop.
 3. Double-click it on the Desktop.
 4. The first time, Windows may show a blue box, **"Windows protected your PC"**. That is because the program is new and not from a big company. Click **More info**, then **Run anyway**. Windows asks only once.

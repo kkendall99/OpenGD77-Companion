@@ -53,6 +53,12 @@ namespace OpenGD77Companion
         private static readonly Color LitTop = Color.FromArgb(0xD2, 0xE4, 0x84);
         private static readonly Color LitBottom = Color.FromArgb(0xB2, 0xCB, 0x58);
         internal static readonly Color Dark = Color.FromArgb(0x18, 0x26, 0x10);
+        // The Audio page's deck: a plain silver glass with black figures, as
+        // an older tape deck or scanner has.
+        private static readonly Color SilverTop = Color.FromArgb(0xDA, 0xDD, 0xD9);
+        private static readonly Color SilverBottom = Color.FromArgb(0xB6, 0xBA, 0xB6);
+        internal static readonly Color SilverLit = Color.FromArgb(0xD0, 0xD3, 0xCF);
+        internal static readonly Color SilverInk = Color.FromArgb(0x12, 0x13, 0x15);
         private static readonly Color PlateTop = Color.FromArgb(0x10, 0x1B, 0x2C);
         private static readonly Color PlateBottom = Color.FromArgb(0x08, 0x10, 0x1C);
         private static readonly Color PlateEdge = Color.FromArgb(0x2B, 0x40, 0x61);
@@ -376,6 +382,58 @@ namespace OpenGD77Companion
             return Theme.Measure("CH", Theme.Caps).Width + Theme.S(3) + NameWidth(digits + 1, compact);
         }
 
+        // ------------------------------------------------------------------
+        // The figures of the frequency, each clicked to count it up or down
+
+        // The frequency the figures were clicked to, shown in place of the
+        // radio's until the radio is on it; -1 for the radio's own.
+        public long TypedHz = -1;
+
+        // The figure under the pointer, by what it counts in Hz (1000000 for
+        // the MHz), drawn on a faint block; 0 for none. FigureDown: the
+        // mouse's button is down on it.
+        public long HotFigure { get; set; }
+        public bool FigureDown { get; set; }
+
+        private readonly RectangleF[] figureBoxes = new RectangleF[8];   // where each figure was last drawn; empty when it was not
+        private readonly long[] figurePlaces = new long[8];
+
+        private void PlaceFigures(string text, float x, float y, float h, long place, ref int at)
+        {
+            foreach (char c in text)
+            {
+                if (c == '.')
+                {
+                    x += PointStep(h);
+                    continue;
+                }
+                if (at < figureBoxes.Length)
+                {
+                    figureBoxes[at] = (c == ' ') ? RectangleF.Empty : new RectangleF(x, y, FigureWidth(h), h);
+                    figurePlaces[at] = place;
+                    at++;
+                }
+                place /= 10;
+                x += FigureStep(h);
+            }
+        }
+
+        // The figure at a point of the band, by what it counts in Hz; 0 for
+        // none. Each takes the gaps beside it, half each, and a little above
+        // and below.
+        public long FigureAt(Point p)
+        {
+            for (int i = 0; i < figureBoxes.Length; i++)
+            {
+                RectangleF box = figureBoxes[i];
+                if (!box.IsEmpty && RectangleF.Inflate(box, box.Height * 0.10f + Theme.S(1), Theme.S(3)).Contains(p))
+                {
+                    return figurePlaces[i];
+                }
+            }
+            return 0;
+        }
+
         // The size it is drawn at when there is room.
         public Size Natural(bool compact)
         {
@@ -405,6 +463,7 @@ namespace OpenGD77Companion
             powerFlag = Rectangle.Empty;
             modeFlag = Rectangle.Empty;
             slotFlag = Rectangle.Empty;
+            Array.Clear(figureBoxes, 0, figureBoxes.Length);
             try
             {
                 PaintPlate(g, box);
@@ -459,18 +518,23 @@ namespace OpenGD77Companion
 
         internal static void PaintRecFlag(Graphics g, Rectangle box)
         {
+            PaintRecFlag(g, box, Dark, Lit);
+        }
+
+        internal static void PaintRecFlag(Graphics g, Rectangle box, Color dark, Color lit)
+        {
             Theme.Smooth(g);
             using (GraphicsPath path = Theme.RoundPath(box, Theme.S(3f)))
-            using (var full = new SolidBrush(Dark))
+            using (var full = new SolidBrush(dark))
             {
                 g.FillPath(full, path);
             }
             float d = Theme.S(7f);
             int word = Theme.Measure("REC", Theme.Caps).Width;
             float x = box.X + (box.Width - (d + Theme.S(4) + word)) / 2f;
-            Theme.FillCircle(g, Lit, x + d / 2f, box.Y + box.Height / 2f, d / 2f);
+            Theme.FillCircle(g, lit, x + d / 2f, box.Y + box.Height / 2f, d / 2f);
             int left = (int)Math.Round(x + d + Theme.S(4));
-            Theme.Draw(g, "REC", Theme.Caps, new Rectangle(left, box.Y, word + Theme.S(2), box.Height), Lit);
+            Theme.Draw(g, "REC", Theme.Caps, new Rectangle(left, box.Y, word + Theme.S(2), box.Height), lit);
         }
 
         // One light: a dark lens when off; lit, bright in the middle with a
@@ -506,23 +570,34 @@ namespace OpenGD77Companion
         // and left edges, where it sits lower than the panel.
         internal static void PaintGlass(Graphics g, Rectangle glass)
         {
+            PaintGlass(g, glass, LitTop, LitBottom, Dark);
+        }
+
+        // The Audio page's deck: the same glass in silver.
+        internal static void PaintSilverGlass(Graphics g, Rectangle glass)
+        {
+            PaintGlass(g, glass, SilverTop, SilverBottom, SilverInk);
+        }
+
+        private static void PaintGlass(Graphics g, Rectangle glass, Color top, Color bottom, Color dark)
+        {
             Theme.Smooth(g);
             float radius = Theme.S(5f);
             Theme.FillRound(g, Rim, RectangleF.Inflate(glass, Theme.S(1.5f), Theme.S(1.5f)), radius + Theme.S(1.5f));
             using (GraphicsPath path = Theme.RoundPath(glass, radius))
             {
-                using (var fill = new LinearGradientBrush(new Rectangle(glass.X, glass.Y - 1, glass.Width, glass.Height + 2), LitTop, LitBottom, 90f))
+                using (var fill = new LinearGradientBrush(new Rectangle(glass.X, glass.Y - 1, glass.Width, glass.Height + 2), top, bottom, 90f))
                 {
                     g.FillPath(fill, path);
                 }
                 GraphicsState inside = g.Save();
                 g.SetClip(path, CombineMode.Intersect);
                 int deep = Theme.S(6);
-                using (var shade = new LinearGradientBrush(new Rectangle(glass.X, glass.Y - 1, glass.Width, deep + 1), Color.FromArgb(70, Dark), Color.FromArgb(0, Dark), 90f))
+                using (var shade = new LinearGradientBrush(new Rectangle(glass.X, glass.Y - 1, glass.Width, deep + 1), Color.FromArgb(70, dark), Color.FromArgb(0, dark), 90f))
                 {
                     g.FillRectangle(shade, glass.X, glass.Y, glass.Width, deep);
                 }
-                using (var shade = new LinearGradientBrush(new Rectangle(glass.X - 1, glass.Y, deep + 1, glass.Height), Color.FromArgb(45, Dark), Color.FromArgb(0, Dark), 0f))
+                using (var shade = new LinearGradientBrush(new Rectangle(glass.X - 1, glass.Y, deep + 1, glass.Height), Color.FromArgb(45, dark), Color.FromArgb(0, dark), 0f))
                 {
                     g.FillRectangle(shade, glass.X, glass.Y, deep, glass.Height);
                 }
@@ -683,14 +758,28 @@ namespace OpenGD77Companion
         {
             Theme.Smooth(g);
             float h = row.Height;
-            long hz = Math.Max(0, radio.FrequencyHz);
+            long hz = Math.Max(0, (TypedHz >= 0) ? TypedHz : radio.FrequencyHz);
             string mhz = (hz / 1000000).ToString(CultureInfo.InvariantCulture).PadLeft(3);
             string khz = (hz / 1000 % 1000).ToString("000", CultureInfo.InvariantCulture);
             string rest = (hz / 10 % 100).ToString("00", CultureInfo.InvariantCulture);
 
+            // Where each figure stands, for a click on it, and the one under
+            // the pointer on a faint block, as a radio's cursor is.
+            float small = (float)Math.Round(h * 0.62f);
+            float smallLeft = row.X + NumberWidth(mhz + "." + khz, h) + (FigureStep(h) - FigureWidth(h)) + h * 0.10f;
+            int at = 0;
+            PlaceFigures(mhz + "." + khz, row.X, row.Y, h, 100000000L, ref at);
+            PlaceFigures(rest, smallLeft, row.Bottom - small, small, 100L, ref at);
+            for (int i = 0; i < figureBoxes.Length; i++)
+            {
+                if (HotFigure != 0 && figurePlaces[i] == HotFigure)
+                {
+                    Theme.FillRound(g, Color.FromArgb(FigureDown ? 70 : 38, Dark), RectangleF.Inflate(figureBoxes[i], Theme.S(1.5f), Theme.S(1.5f)), Theme.S(2f));
+                }
+            }
+
             float x = row.X;
             x = PaintNumber(g, ink, ghost, mhz + "." + khz, x, row.Y, h);
-            float small = (float)Math.Round(h * 0.62f);
             x = PaintNumber(g, ink, ghost, rest, x + h * 0.10f, row.Bottom - small, small);
             int words = Theme.Caps.Height;
             int unitWidth = Theme.Measure("MHz", Theme.Caps).Width;

@@ -89,6 +89,12 @@ namespace OpenGD77Companion
         // the band's keys. The link answers once for each time asked.
         private readonly Dictionary<string, Queue<bool>> selectsOut = new Dictionary<string, Queue<bool>>();
         private bool modeFromBand;                    // the last change of mode was asked on the radio's panel, not on this page
+        private bool tuneFromBand;                    // the last tuning was asked with the figures on the radio's display, not on this page
+        private long figuresHz = -1;                  // the frequency the figures on the display were clicked to; -1 for none
+        private long figuresAt;                       // when the last figure was clicked
+        private bool figuresSent;                     // the radio has been asked to tune to figuresHz
+        private long figuresSentAt;
+        private bool figuresWarned;                   // the band has said that the radio cannot tune to figuresHz
         private bool tuneTyping;                      // the frequency box holds what is being typed, not what the radio says
         private bool settingTune;                     // this page is writing in the box
         private long tuneRadioHz = -1;                // the radio's frequency when the box was last looked at
@@ -1139,6 +1145,98 @@ namespace OpenGD77Companion
             UpdateTuneCard();
         }
 
+        // A figure of the frequency on the radio's display clicked: it counts
+        // up one, or down with Shift, 9 round to 0 and 0 round to 9, without
+        // carrying into the figure before it. The display shows the new
+        // frequency at once; the radio is tuned to it when the clicks pause
+        // (SettleFigures), which ends its scan and leaves it on its VFO.
+        private const int FiguresPauseMs = 700;
+
+        private void OnFigureAsked(long place, bool down)
+        {
+            LinkSnapshot now = Fresh();
+            if (now == null || place <= 0 || !CanSet(now, true, "the frequency"))
+            {
+                return;
+            }
+            long hz = (figuresHz >= 0) ? figuresHz : now.Radio.FrequencyHz;
+            int digit = (int)(hz / place % 10);
+            int next = (digit + (down ? 9 : 1)) % 10;
+            hz += (next - digit) * place;
+            figuresHz = hz;
+            figuresAt = Clock.Now;
+            figuresSent = false;
+            figuresWarned = false;
+            header.ShowTyped(hz);
+        }
+
+        // 25 times a second: the radio tuned to the clicked figures once the
+        // clicks have paused, and the display given back to the radio once
+        // it is on them. A frequency the radio cannot tune to stays on the
+        // display for more clicks, and is said why; after six seconds without
+        // a click it goes.
+        private void SettleFigures(LinkSnapshot s, bool connected)
+        {
+            if (figuresHz < 0)
+            {
+                return;
+            }
+            if (!connected)
+            {
+                ForgetFigures();
+                return;
+            }
+            long quiet = Clock.Now - figuresAt;
+            if (figuresSent)
+            {
+                if (s.Radio.FrequencyHz == figuresHz || Clock.Now - figuresSentAt >= 2000)
+                {
+                    ForgetFigures();
+                }
+                return;
+            }
+            if (quiet < FiguresPauseMs)
+            {
+                return;
+            }
+            if (!RadioSettings.CanTune(figuresHz))
+            {
+                if (!figuresWarned)
+                {
+                    figuresWarned = true;
+                    SayScan("The radio cannot tune to " + RadioSettings.FrequencyText(figuresHz) + " MHz. It tunes from 127 to 178 MHz and from 380 to 564 MHz.");
+                }
+                if (quiet >= 6000)
+                {
+                    ForgetFigures();
+                }
+                return;
+            }
+            string mode = modeAsked.From(s.Radio.ModeText);
+            if (!RadioSettings.IsMode(mode))
+            {
+                mode = RadioSettings.Modes[0];
+            }
+            int squelch = (mode != "DMR" && s.Radio.HasSquelch) ? s.Radio.Squelch : 0;
+            figuresSent = true;
+            figuresSentAt = Clock.Now;
+            tuneFromBand = true;
+            if (figuresWarned)
+            {
+                SayScan(null);
+            }
+            AddDetail("Asking the radio to tune its VFO to " + RadioSettings.FrequencyText(figuresHz) + " MHz, " + mode + " (the figures on its display).");
+            worker.Tune(figuresHz, mode, squelch);
+        }
+
+        private void ForgetFigures()
+        {
+            figuresHz = -1;
+            figuresSent = false;
+            figuresWarned = false;
+            header.ShowTyped(-1);
+        }
+
         // The arrows before the frequency: 0.01 MHz up or down from what the
         // box shows, 0.1 MHz with Shift held, and the radio tuned to it at once.
         private void StepFrequency(int direction)
@@ -1209,6 +1307,7 @@ namespace OpenGD77Companion
             }
             int squelch = (mode != "DMR" && now.Radio.HasSquelch) ? tuneSquelch.Value : 0;
             tuneTyping = true; // the box keeps what was typed until the radio has answered
+            tuneFromBand = false;
             SayOutcome("Tuning the radio to " + RadioSettings.FrequencyText(hz) + " MHz...", Tone.Grey);
             AddDetail("Asking the radio to tune its VFO to " + RadioSettings.FrequencyText(hz) + " MHz, " + mode + ".");
             worker.Tune(hz, mode, squelch);
@@ -1392,15 +1491,19 @@ namespace OpenGD77Companion
                             tuneAwaitHz = hz;
                             tuneOkAt = Clock.Now;
                         }
-                        SayOutcome("The radio is now on " + mhz + ", on its VFO. It transmits on the same frequency.", Tone.Green);
-                    }
-                    else if (result == "out of band")
-                    {
-                        SayOutcome("The radio cannot tune to " + mhz + ". It tunes from 127 to 178 MHz and from 380 to 564 MHz.", Tone.Amber);
+                        if (!tuneFromBand)
+                        {
+                            SayOutcome("The radio is now on " + mhz + ", on its VFO. It transmits on the same frequency.", Tone.Green);
+                        }
                     }
                     else
                     {
-                        SayOutcome(WhyNot(result, "The radio is not connected, so it could not be tuned.", "The radio did not tune: "), Tone.Amber);
+                        if (tuneFromBand && figuresSent)
+                        {
+                            ForgetFigures();
+                        }
+                        SayFor(tuneFromBand, (result == "out of band") ? "The radio cannot tune to " + mhz + ". It tunes from 127 to 178 MHz and from 380 to 564 MHz."
+                                                                       : WhyNot(result, "The radio is not connected, so it could not be tuned.", "The radio did not tune: "));
                     }
                     break;
             }

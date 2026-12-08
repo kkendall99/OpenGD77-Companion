@@ -68,6 +68,7 @@ namespace OpenGD77Companion
         private Panel filterBar;
         private TextLabel filterLabel;
         private ChoiceButton recordingFilter;
+        private FlatButton showAllKey;     // beside the filter: back to All in one click
         private TextLabel recordingCount;
         private FlatButton openFolder;
         private TickLabel skipPackets;
@@ -120,6 +121,14 @@ namespace OpenGD77Companion
             recordingFilter.SelectedIndexChanged += (s, e) => OnFilterPicked();
             tips.SetToolTip(filterLabel, "Show the recordings of one channel. DMR, VHF and UHF: those made on the VFO.\n" +
                                          "Each time this page opens, it goes to where the radio is.");
+            showAllKey = new FlatButton { Text = "All", Height = StripKey, Compact = true, Enabled = false };
+            showAllKey.FitWidth();
+            showAllKey.Click += (s, e) =>
+            {
+                recordingFilter.Choose(0);
+                OnFilterPicked();
+            };
+            tips.SetToolTip(showAllKey, "Show the recordings of every channel");
             recordingCount = Words.Line("", Theme.Small, Theme.TextSoft);
             openFolder = new FlatButton { Text = "Open the folder", Icon = Glyph.Folder, Height = StripKey, Compact = true };
             openFolder.FitWidth();
@@ -165,6 +174,7 @@ namespace OpenGD77Companion
             };
             filterBar.Controls.Add(filterLabel);
             filterBar.Controls.Add(recordingFilter);
+            filterBar.Controls.Add(showAllKey);
             filterBar.Controls.Add(recordingCount);
             filterBar.Controls.Add(skipPackets);
             filterBar.Controls.Add(shortestLabel);
@@ -505,6 +515,7 @@ namespace OpenGD77Companion
             names.AddRange(others);
 
             int at = (filterKind == RecordingFilterKind.Channel) ? FixedFilterText.Length + names.IndexOf(filterChannel) : (int)filterKind;
+            showAllKey.Enabled = filterKind != RecordingFilterKind.All;
             bool same = filterChoicesSet && names.Count == filterChannels.Count;
             for (int i = 0; same && i < names.Count; i++)
             {
@@ -533,7 +544,7 @@ namespace OpenGD77Companion
             int pad = StripPad, high = StripKey, gap = S(16);
             int choices = skipPackets.Width + gap + shortestLabel.Width + S(6) + shortestChoice.Width;
             int keys = deleteTicked.Width + S(6) + openFolder.Width;
-            int left = filterLabel.Width + S(8) + recordingFilter.Width;
+            int left = filterLabel.Width + S(8) + recordingFilter.Width + S(6) + showAllKey.Width;
             // One row while there is room for all of it and a short count;
             // in a narrow window the two choices go on a second row.
             bool twoRows = pad + left + S(12) + S(90) + gap + choices + gap * 2 + keys + pad > filterBar.Width;
@@ -547,6 +558,7 @@ namespace OpenGD77Companion
             int y = (StripHigh - high) / 2;
             filterLabel.SetBounds(pad, y, filterLabel.Width, high);
             recordingFilter.Location = new Point(filterLabel.Right + S(8), y);
+            showAllKey.Location = new Point(recordingFilter.Right + S(6), y);
             openFolder.Location = new Point(filterBar.Width - pad - openFolder.Width, y);
             deleteTicked.Location = new Point(openFolder.Left - S(6) - deleteTicked.Width, y);
             int x, choicesY;
@@ -555,14 +567,14 @@ namespace OpenGD77Companion
                 filterRule = -1;
                 x = pad;
                 choicesY = StripHigh + y;
-                recordingCount.SetBounds(recordingFilter.Right + S(12), y, Math.Max(0, deleteTicked.Left - recordingFilter.Right - S(24)), high);
+                recordingCount.SetBounds(showAllKey.Right + S(12), y, Math.Max(0, deleteTicked.Left - showAllKey.Right - S(24)), high);
             }
             else
             {
                 filterRule = deleteTicked.Left - gap;
                 x = filterRule - gap - choices;
                 choicesY = y;
-                recordingCount.SetBounds(recordingFilter.Right + S(12), y, Math.Max(0, x - recordingFilter.Right - S(12) - gap), high);
+                recordingCount.SetBounds(showAllKey.Right + S(12), y, Math.Max(0, x - showAllKey.Right - S(12) - gap), high);
             }
             skipPackets.SetBounds(x, choicesY, skipPackets.Width, high);
             shortestLabel.SetBounds(skipPackets.Right + gap, choicesY, shortestLabel.Width, high);
@@ -583,6 +595,7 @@ namespace OpenGD77Companion
                 filterKind = RecordingFilterKind.Channel;
                 filterChannel = filterChannels[i - FixedFilterText.Length];
             }
+            showAllKey.Enabled = filterKind != RecordingFilterKind.All;
             RefreshRecordingsNow();
         }
 

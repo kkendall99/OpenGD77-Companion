@@ -13,7 +13,7 @@
 // program's (a folder of its own under the temporary folder). It reaches into
 // the window by name (reflection) to press what a person would press, so the
 // program itself carries nothing for the preview beyond LinkWorker.PortsFor,
-// LinkWorker.SoundFor and Program.DataFolder.
+// LinkWorker.SoundFor, TileStore.Pretend and Program.DataFolder.
 
 using System;
 using System.Collections.Generic;
@@ -123,6 +123,7 @@ namespace OpenGD77Companion.Preview
             LinkWorker.PortsFor = detail => radio;
             LinkWorker.SoundFor = () => sound;
             LinkWorker.ClipSoundFor = () => new PretendSound();
+            TileStore.Pretend = PretendTile;
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -224,7 +225,8 @@ namespace OpenGD77Companion.Preview
                 Station s = (n < 5) ? stations[stations.Length - 1 - n] : AnyStation();
                 n++;
                 Ax25Frame frame = FrameOf(s);
-                log.Append(when, frame.Encode(), frame);
+                // The oldest were kept before 1.12, without where the radio was.
+                log.Append(when, frame.Encode(), frame, (n <= 5) ? null : new HeardOn(144390000, 1, "APRS"));
             }
         }
 
@@ -327,6 +329,35 @@ namespace OpenGD77Companion.Preview
             if (only == "talk")
             {
                 PlayTalk();
+                Run();
+                return;
+            }
+            if (only == "station")
+            {
+                // A station's window with where it was heard, and the tabs' counts.
+                After(300, () => radio.State = Pretend.Working);
+                After(5200, () => radio.Hear(FrameOf(stations[0])));
+                After(800, () => Shot("station-heard"));
+                After(100, () => Do("ShowStation", "W7ABC-9"));
+                After(900, () => Shot("station-window"));
+                Run();
+                return;
+            }
+            if (only == "figures")
+            {
+                // The figures of the frequency clicked: the MHz up one, the
+                // pointer resting on it, and then the radio tuned to it.
+                After(300, () => radio.State = Pretend.Working);
+                After(5200, () => Do("OnFigureAsked", 1000000L, false));
+                After(50, () => HotFigure(1000000L));
+                After(200, () => Shot("figures-clicked"));
+                After(2500, () => Shot("figures-tuned"));
+                Run();
+                return;
+            }
+            if (only == "map")
+            {
+                PlayMap();
                 Run();
                 return;
             }
@@ -947,6 +978,72 @@ namespace OpenGD77Companion.Preview
             After(700, () => Shot("talk-04-needs-newer-firmware"));
         }
 
+        // The Maps page: the afternoon's stations on the street map, a
+        // station's card, the other two maps, the smallest window.
+        private static void PlayMap()
+        {
+            After(300, () => radio.State = Pretend.Working);
+            After(5200, () => radio.Hear(FrameOf(stations[0])));
+            After(400, () => radio.Hear(FrameOf(stations[5])));
+            After(400, () => Page("mapPage"));
+            After(1500, () => Shot("map-01-street"));
+            After(100, () => radio.Hear(FrameOf(new Station { Call = "KJ7XYZ-14", Path = "WIDE1-1", Info = ":W7ABC-9  :Running late, save me a seat{12" })));
+            After(700, () => Shot("map-01b-message-heard"));
+            After(4000, () => Shot("map-01c-message-after"));
+            After(100, () => Do("PickOnMap", "W7ABC-9"));
+            After(600, () => Shot("map-02-card"));
+            After(100, () => Get<Segmented>("mapLayerChoice").SelectedIndex = 2);
+            After(1500, () => Shot("map-03-dark"));
+            After(100, () => Get<Segmented>("mapLayerChoice").SelectedIndex = 1);
+            After(100, () => Do("PickOnMap", new object[] { null }));
+            After(100, () => Do("FitMapToStations"));
+            After(1500, () => Shot("map-04-topo-all"));
+            After(100, () => typeof(ChoiceButton).GetMethod("Open", Hidden).Invoke(Get<ChoiceButton>("mapKindChoice"), null));
+            After(800, () => Shot("map-06-type-menu"));
+            After(100, () =>
+            {
+                Get<Settings>("settings").MapKind = "Weather";
+                Get<ChoiceButton>("mapKindChoice").Choose(2);
+                Do("RefreshMapNow");
+            });
+            After(1000, () => Shot("map-07-weather"));
+            After(100, () => form.Size = form.MinimumSize);
+            After(100, () => Do("PickOnMap", "KJ7XYZ-14"));
+            After(1500, () => Shot("map-05-smallest"));
+            After(100, () => form.Close());
+        }
+
+        // A map tile made up here, in the colours of the map it stands for:
+        // its land, streets every quarter, and its own address.
+        private static Bitmap PretendTile(MapLayer layer, int z, int x, int y)
+        {
+            bool dark = false;   // the Dark map is the street map's tiles, turned dark by the program
+            Color land = dark ? Color.FromArgb(0x26, 0x29, 0x2C) : (layer == MapLayers.Topo) ? Color.FromArgb(0xE6, 0xE4, 0xCF) : Color.FromArgb(0xF2, 0xEF, 0xE9);
+            Color street = dark ? Color.FromArgb(0x3C, 0x40, 0x44) : Color.White;
+            Color edge = dark ? Color.FromArgb(0x1A, 0x1C, 0x1E) : Color.FromArgb(0xD6, 0xD0, 0xC6);
+            var b = new Bitmap(256, 256);
+            using (Graphics g = Graphics.FromImage(b))
+            using (var road = new Pen(street, 5))
+            using (var side = new Pen(edge, 7))
+            using (var ink = new SolidBrush(Color.FromArgb(dark ? 0x60 : 0xB0, dark ? 0x60 : 0xA8, dark ? 0x60 : 0x9C)))
+            using (var font = new Font(FontFamily.GenericSansSerif, 9f))
+            {
+                g.Clear(land);
+                for (int i = 32; i < 256; i += 64)
+                {
+                    g.DrawLine(side, i, 0, i, 256);
+                    g.DrawLine(side, 0, i, 256, i);
+                }
+                for (int i = 32; i < 256; i += 64)
+                {
+                    g.DrawLine(road, i, 0, i, 256);
+                    g.DrawLine(road, 0, i, 256, i);
+                }
+                g.DrawString(z + "/" + x + "/" + y, font, ink, 4, 4);
+            }
+            return b;
+        }
+
         private static void PlayAudio()
         {
             After(300, () => radio.State = Pretend.Working);
@@ -1105,6 +1202,12 @@ namespace OpenGD77Companion.Preview
                 throw new InvalidOperationException("HeaderBar has no method SetHoverFlag");
             }
             set.Invoke(band, new object[] { flag });
+        }
+
+        private static void HotFigure(long place)
+        {
+            HeaderBar band = Get<HeaderBar>("header");
+            typeof(HeaderBar).GetMethod("SetHoverFigure", Hidden).Invoke(band, new object[] { place });
         }
 
         // A picture taken when the blinking SCAN flag on the glass is lit, or

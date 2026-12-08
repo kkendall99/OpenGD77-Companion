@@ -64,6 +64,17 @@ namespace OpenGD77Companion.Core
         // The number of the next message identifier (MessageIds).
         public int NextMessageNumber { get; set; }
 
+        // The Maps page as it was left: which map, where, how close.
+        public int MapLayer { get; set; }
+        public double MapLatitude { get; set; } = double.NaN;
+        public double MapLongitude { get; set; } = double.NaN;
+        public int MapZoom { get; set; }
+        public bool MapCentreOnNew { get; set; }   // the map moves to each station as it is heard
+        public string MapKind { get; set; } = "";  // the Maps page shows the stations that sent this kind of packet; "" for all
+        public int MapAgeMinutes { get; set; }      // ... heard within this many minutes; 0 for any time
+
+        public bool HasMapView { get { return !double.IsNaN(MapLatitude) && !double.IsNaN(MapLongitude) && MapZoom > 0; } }
+
         public bool HasMyLocation { get { return !double.IsNaN(MyLatitude) && !double.IsNaN(MyLongitude); } }
 
         public static Settings Load(string folder)
@@ -112,6 +123,18 @@ namespace OpenGD77Companion.Core
                     case "RecordSkipPackets":
                         s.RecordSkipPackets = value != "0";
                         break;
+                    case "MapCentreOnNew":
+                        s.MapCentreOnNew = value == "1";
+                        break;
+                    case "MapKind":
+                        s.MapKind = value.Trim();
+                        break;
+                    case "MapAgeMinutes":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n <= 24 * 60)
+                        {
+                            s.MapAgeMinutes = n;
+                        }
+                        break;
                     case "RecordShortestSeconds":
                         if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n <= 3600)
                         {
@@ -157,6 +180,30 @@ namespace OpenGD77Companion.Core
                             s.MyLongitude = d;
                         }
                         break;
+                    case "MapLayer":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n < 3)
+                        {
+                            s.MapLayer = n;
+                        }
+                        break;
+                    case "MapLatitude":
+                        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out d) && Math.Abs(d) <= 90)
+                        {
+                            s.MapLatitude = d;
+                        }
+                        break;
+                    case "MapLongitude":
+                        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out d) && Math.Abs(d) <= 180)
+                        {
+                            s.MapLongitude = d;
+                        }
+                        break;
+                    case "MapZoom":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n <= 20)
+                        {
+                            s.MapZoom = n;
+                        }
+                        break;
                     case "NextMessageNumber":
                         if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n))
                         {
@@ -189,6 +236,13 @@ namespace OpenGD77Companion.Core
                 "PlaybackVolume=" + PlaybackVolume.ToString(CultureInfo.InvariantCulture),
                 "MyLatitude=" + (double.IsNaN(MyLatitude) ? "" : MyLatitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "MyLongitude=" + (double.IsNaN(MyLongitude) ? "" : MyLongitude.ToString("0.000000", CultureInfo.InvariantCulture)),
+                "MapLayer=" + MapLayer.ToString(CultureInfo.InvariantCulture),
+                "MapLatitude=" + (double.IsNaN(MapLatitude) ? "" : MapLatitude.ToString("0.000000", CultureInfo.InvariantCulture)),
+                "MapLongitude=" + (double.IsNaN(MapLongitude) ? "" : MapLongitude.ToString("0.000000", CultureInfo.InvariantCulture)),
+                "MapZoom=" + MapZoom.ToString(CultureInfo.InvariantCulture),
+                "MapCentreOnNew=" + (MapCentreOnNew ? "1" : "0"),
+                "MapKind=" + OneLine(MapKind),
+                "MapAgeMinutes=" + MapAgeMinutes.ToString(CultureInfo.InvariantCulture),
                 "NextMessageNumber=" + NextMessageNumber.ToString(CultureInfo.InvariantCulture),
             };
             Directory.CreateDirectory(folder);
