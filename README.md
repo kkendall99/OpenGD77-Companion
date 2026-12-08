@@ -7,9 +7,9 @@ A Windows program for APRS with your radio, over the radio's USB cable. The radi
 >
 > **The radio must run our firmware, the [KD7YCX Edition](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX/releases).** It does not work with TYT's own firmware, or with the standard OpenGD77 firmware: the link between the radio and the PC is only in the KD7YCX Edition. Flash the radio with it first ([how to](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX#installing)).
 
-![The Heard page: every station the radio hears, with how far away it is and in which direction](docs/screenshots/heard.png)
+![The OpenGD77 Companion with a TYT MD-9600: the radio's display across the top, and the Audio page playing back a recording of what the radio heard](docs/screenshots/overview.png)
 
-*The pictures on this page show the program with made-up sample stations.*
+*Above: the program at work with an MD-9600. The other pictures on this page show it with made-up sample stations.*
 
 - [What it does](#what-it-does)
 - [What you need](#what-you-need)
@@ -41,7 +41,9 @@ Across the top of the window is a copy of the radio's display. It shows what the
 
 ### Heard
 
-Every station the radio hears, newest at the top, with how far away it is and in which direction (picture at the top of this page).
+Every station the radio hears, newest at the top, with how far away it is and in which direction.
+
+![The Heard page: every station the radio hears, with how far away it is and in which direction](docs/screenshots/heard.png)
 
 - Click a column's heading to sort by it. Type in the search box to find a station or a word.
 - A message for you is marked in orange.
