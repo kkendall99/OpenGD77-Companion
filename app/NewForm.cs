@@ -5,7 +5,16 @@
 // First what to add, a channel or a zone. A zone is only a name. A channel is
 // asked its mode next, FM or DMR, then what every channel has (a name, the
 // zone it goes in, the frequency and the offset), then what its mode needs: on
-// FM the tones and the width (wide, or narrow as the radio's FMN); on DMR the colour code, the time slot, a talk group and a TG list.
+// FM the tones and the width (wide, or narrow as the radio's FMN); on DMR the
+// colour code, the time slot and its talk groups. The talk groups are a list
+// of rows, one of them clicked as the one the channel transmits on (its
+// contact, which the radio starts on whenever it comes to the channel); the
+// radio keeps the rest as a TG list for Left and Right, which this window looks after
+// (link version 11): the channel's own list is written again, or one with the
+// same talk groups is used, or a new one is made named after the channel; a
+// list other channels use too is changed for all of them or left to them, as
+// asked. One talk group alone needs no list. Older firmware: a talk group and
+// a choice among the radio's lists, as before.
 // Save hands it to the radio (NEWZONE, NEWCH) and waits for the radio's
 // answer; a refusal shows here, in words, and the window stays open.
 // The same window edits a channel the radio has (a double click on it in the
@@ -31,6 +40,8 @@ namespace OpenGD77Companion
         private readonly Func<string, string> sendZone;
         private readonly Func<NewChannel, string> sendChannel;
         private readonly Action askTgLists;
+        private readonly TalkGroupWriter writer;
+        private readonly bool writesLists;     // the radio writes TG lists (link version 11): the rows, not the list choice
         private readonly RadioChannel editing;  // the channel edited; null for New
 
         private readonly Card card;
@@ -49,6 +60,12 @@ namespace OpenGD77Companion
         private readonly ChoiceButton colourCode, tgList;
         private readonly Segmented slot;
         private readonly InputBox talkGroup;
+        private readonly TalkGroupRows tgRows;
+        private readonly TextLabel shareNote;
+        private readonly InputBox tgName;
+        private readonly FlatButton addTg;
+        private readonly ChoiceButton copyList;
+        private readonly Segmented share;
         private readonly Notice notice;
         private readonly FlatButton saveKey, cancel;
 
@@ -58,6 +75,13 @@ namespace OpenGD77Companion
         private bool saving;                  // handed to the radio, its answer awaited
         private bool noticeShown;
         private bool arranging;
+        private NewChannel pending;           // to be saved once the talk groups' names and list are written
+        private readonly Queue<Action> steps = new Queue<Action>(); // what is still to go to the radio, in order, for Save
+        private readonly Dictionary<int, string> startNames = new Dictionary<int, string>(); // names the rows were given from the radio
+        private bool nameTyped;               // a name typed for the talk group to add: not filled in from its number
+        private bool fillingName;
+        private int listToWrite;              // what Channel() found to write first: the list's number, 0 for none,
+        private string listToWriteName;       // and its name
 
         // What was saved, for the page to say and to show: "zone" or "channel",
         // the name, and the name of the zone it is in.
@@ -69,11 +93,14 @@ namespace OpenGD77Companion
         // of the zone picked on the page. rxHz and radioMode: what the radio
         // is on now, to start from. sendZone and sendChannel hand the request
         // to the radio: null when they did, or why not. askTgLists asks the
-        // radio for its TG lists; SetTgLists brings them.
+        // radio for its TG lists; SetTgLists brings them. writer names talk
+        // groups and writes TG lists; null when the radio's firmware cannot.
         public NewForm(float scale, IList<RadioZone> zones, int zonePicked, long rxHz, string radioMode,
                        Func<string, string> sendZone, Func<NewChannel, string> sendChannel, Action askTgLists,
-                       RadioChannel editing = null)
+                       TalkGroupWriter writer, RadioChannel editing = null)
         {
+            this.writer = writer;
+            writesLists = writer != null;
             this.editing = editing;
             this.scale = scale;
             this.zones = zones;
@@ -178,6 +205,37 @@ namespace OpenGD77Companion
             tgList.SetChoices(new[] { "Reading the radio's lists..." }, 0);
             dmrNote = Words.Line("The talk group is the one it transmits to. Empty: the TG list's first.", Theme.Small, Theme.TextSoft);
 
+            // DMR on firmware that writes TG lists: the talk groups as rows.
+            tgRows = new TalkGroupRows { AccessibleName = "Talk groups" };
+            tgRows.Empty = (editing != null && !editing.IsFm) ? "Reading the radio's talk groups..." : "None yet. Type a talk group below and press Add.";
+            tgRows.Changed += (s, e) =>
+            {
+                if (noticeShown && notice.Tone == Tone.Amber && !saving)
+                {
+                    Say(null, Tone.None); // a warning about the rows is out of date once they change
+                }
+                Changed();
+            };
+            tgRows.Problem += text => Say(text, Tone.Amber);
+            tgName = NameBox("Name, like Arizona", "Name of the talk group to add");
+            addTg = new FlatButton { Text = "Add", Icon = Glyph.Plus };
+            addTg.FitWidth();
+            addTg.Click += (s, e) => AddTalkGroup();
+            copyList = new ChoiceButton { Compact = true, AccessibleName = "Copy the talk groups of one of the radio's TG lists" };
+            copyList.SetChoices(new[] { "Reading the radio's lists..." }, 0);
+            copyList.SelectedIndexChanged += (s, e) => CopyList();
+            shareNote = Words.Line("", Theme.Small, Theme.TextSoft);
+            share = new Segmented { AccessibleName = "Change the TG list for" };
+            share.SetChoices(new[] { "All of them", "Only this channel" }, 1);
+            share.SelectedIndexChanged += (s, e) => Changed();
+            if (writesLists)
+            {
+                tgLegend.Text = "Talk groups";
+                talkGroup.Cue = "Like 3104";
+                talkGroup.Box.AccessibleName = "Talk group to add";
+                dmrNote.Text = "Click the one it transmits on. The pencil changes a number or a name.";
+            }
+
             notice = new Notice { Tone = Tone.Amber, Visible = false };
 
             card.Controls.AddRange(new Control[]
@@ -189,6 +247,7 @@ namespace OpenGD77Companion
                 rxLegend, rxBox, offsetLegend, offset, offsetBox, freqNote,
                 txToneLegend, txTone, rxToneLegend, rxTone, toneNote, widthLegend, channelWidth,
                 ccLegend, colourCode, slotLegend, slot, tgLegend, talkGroup, listLegend, tgList, dmrNote,
+                tgRows, tgName, addTg, copyList, shareNote, share,
                 notice,
             });
 
@@ -203,7 +262,7 @@ namespace OpenGD77Companion
             Controls.Add(saveKey);
 
             int tab = 0;
-            foreach (Control c in new Control[] { kind, mode, zoneName, channelName, inZone, rxBox, offset, offsetBox, txTone, rxTone, channelWidth, colourCode, slot, talkGroup, tgList, saveKey, cancel })
+            foreach (Control c in new Control[] { kind, mode, zoneName, channelName, inZone, rxBox, offset, offsetBox, txTone, rxTone, channelWidth, colourCode, slot, copyList, talkGroup, tgName, addTg, share, tgList, saveKey, cancel })
             {
                 c.TabIndex = tab++;
             }
@@ -227,20 +286,65 @@ namespace OpenGD77Companion
             foreach (InputBox box in new[] { zoneName, channelName, rxBox, offsetBox, txTone, rxTone, talkGroup })
             {
                 box.Box.TextChanged += (s, e) => Changed();
+                bool adds = writesLists && box == talkGroup; // Enter adds the talk group typed
                 box.Box.KeyDown += (s, e) =>
                 {
                     if (e.KeyCode == Keys.Enter)
                     {
                         e.SuppressKeyPress = true;
-                        Save();
+                        if (adds)
+                        {
+                            AddTalkGroup();
+                        }
+                        else
+                        {
+                            Save();
+                        }
                     }
                 };
             }
+            // The talk group to add: Enter in either box adds it; its name is
+            // filled in from its number (the radio's contact, or the built-in
+            // list) until one is typed.
+            tgName.Box.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    e.SuppressKeyPress = true;
+                    AddTalkGroup();
+                }
+            };
+            tgName.Box.TextChanged += (s, e) =>
+            {
+                if (!fillingName)
+                {
+                    nameTyped = tgName.Text.Trim().Length > 0;
+                }
+            };
+            talkGroup.Box.TextChanged += (s, e) =>
+            {
+                int number;
+                if (!writesLists || nameTyped)
+                {
+                    return;
+                }
+                fillingName = true;
+                tgName.Text = (int.TryParse(talkGroup.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out number) && number > 0) ? NameFor(number) : "";
+                fillingName = false;
+            };
             if (editing != null)
             {
                 FillFrom(editing);
             }
             Changed();
+        }
+
+        // How the window names talk groups and writes TG lists on the radio.
+        // Each answers through Finished, with Connection.SetTgName or SetTgList.
+        public sealed class TalkGroupWriter
+        {
+            public Action<int, string, List<int>> WriteList;  // number, name, talk groups
+            public Action<int, string> Name;                  // talk group, name
         }
 
         // The channel edited, as the radio has it.
@@ -259,7 +363,10 @@ namespace OpenGD77Companion
             rxTone.Text = NewChannel.ToneText(c.RxTone);
             colourCode.SetChoices(Codes(), Math.Max(0, Math.Min(15, c.ColourCode)));
             slot.SelectedIndex = (c.Slot == 2) ? 1 : 0;
-            talkGroup.Text = (c.TalkGroup > 0) ? c.TalkGroup.ToString(CultureInfo.InvariantCulture) : "";
+            if (!writesLists)
+            {
+                talkGroup.Text = (c.TalkGroup > 0) ? c.TalkGroup.ToString(CultureInfo.InvariantCulture) : "";
+            }
         }
 
         private static string[] Codes()
@@ -325,18 +432,241 @@ namespace OpenGD77Companion
                 pick = found.FindIndex(t => t.Number == editing.TgList) + 1; // 0, None, when it is not among them
             }
             tgList.SetChoices(names.ToArray(), pick);
-            Arrange();
+            if (writesLists)
+            {
+                var copies = new List<string> { (found == null) ? "The radio did not list its TG lists" : (found.Count == 0) ? "The radio has no TG lists to copy" : "Copy a TG list..." };
+                if (found != null)
+                {
+                    foreach (RadioTgList t in found)
+                    {
+                        copies.Add(ListTitle(t) + " (" + t.TalkGroups.Count.ToString(CultureInfo.InvariantCulture) + ")");
+                    }
+                }
+                copyList.SetChoices(copies.ToArray(), 0);
+                copyList.Enabled = found != null && found.Count > 0;
+                RadioTgList own = OwnList();
+                if (own != null && own.Used > 1)
+                {
+                    string count = own.Used.ToString(CultureInfo.InvariantCulture);
+                    shareNote.Text = ListTitle(own) + " is the TG list of " + count + " channels. Change it for:";
+                    share.SetChoices(new[] { "All " + count + " channels", "Only this channel" }, 1); // the others stay as they are unless asked
+                }
+                if (!tgRows.Touched && editing != null && !editing.IsFm)
+                {
+                    var start = new List<TalkGroup>();
+                    if (own != null && own.TalkGroups.Count > 0)
+                    {
+                        own.TalkGroups.ForEach(t => start.Add(new TalkGroup { Number = t.Number, Name = t.Name }));
+                    }
+                    else if (editing.TalkGroup > 0)
+                    {
+                        start.Add(new TalkGroup { Number = editing.TalkGroup, Name = RadioName(editing.TalkGroup) ?? "" });
+                    }
+                    Remember(start);
+                    tgRows.Set(start);
+                    tgRows.Chosen = editing.TalkGroup; // its own; the first when the list does not hold it
+                }
+                tgRows.Empty = (found == null && editing != null && !editing.IsFm) ? "The radio did not list its talk groups." : "None yet. Type a talk group below and press Add.";
+            }
+            Changed();
+        }
+
+        private static string ListTitle(RadioTgList t)
+        {
+            return (t.Name.Length > 0) ? t.Name : "List " + t.Number.ToString(CultureInfo.InvariantCulture);
+        }
+
+        // The TG list of the channel edited, as the radio listed it; null for
+        // none, for a new channel, and before the lists are read.
+        private RadioTgList OwnList()
+        {
+            if (editing == null || editing.IsFm || editing.TgList == 0 || lists == null)
+            {
+                return null;
+            }
+            return lists.Find(t => t.Number == editing.TgList);
+        }
+
+        // The name the radio's contact for a talk group has, as its TG lists
+        // said it; null when no list holds that talk group.
+        private string RadioName(int number)
+        {
+            if (lists != null)
+            {
+                foreach (RadioTgList t in lists)
+                {
+                    TalkGroup found = t.TalkGroups.Find(m => m.Number == number);
+                    if (found != null)
+                    {
+                        return found.Name;
+                    }
+                }
+            }
+            return null;
+        }
+
+        // Rows given their names by the radio: what Save compares with, to
+        // send only the names typed or changed here.
+        private void Remember(IEnumerable<TalkGroup> rows)
+        {
+            foreach (TalkGroup t in rows)
+            {
+                startNames[t.Number] = t.Name;
+            }
+        }
+
+        // A name to offer for a talk group being added: the radio's contact's,
+        // unless it is only the "TG 3104" the radio makes up; then the
+        // built-in table's.
+        private string NameFor(int number)
+        {
+            string radio = "";
+            if (lists != null)
+            {
+                foreach (RadioTgList t in lists)
+                {
+                    TalkGroup found = t.TalkGroups.Find(m => m.Number == number && m.Name.Length > 0);
+                    if (found != null)
+                    {
+                        radio = found.Name;
+                        break;
+                    }
+                }
+            }
+            if (radio.Length > 0 && radio != "TG " + number.ToString(CultureInfo.InvariantCulture))
+            {
+                return radio;
+            }
+            string table = TalkGroupNames.For(number);
+            return (table.Length > 0) ? table : radio;
+        }
+
+        private void AddTalkGroup()
+        {
+            if (tgRows.Editing && !tgRows.Commit())
+            {
+                return;
+            }
+            string text = talkGroup.Text.Trim();
+            int number;
+            if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out number) || number < 1 || number > NewChannel.MaxTalkGroup)
+            {
+                Say((text.Length == 0) ? "Type the talk group's number, like 3104, then press Add." : "A talk group is a number, like 3104.", Tone.Amber);
+                return;
+            }
+            if (tgRows.Has(number))
+            {
+                talkGroup.Text = "";
+                Say(number.ToString(CultureInfo.InvariantCulture) + " is in the list already.", Tone.Amber);
+                return;
+            }
+            if (tgRows.Count >= NewChannel.MaxTalkGroupsInList)
+            {
+                Say("The radio holds 32 talk groups for a channel at most. Take one out first.", Tone.Amber);
+                return;
+            }
+            if (noticeShown && notice.Tone == Tone.Amber)
+            {
+                Say(null, Tone.None);
+            }
+            tgRows.Add(new TalkGroup { Number = number, Name = NewChannel.CleanName(tgName.Text) });
+            talkGroup.Text = "";
+            fillingName = true;
+            tgName.Text = "";
+            fillingName = false;
+            nameTyped = false;
+            talkGroup.Box.Focus();
+        }
+
+        // A list picked to copy: its talk groups replace the rows.
+        private void CopyList()
+        {
+            int i = copyList.SelectedIndex - 1;
+            if (lists == null || i < 0 || i >= lists.Count)
+            {
+                return;
+            }
+            var copy = new List<TalkGroup>();
+            lists[i].TalkGroups.ForEach(t => copy.Add(new TalkGroup { Number = t.Number, Name = t.Name }));
+            Remember(copy);
+            int keep = tgRows.Chosen;
+            tgRows.Set(copy);
+            if (tgRows.Has(keep))
+            {
+                tgRows.Chosen = keep;
+            }
+            copyList.SetChoices(CopyChoices(), 0);
+        }
+
+        private string[] CopyChoices()
+        {
+            var copies = new List<string> { "Copy a TG list..." };
+            lists.ForEach(t => copies.Add(ListTitle(t) + " (" + t.TalkGroups.Count.ToString(CultureInfo.InvariantCulture) + ")"));
+            return copies.ToArray();
+        }
+
+        // Whether to ask if the channel's own list, which other channels use
+        // too, is to change for all of them.
+        private bool AsksShare()
+        {
+            RadioTgList own = OwnList();
+            return writesLists && own != null && own.Used > 1 && tgRows.Count >= 2 && !own.Holds(tgRows.Numbers());
+        }
+
+        // A name for a new TG list: the channel's, made different from the
+        // radio's other lists with a number when it must be.
+        private string NewListName(string channel)
+        {
+            string name = channel;
+            for (int k = 2; lists.Exists(t => t.Name == name); k++)
+            {
+                string tail = " " + k.ToString(CultureInfo.InvariantCulture);
+                name = channel.Substring(0, Math.Min(channel.Length, NewChannel.MaxName - tail.Length)).TrimEnd() + tail;
+            }
+            return name;
+        }
+
+        private int FreeList()
+        {
+            for (int n = 1; n <= NewChannel.MaxTgLists; n++)
+            {
+                if (!lists.Exists(t => t.Number == n))
+                {
+                    return n;
+                }
+            }
+            return 0;
         }
 
         // What the radio said to the request Save handed it.
         public void Finished(string what, string name, string result)
         {
+            if (what == Connection.SetTgName || what == Connection.SetTgList)
+            {
+                // A name or the list is written: the next step, the channel last.
+                if (!saving || pending == null)
+                {
+                    return;
+                }
+                if (result == "ok")
+                {
+                    NextStep();
+                    return;
+                }
+                steps.Clear();
+                pending = null;
+                saving = false;
+                Say(Refusal(result, name), Tone.Amber);
+                Changed();
+                return;
+            }
             bool mine = (what == Connection.SetNewZone) == IsZone;
             if (!saving || !mine)
             {
                 return;
             }
             saving = false;
+            pending = null;
             if (result == "ok")
             {
                 DialogResult = DialogResult.OK;
@@ -370,6 +700,10 @@ namespace OpenGD77Companion
                 case "no such TG list":
                     return "The radio does not have that TG list any more. Pick another.";
                 case "contacts full":
+                    if (writesLists)
+                    {
+                        return "The radio's 1024 contacts are all in use: it has no room for a contact for a new talk group. Take out the talk groups it has no contact for, or delete contacts with the CPS.";
+                    }
                     return "The radio has no room for a contact for that talk group. Leave the talk group empty and pick a TG list.";
                 case "out of band":
                     return "The radio cannot use that frequency.";
@@ -461,10 +795,45 @@ namespace OpenGD77Companion
                 return;
             }
 
+            if (tgRows.Editing && !tgRows.Commit())
+            {
+                return;
+            }
             NewChannel c = Channel(out problem);
             if (c != null)
             {
-                problem = c.Problem() ?? sendChannel(c);
+                problem = c.Problem();
+                if (problem == null && writesLists && c.Dmr)
+                {
+                    // In order, each when the one before is answered (Finished):
+                    // the names typed or changed, the TG list, the channel.
+                    steps.Clear();
+                    foreach (TalkGroup t in tgRows.Rows())
+                    {
+                        if (NameToSend(t))
+                        {
+                            int number = t.Number;
+                            string name = t.Name;
+                            steps.Enqueue(() => writer.Name(number, name));
+                        }
+                    }
+                    if (listToWrite > 0)
+                    {
+                        int list = listToWrite;
+                        string listName = listToWriteName;
+                        List<int> numbers = tgRows.Numbers();
+                        steps.Enqueue(() => writer.WriteList(list, listName, numbers));
+                    }
+                    pending = c;
+                    steps.Enqueue(() => sendChannel(c));
+                    Handed("channel", c.Name, c.Editing ? null : inZone.SelectedIndex < zones.Count - 1 ? zones[inZone.SelectedIndex].Name : "All Channels");
+                    NextStep();
+                    return;
+                }
+                else if (problem == null)
+                {
+                    problem = sendChannel(c);
+                }
                 if (problem == null)
                 {
                     Handed("channel", c.Name, c.Editing ? null : inZone.SelectedIndex < zones.Count - 1 ? zones[inZone.SelectedIndex].Name : "All Channels");
@@ -472,6 +841,32 @@ namespace OpenGD77Companion
                 }
             }
             Say(problem, Tone.Amber);
+        }
+
+        private void NextStep()
+        {
+            if (steps.Count > 0)
+            {
+                steps.Dequeue()();
+            }
+        }
+
+        // Whether a row's name is to be written to the radio: typed or changed
+        // here (an empty name is left to the radio, which calls a new contact
+        // TG 3104).
+        private bool NameToSend(TalkGroup t)
+        {
+            if (t.Name.Length == 0)
+            {
+                return false;
+            }
+            string radio = RadioName(t.Number);
+            if (radio != null)
+            {
+                return radio != t.Name;
+            }
+            string start;
+            return !startNames.TryGetValue(t.Number, out start) || start != t.Name;
         }
 
         private void Handed(string what, string name, string zone)
@@ -518,6 +913,10 @@ namespace OpenGD77Companion
             {
                 c.ColourCode = colourCode.SelectedIndex;
                 c.Slot = slot.SelectedIndex + 1;
+                if (writesLists)
+                {
+                    return TalkGroupsOf(c, out problem);
+                }
                 string tg = talkGroup.Text.Trim();
                 int number = 0;
                 if (tg.Length > 0 && (!int.TryParse(tg, NumberStyles.None, CultureInfo.InvariantCulture, out number) || number < 1 || number > NewChannel.MaxTalkGroup))
@@ -552,6 +951,61 @@ namespace OpenGD77Companion
                     return null;
                 }
                 c.RxTone = tone;
+            }
+            return c;
+        }
+
+        // The channel's talk group (the row chosen), and the TG list that holds them all: its own
+        // as it is, its own written again, one with just these talk groups,
+        // or a new one (listToWrite says which to write first). One talk
+        // group alone is the channel's contact, without a list.
+        private NewChannel TalkGroupsOf(NewChannel c, out string problem)
+        {
+            problem = null;
+            listToWrite = 0;
+            listToWriteName = null;
+            List<int> numbers = tgRows.Numbers();
+            if (numbers.Count == 0)
+            {
+                problem = (talkGroup.Text.Trim().Length > 0) ? "Press Add to put the talk group you typed in the list." : "Add the talk groups it uses: type a number and press Add.";
+                return null;
+            }
+            if (lists == null)
+            {
+                problem = listsFailed ? "The radio did not list its TG lists. Close this window and try again." : "Still reading the radio's TG lists. Press Save again in a moment.";
+                return null;
+            }
+            c.TalkGroup = tgRows.Chosen;
+            RadioTgList own = OwnList();
+            RadioTgList same = lists.Find(t => t.Holds(numbers));
+            if (own != null && own.Holds(numbers))
+            {
+                c.TgList = own.Number;
+            }
+            else if (numbers.Count == 1)
+            {
+                c.TgList = 0;
+            }
+            else if (own != null && (own.Used <= 1 || share.SelectedIndex == 0))
+            {
+                c.TgList = own.Number;
+                listToWrite = own.Number;
+                listToWriteName = ListTitle(own);
+            }
+            else if (same != null)
+            {
+                c.TgList = same.Number;
+            }
+            else
+            {
+                c.TgList = FreeList();
+                if (c.TgList == 0)
+                {
+                    problem = "All 76 of the radio's TG lists are in use. Copy one that is close, or delete a list with the CPS.";
+                    return null;
+                }
+                listToWrite = c.TgList;
+                listToWriteName = NewListName(c.Name);
             }
             return c;
         }
@@ -617,10 +1071,20 @@ namespace OpenGD77Companion
             {
                 c.Visible = fm;
             }
-            foreach (Control c in new Control[] { ccLegend, colourCode, slotLegend, slot, tgLegend, talkGroup, listLegend, tgList, dmrNote })
+            foreach (Control c in new Control[] { ccLegend, colourCode, slotLegend, slot, tgLegend, talkGroup, dmrNote })
             {
                 c.Visible = dmr;
             }
+            foreach (Control c in new Control[] { listLegend, tgList })
+            {
+                c.Visible = dmr && !writesLists;
+            }
+            foreach (Control c in new Control[] { tgRows, tgName, addTg, copyList })
+            {
+                c.Visible = dmr && writesLists;
+            }
+            bool asksShare = dmr && AsksShare();
+            shareNote.Visible = share.Visible = asksShare;
 
             int y = S(16);
             kindLegend.Visible = kind.Visible = !edit;
@@ -694,6 +1158,35 @@ namespace OpenGD77Companion
                     colourCode.SetBounds(pad, y, half, colourCode.Height);
                     slot.Location = new Point(right, y);
                     y += colourCode.Height + S(16);
+                }
+                if (dmr && writesLists)
+                {
+                    // The legend and its count, with Copy a TG list at the right of that line.
+                    tgLegend.Text = "Talk groups (" + tgRows.Count.ToString(CultureInfo.InvariantCulture) + " of 32)";
+                    int line = Math.Max(tgLegend.Height, copyList.Height);
+                    copyList.SetBounds(pad + width - copyList.Width, y, copyList.Width, copyList.Height);
+                    tgLegend.SetBounds(pad, y + (line - tgLegend.Height) / 2, Math.Max(S(40), width - copyList.Width - S(8)), tgLegend.Height);
+                    y += line + S(4);
+                    tgRows.SetBounds(pad, y, width, TalkGroupRows.HeightFor(tgRows.Count));
+                    y += tgRows.Height + S(8);
+                    // A talk group to add: its number, its name, Add.
+                    int numberWidth = S(130);
+                    talkGroup.SetBounds(pad, y, numberWidth, talkGroup.Height);
+                    addTg.SetBounds(pad + width - addTg.Width, y, addTg.Width, talkGroup.Height);
+                    tgName.SetBounds(talkGroup.Right + S(8), y, Math.Max(S(60), addTg.Left - S(8) - talkGroup.Right - S(8)), talkGroup.Height);
+                    y += talkGroup.Height + S(6);
+                    dmrNote.SetBounds(pad, y, width, dmrNote.Height);
+                    y += dmrNote.Height + S(16);
+                    if (asksShare)
+                    {
+                        shareNote.SetBounds(pad, y, width, shareNote.Height);
+                        y += shareNote.Height + S(4);
+                        share.Location = new Point(pad, y);
+                        y += share.Height + S(16);
+                    }
+                }
+                else if (dmr)
+                {
                     tgLegend.SetBounds(pad, y, half, tgLegend.Height);
                     listLegend.SetBounds(right, y, half, listLegend.Height);
                     y += tgLegend.Height + S(4);

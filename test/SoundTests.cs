@@ -1257,6 +1257,31 @@ namespace OpenGD77Companion.Tests
                 fresh.Save(dir);
                 Settings back = Settings.Load(dir);
                 Check(back.Listen && back.Volume == 3 && !back.SoftenFm, "Listen, the volume and Soften are saved and read back");
+                Check(!fresh.DownloadMp3 && !back.DownloadMp3, "Download offers WAV first on a new setup");
+                back.DownloadMp3 = true;
+                back.Save(dir);
+                Check(Settings.Load(dir).DownloadMp3, "the MP3 choice for Download is saved and read back");
+
+                // Brought up to 32000 a second for the MP3 encoder: four times as
+                // many samples, the old ones kept, a 1 kHz tone as loud as before.
+                var tone = new short[800];
+                for (int i = 0; i < tone.Length; i++)
+                {
+                    tone[i] = (short)Math.Round(10000 * Math.Sin(2 * Math.PI * 1000 * i / 8000.0));
+                }
+                short[] up = OpenGD77Companion.Core.Wav.FourTimes(tone);
+                Equal(3200, up.Length, "four times as many samples");
+                int worst = 0, peak = 0;
+                for (int i = 40; i < 760; i++)
+                {
+                    worst = Math.Max(worst, Math.Abs(up[i * 4] - tone[i]));
+                }
+                for (int i = 160; i < 3040; i++)
+                {
+                    peak = Math.Max(peak, Math.Abs((int)up[i]));
+                }
+                Check(worst < 400, "the old samples are where they were (off by at most " + worst + ")");
+                Check(peak > 9600 && peak < 10400, "a 1 kHz tone is as loud at 32000 a second (peak " + peak + ")");
                 System.IO.File.AppendAllText(System.IO.Path.Combine(dir, Settings.FileName), "Volume=77\nVolume=-1\nVolume=loud\n");
                 Equal(3, Settings.Load(dir).Volume, "a volume that is no volume is not taken");
             }

@@ -43,7 +43,11 @@ namespace OpenGD77Companion.Core
         public bool Record { get; set; }
         public bool RecordSkipPackets { get; set; } = true;
         public int RecordShortestSeconds { get; set; } = 1;
+        public bool PicturesReceive { get; set; }                  // SSTV pictures looked for in the radio's sound
+        public string PictureMode { get; set; } = "Robot 36";      // the SSTV mode pictures are sent in
+        public bool PictureCallsign { get; set; } = true;         // this station's callsign stamped on a picture sent
         public int PlaybackVolume { get; set; } = SoundShaper.VolumeDefault;
+        public bool DownloadMp3 { get; set; }                     // Download offers MP3 first (the type last picked)
 
         // The PTT key on the radio's panel (core/Talk.cs): the microphone it
         // sends, by its name in Windows ("" for the one Windows uses); a sound
@@ -126,8 +130,23 @@ namespace OpenGD77Companion.Core
                     case "Record":
                         s.Record = value == "1";
                         break;
+                    case "PicturesReceive":
+                        s.PicturesReceive = value == "1";
+                        break;
+                    case "PictureMode":
+                        if (SstvMode.ByName(value) != null)
+                        {
+                            s.PictureMode = value;
+                        }
+                        break;
+                    case "PictureCallsign":
+                        s.PictureCallsign = value != "0";
+                        break;
                     case "RecordSkipPackets":
                         s.RecordSkipPackets = value != "0";
+                        break;
+                    case "DownloadMp3":
+                        s.DownloadMp3 = value == "1";
                         break;
                     case "MapCentreOnNew":
                         s.MapCentreOnNew = value == "1";
@@ -250,6 +269,10 @@ namespace OpenGD77Companion.Core
                 "TalkLevel=" + TalkLevel.ToString(CultureInfo.InvariantCulture),
                 "Record=" + (Record ? "1" : "0"),
                 "RecordSkipPackets=" + (RecordSkipPackets ? "1" : "0"),
+                "DownloadMp3=" + (DownloadMp3 ? "1" : "0"),
+                "PicturesReceive=" + (PicturesReceive ? "1" : "0"),
+                "PictureMode=" + OneLine(PictureMode),
+                "PictureCallsign=" + (PictureCallsign ? "1" : "0"),
                 "RecordShortestSeconds=" + RecordShortestSeconds.ToString(CultureInfo.InvariantCulture),
                 "PlaybackVolume=" + PlaybackVolume.ToString(CultureInfo.InvariantCulture),
                 "MyLatitude=" + (double.IsNaN(MyLatitude) ? "" : MyLatitude.ToString("0.000000", CultureInfo.InvariantCulture)),

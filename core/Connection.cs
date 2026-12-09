@@ -81,6 +81,8 @@ namespace OpenGD77Companion.Core
         public const string SetNewZone = "NEWZONE";  // a zone added to the codeplug: SetFinished gives its name
         public const string SetNewChannel = "NEWCH"; // a channel added to the codeplug: SetFinished gives its name
         public const string SetEditChannel = "EDITCH"; // a channel of the codeplug written again: SetFinished gives its name
+        public const string SetTgList = "TGLISTSET";   // a TG list written, a channel's talk groups: SetFinished gives its name
+        public const string SetTgName = "TGNAME";      // a talk group named (its contact): SetFinished gives the name
 
         // What Scan() takes.
         public const string ScanStart = "start";
@@ -108,6 +110,8 @@ namespace OpenGD77Companion.Core
         public const string FirmwareForRepeater = "KD7YCX Edition v1.5 or later"; // the first whose TUNE sets a shift and tones (link version 9)
         public const string FirmwareForSsid = "KD7YCX Edition v1.5 or later";     // the first that sets the SSID for the PC (link version 9)
         public const string FirmwareForNew = "KD7YCX Edition v1.5 or later";      // the first that adds zones and channels for the PC (link version 10)
+        public const string FirmwareForTalkGroups = "KD7YCX Edition v1.6 or later"; // the first that writes TG lists for the PC (link version 11)
+        public const int TgListAnswerMs = 15000;      // TGLISTSET makes a contact for each new talk group: up to 32 writes of the radio's memory
         public const int PttAnswerMs = 600;           // PTT on or off asked again when not answered this soon
         public const int PttTries = 3;
 
@@ -364,6 +368,45 @@ namespace OpenGD77Companion.Core
                 return false;
             }
             return Ask(new Request { Kind = RequestKind.Set, What = SetEditChannel, Channel = channel.Number, Value = channel.Name, Text = channel.RequestText() });
+        }
+
+        // TG list number (1 to 76) written with these talk groups, in this
+        // order, and this name: a channel's talk groups. SetFinished answers,
+        // with SetTgList and the name. It can be asked again: it writes the
+        // same list the same way, and finds the contacts it made the first time.
+        public bool SetTalkGroups(int number, string name, IList<int> talkGroups)
+        {
+            string clean = NewChannel.CleanName(name);
+            if (Radio == null || !Radio.KnowsTalkGroups || number < 1 || number > NewChannel.MaxTgLists || clean.Length == 0 ||
+                talkGroups == null || talkGroups.Count == 0 || talkGroups.Count > NewChannel.MaxTalkGroupsInList)
+            {
+                return false;
+            }
+            var numbers = new List<string>();
+            foreach (int tg in talkGroups)
+            {
+                if (tg < 1 || tg > NewChannel.MaxTalkGroup)
+                {
+                    return false;
+                }
+                numbers.Add(tg.ToString(CultureInfo.InvariantCulture));
+            }
+            return Ask(new Request { Kind = RequestKind.Set, What = SetTgList, Value = clean,
+                                     Text = "TGLISTSET n=" + number.ToString(CultureInfo.InvariantCulture) + " tgs=" + string.Join(",", numbers) + " name=" + clean });
+        }
+
+        // A talk group's name: the radio's contact for it renamed, or made
+        // with that name. SetFinished answers, with SetTgName and the name.
+        // It can be asked again.
+        public bool NameTalkGroup(int talkGroup, string name)
+        {
+            string clean = NewChannel.CleanName(name);
+            if (Radio == null || !Radio.KnowsTalkGroups || talkGroup < 1 || talkGroup > NewChannel.MaxTalkGroup || clean.Length == 0)
+            {
+                return false;
+            }
+            return Ask(new Request { Kind = RequestKind.Set, What = SetTgName, Value = clean,
+                                     Text = "TGNAME tg=" + talkGroup.ToString(CultureInfo.InvariantCulture) + " name=" + clean });
         }
 
         // Changes the radio's channel, as its knob would; SelectFinished answers.
@@ -896,7 +939,12 @@ namespace OpenGD77Companion.Core
             if (f.IsPacket)
             {
                 Ax25Frame frame = Ax25Frame.Decode(f.Data);
-                if (frame != null)
+                if (frame != null && !frame.IsUi)
+                {
+                    // Connected packet (Winlink, a BBS) heard on the channel: firmware 1.6 on
+                    // passes it to the PC for programs that use it. It is not APRS.
+                }
+                else if (frame != null)
                 {
                     PacketsReceived++;
                     PacketReceived?.Invoke(frame, f.Data);
@@ -1251,7 +1299,7 @@ namespace OpenGD77Companion.Core
             requests.RemoveFirst();
             next.Tries++;
             asking = next;
-            askingDeadline = now + AnswerTimeoutMs;
+            askingDeadline = now + ((next.Kind == RequestKind.Set && next.What == SetTgList) ? TgListAnswerMs : AnswerTimeoutMs);
             lastControlAt = now;
             zonesSoFar.Clear();
             channelsSoFar.Clear();
@@ -1298,9 +1346,20 @@ namespace OpenGD77Companion.Core
             else if (r.Kind == RequestKind.TgLists)
             {
                 RadioTgList t = RadioTgList.Parse(text);
+                int list;
+                TalkGroup member = RadioTgList.ParseMember(text, out list);
                 if (t != null)
                 {
                     tgListsSoFar.Add(t);
+                    askingDeadline = now + AnswerTimeoutMs;
+                }
+                else if (member != null)
+                {
+                    // Its list's own line came just before it.
+                    if (tgListsSoFar.Count > 0 && tgListsSoFar[tgListsSoFar.Count - 1].Number == list)
+                    {
+                        tgListsSoFar[tgListsSoFar.Count - 1].TalkGroups.Add(member);
+                    }
                     askingDeadline = now + AnswerTimeoutMs;
                 }
                 else if (text.StartsWith("TGLISTS done", StringComparison.Ordinal))

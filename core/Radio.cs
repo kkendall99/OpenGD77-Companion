@@ -194,6 +194,11 @@ namespace OpenGD77Companion.Core
         // (NEWZONE, NEWCH), and lists its TG lists (TGLISTS): the New key.
         public bool KnowsNew { get { return Version >= 10; } }
 
+        // Firmware that lists the talk groups of each TG list and how many
+        // channels use it (TGMEMBER, used=), and writes a list for the PC
+        // (TGLISTSET): a channel's talk groups set in the New window.
+        public bool KnowsTalkGroups { get { return Version >= 11; } }
+
         public bool SendsSound { get { return Sound == 1; } }
 
         public bool HasSquelch { get { return Squelch > 0; } }
@@ -647,11 +652,57 @@ namespace OpenGD77Companion.Core
         }
     }
 
-    // One of the radio's TG lists, for a new DMR channel: TGLIST n=2 name=BM Arizona
+    // One talk group: its number, and the name the radio's contact for it
+    // has (or the built-in table's, or "").
+    public sealed class TalkGroup
+    {
+        public int Number { get; set; }
+        public string Name { get; set; } = "";
+    }
+
+    // One of the radio's TG lists, for a DMR channel: TGLIST n=2 used=3 name=BM Arizona,
+    // then on link version 11 its talk groups in order: TGMEMBER n=2 tg=3104 name=Arizona
     public sealed class RadioTgList
     {
         public int Number { get; private set; }
         public string Name { get; private set; } = "";
+        public int Used { get; private set; } = -1;   // the DMR channels that use it; -1 when the radio does not say
+        public List<TalkGroup> TalkGroups { get; } = new List<TalkGroup>();
+
+        // Whether it holds just these talk groups, in this order.
+        public bool Holds(IList<int> numbers)
+        {
+            if (numbers.Count != TalkGroups.Count)
+            {
+                return false;
+            }
+            for (int i = 0; i < numbers.Count; i++)
+            {
+                if (numbers[i] != TalkGroups[i].Number)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // A TGMEMBER line: the list's number and the talk group, or null.
+        public static TalkGroup ParseMember(string text, out int list)
+        {
+            list = 0;
+            if (text == null || !text.StartsWith("TGMEMBER ", StringComparison.Ordinal))
+            {
+                return null;
+            }
+            string name;
+            var f = RadioStatus.Fields(text, out name);
+            if (!f.ContainsKey("n") || !f.ContainsKey("tg"))
+            {
+                return null;
+            }
+            list = (int)RadioStatus.Number(f, "n");
+            return new TalkGroup { Number = (int)RadioStatus.Number(f, "tg"), Name = name ?? "" };
+        }
 
         public static RadioTgList Parse(string text)
         {
@@ -665,7 +716,7 @@ namespace OpenGD77Companion.Core
             {
                 return null;
             }
-            return new RadioTgList { Number = (int)RadioStatus.Number(f, "n"), Name = name ?? "" };
+            return new RadioTgList { Number = (int)RadioStatus.Number(f, "n"), Name = name ?? "", Used = f.ContainsKey("used") ? (int)RadioStatus.Number(f, "used") : -1 };
         }
     }
 

@@ -1454,7 +1454,7 @@ namespace OpenGD77Companion
 
         private void OnSetFinished(string what, string value, string result)
         {
-            if (what == Connection.SetNewZone || what == Connection.SetNewChannel || what == Connection.SetEditChannel)
+            if (what == Connection.SetNewZone || what == Connection.SetNewChannel || what == Connection.SetEditChannel || what == Connection.SetTgList || what == Connection.SetTgName)
             {
                 newForm?.Finished(what, value, result);
                 return;
@@ -1882,7 +1882,7 @@ namespace OpenGD77Companion
             using (var form = new NewForm(scale, zones, (picked != null) ? picked.Number : -1, radio.FrequencyHz, radio.ModeText,
                                           name => { handed = true; worker.NewZone(name); return null; },
                                           c => { handed = true; worker.AddChannel(c); return null; },
-                                          () => worker.RequestTgLists()))
+                                          () => worker.RequestTgLists(), TalkGroupLink(radio, () => handed = true)))
             {
                 newForm = form;
                 DialogResult result;
@@ -1940,7 +1940,7 @@ namespace OpenGD77Companion
             bool handed = false;
             using (var form = new NewForm(scale, zones, z.Number, c.RxHz, c.ModeText, null,
                                           ch => { handed = true; worker.EditChannel(ch); return null; },
-                                          () => worker.RequestTgLists(), c))
+                                          () => worker.RequestTgLists(), TalkGroupLink(radio, () => handed = true), c))
             {
                 newForm = form;
                 DialogResult result;
@@ -1969,6 +1969,22 @@ namespace OpenGD77Companion
                     SayOutcome(newSaid, Tone.Green);
                 }
             }
+        }
+
+        // How the New window names talk groups and writes a channel's TG
+        // list; null for firmware that cannot (before link version 11), which
+        // gets the talk group box and the list choice.
+        private NewForm.TalkGroupWriter TalkGroupLink(RadioStatus radio, Action handed)
+        {
+            if (!radio.KnowsTalkGroups)
+            {
+                return null;
+            }
+            return new NewForm.TalkGroupWriter
+            {
+                WriteList = (number, name, talkGroups) => { handed(); worker.SetTalkGroups(number, name, talkGroups); },
+                Name = (talkGroup, name) => { handed(); worker.NameTalkGroup(talkGroup, name); },
+            };
         }
 
         private void UpdateChannelControls()

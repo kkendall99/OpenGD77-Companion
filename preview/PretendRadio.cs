@@ -68,6 +68,12 @@ namespace OpenGD77Companion.Preview
         public Pretend State = Pretend.Working;
         public int LinkVersion = 8;                             // 6: firmware that does not take the PC's sound for PTT; 5: nor sends its sound that does not send its sound; 4: nor sets its channel for the PC; 3: nor scans for it; 2: from before the lights and the meter
         public bool Talking;                                    // somebody is on the frequency: a radio asked for its sound sends it
+        private float[] heardSound;
+        public float[] Heard                                    // what is heard while Talking, from its start (an SSTV picture); null: a 600 Hz tone
+        {
+            get { return heardSound; }
+            set { heardSound = value; soundSample = 0; }
+        }
         private bool sound;                                     // AUDIO on has been asked
         private long soundSentMs;                               // the sound sent so far, as time on the radio's clock
         private int soundNumber;
@@ -261,7 +267,9 @@ namespace OpenGD77Companion.Preview
                 data[1] = (byte)(dmr ? SoundSource.Dmr : SoundSource.Fm);
                 for (int i = 0; i < SoundFrame.Samples; i++, soundSample++)
                 {
-                    data[SoundFrame.HeaderSize + i] = MuLaw.Encode((int)(6000.0 * Math.Sin(2.0 * Math.PI * 600.0 * soundSample / SoundFrame.Rate)));
+                    double v = (heardSound != null) ? ((soundSample < heardSound.Length) ? heardSound[soundSample] * 12000.0 : 0)
+                                               : 6000.0 * Math.Sin(2.0 * Math.PI * 600.0 * soundSample / SoundFrame.Rate);
+                    data[SoundFrame.HeaderSize + i] = MuLaw.Encode((int)v);
                 }
                 inbox.AddRange(Kiss.Encode(Kiss.CommandSound, data));
             }
@@ -459,7 +467,7 @@ namespace OpenGD77Companion.Preview
                             " tx=" + c.Tx.ToString(CultureInfo.InvariantCulture) + " mode=" + Mode(c) +
                             " aprs=" + (c.Aprs ? "1" : "0") + " rxonly=" + (c.RxOnly ? "1" : "0") +
                             ((LinkVersion >= 8) ? " skip=" + (c.Skip ? "1" : "0") : "") +
-                            ((LinkVersion >= 10) ? ((Mode(c) == "DMR") ? " cc=1 ts=2 tg=3100 list=0" : " rxtone=0 txtone=" + ((c.Tx != c.Rx) ? "1000" : "0")) : "") +
+                            ((LinkVersion >= 10) ? ((Mode(c) == "DMR") ? ((LinkVersion >= 11) ? " cc=1 ts=2 tg=3104 list=1" : " cc=1 ts=2 tg=3100 list=0") : " rxtone=0 txtone=" + ((c.Tx != c.Rx) ? "1000" : "0")) : "") +
                             " name=" + c.Name);
                     }
                 }
@@ -577,6 +585,25 @@ namespace OpenGD77Companion.Preview
                     Say("SSID ok", 100);
                     Say(Info(), 110);
                 }
+            }
+            else if (text == "TGLISTS" && LinkVersion >= 11)
+            {
+                Say("TGLIST n=1 used=3 name=BM Arizona", 60);
+                Say("TGMEMBER n=1 tg=3104 name=Arizona", 62);
+                Say("TGMEMBER n=1 tg=91 name=Worldwide", 64);
+                Say("TGMEMBER n=1 tg=93 name=North America", 66);
+                Say("TGMEMBER n=1 tg=3100 name=TG 3100", 68);
+                Say("TGLIST n=3 used=0 name=Local TGs", 70);
+                Say("TGMEMBER n=3 tg=9 name=Local", 72);
+                Say("TGLISTS done n=7", 80);
+            }
+            else if (text.StartsWith("TGNAME ", StringComparison.Ordinal) && LinkVersion >= 11)
+            {
+                Say("TGNAME ok", 200);
+            }
+            else if (text.StartsWith("TGLISTSET ", StringComparison.Ordinal) && LinkVersion >= 11)
+            {
+                Say("TGLISTSET ok", 600);
             }
             else if (text == "TGLISTS" && LinkVersion >= 10)
             {

@@ -50,6 +50,8 @@ namespace OpenGD77Companion.Tests
             SoundChecks();
             KnobChecks();
             TalkChecks();
+            Section("10b. SSTV pictures: every mode sent and received, and what the air and the link do to them");
+            SstvTests.Run();
 
             // The firmware's source: beside this repository in the maintainer's
             // workspace, or where OPENGD77_FIRMWARE says (a clone of

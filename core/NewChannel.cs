@@ -19,6 +19,8 @@ namespace OpenGD77Companion.Core
     {
         public const int MaxName = 16;           // the codeplug's names are 16 characters
         public const int MaxTalkGroup = 16777215;
+        public const int MaxTgLists = 76;            // the radio's TG lists, numbered 1 to 76
+        public const int MaxTalkGroupsInList = 32;
 
         private static readonly Regex ToneTyped = new Regex(@"^(?:PL|CTCSS|T)?\s*(\d{2,3})(?:\.(\d))?(?:\s*HZ)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         private static readonly Regex CodeTyped = new Regex(@"^(?:DCS|D)\s*([0-7]{3})\s*(I|N)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

@@ -107,8 +107,20 @@ The radio's zones and channels, and the radio set by hand.
 - **Mode**: FM, FMN (narrow, 12.5 kHz) or DMR.
 - **Squelch**: slide it. On DMR, **Time slot** takes its place.
 - **Scan-skip**: tick a channel to leave it out of the radio's scan, so it is not heard or recorded while scanning.
-- **New** adds a zone, or a channel: FM, FMN or DMR, its name and zone, the frequency and offset, then the tones (FM) or the colour code, time slot, talk group and TG list (DMR).
+- **New** adds a zone, or a channel: FM, FMN or DMR, its name and zone, the frequency and offset, then the tones (FM) or the colour code, time slot and talk groups (DMR).
 - **Double-click a channel** to change it in the same window. Its power, squelch and other settings stay as they are.
+
+**Talk groups on a DMR channel** (coming in the next version, with the next firmware; until then the window has a talk group box and a TG list choice):
+
+![The window for a DMR channel: its talk groups listed with their names, Arizona chosen as the one it transmits on, and a new talk group typed in to add](docs/screenshots/talk-groups.png)
+
+- The channel's talk groups are listed with their names, as the radio has them.
+- **Click the one the channel transmits on.** It lights up and says *Transmits on*. The radio goes back to it every time you come to that channel; Left and Right on the radio switch to the others for the moment.
+- **To add one**, type its number and a name and press **Add**. The name fills in by itself for talk groups the radio already knows, and for the common Brandmeister ones.
+- **The pencil** (or a double click) opens a row to change its number or its name; Enter keeps the change, Escape leaves it. A new name is the radio's name for that talk group, so it shows on every channel that has it.
+- **The cross** takes a talk group off this channel.
+- **Copy a TG list** starts from one of the lists already in your radio.
+- You never have to deal with TG lists or contacts yourself: **Save to radio** looks after them. When other channels share this channel's list, the window asks whether to change it for all of them or only this one.
 
 Scan-skip, New and editing a channel change what is saved in the radio, as the radio's own menus would. **Keep a copy of your codeplug** (read it with the CPS and save it) before you start. Tuning, the mode and the squelch do not change the channels saved in the radio.
 
@@ -127,6 +139,14 @@ Records what the radio hears, every time the squelch opens, and plays it back.
 - **Tick boxes** to delete many at once: the box in the heading ticks them all, then **Delete selected**.
 - **Skip APRS**, in the bar over the list, skips the short bursts of a packet. **Shortest** skips anything shorter than the length it shows. Recordings stay until you delete them.
 - The recordings are ordinary sound files (WAV) that any PC can play. **Open the folder** shows them.
+- **Download as** (coming in the next version): WAV or MP3. An MP3 is about half the size. Windows N needs its Media Feature Pack for MP3.
+
+### SSTV
+
+Coming in the next version. Slow-scan TV pictures, received and sent on FM.
+
+- **Receive**: tick it, and every SSTV picture the radio hears is drawn as it comes in, then kept in the Pictures folder with when it came, the mode, the channel and the frequency. Robot 36 and 72, Martin 1 and 2, Scottie 1, 2 and DX, and PD 50, 90, 120 and 180 are recognised by themselves.
+- **Send a picture**: choose one. It is cut to shape, your callsign is put in its corner (untick **Callsign** to leave it off), and the radio sends it at once. **Stop** ends it.
 
 ### Settings and Details
 

@@ -353,6 +353,12 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "pictures")
+            {
+                PlayPictures();
+                Run();
+                return;
+            }
             if (only == "talk")
             {
                 PlayTalk();
@@ -457,6 +463,46 @@ namespace OpenGD77Companion.Preview
                 After(100, () => ((InputBox)typeof(NewForm).GetField("zoneName", Hidden).GetValue(OpenNewForm())).Text = "Mesa Rptrs");
                 After(100, () => typeof(NewForm).GetMethod("Save", Hidden).Invoke(OpenNewForm(), null));
                 After(1500, () => Shot("new-zone-saved"));
+                Run();
+                return;
+            }
+            if (only == "talkgroups")
+            {
+                // A DMR channel's talk groups (link version 11): AZ Statewide,
+                // whose TG list three channels use, then one added, then New.
+                radio.LinkVersion = 11;
+                After(300, () => radio.State = Pretend.Working);
+                After(5000, () => Page("channelPage"));
+                After(2500, () => ((DataList)typeof(MainForm).GetField("zoneList", Hidden).GetValue(form)).SelectedIndex = 1); // Phoenix DMR
+                After(1500, () => form.BeginInvoke((Action)(() => Do("OpenEdit", 0))));
+                After(1200, () => Shot("tg-edit"));
+                After(100, () =>
+                {
+                    // The pencil on the last row: renamed in its row.
+                    var rows = (TalkGroupRows)typeof(NewForm).GetField("tgRows", Hidden).GetValue(OpenNewForm());
+                    rows.BeginEdit(3);
+                    var name = (TextBox)typeof(TalkGroupRows).GetField("nameBox", Hidden).GetValue(rows);
+                    name.Text = "USA Nationwide";
+                });
+                After(500, () => Shot("tg-rename"));
+                After(100, () =>
+                {
+                    NewForm f = OpenNewForm();
+                    ((TalkGroupRows)typeof(NewForm).GetField("tgRows", Hidden).GetValue(f)).Commit();
+                    ((InputBox)typeof(NewForm).GetField("talkGroup", Hidden).GetValue(f)).Text = "5003106";
+                    ((InputBox)typeof(NewForm).GetField("tgName", Hidden).GetValue(f)).Text = "TGIF 3106";
+                });
+                After(500, () => Shot("tg-typed"));
+                After(100, () => typeof(NewForm).GetMethod("AddTalkGroup", Hidden).Invoke(OpenNewForm(), null));
+                After(500, () => Shot("tg-edit-added"));
+                After(100, () => typeof(NewForm).GetMethod("Save", Hidden).Invoke(OpenNewForm(), null));
+                After(3000, () => Shot("tg-saved"));
+                After(100, () => Page("detailsPage"));
+                After(800, () => Shot("tg-details"));
+                After(100, () => Page("channelPage"));
+                After(100, () => form.BeginInvoke((Action)(() => Do("OpenNew"))));
+                After(800, () => ((Segmented)typeof(NewForm).GetField("mode", Hidden).GetValue(OpenNewForm())).SelectedIndex = 1);
+                After(1200, () => Shot("tg-new"));
                 Run();
                 return;
             }
@@ -1159,6 +1205,97 @@ namespace OpenGD77Companion.Preview
                 g.DrawString(z + "/" + x + "/" + y, font, ink, 4, 4);
             }
             return b;
+        }
+
+        // The Pictures page: empty, Receive on, a Robot 36 picture heard from
+        // the pretend radio (part way and done), and the smallest window.
+        private static void PlayPictures()
+        {
+            SstvMode mode = SstvMode.ByName("Robot 36");
+            float[] sound = SstvEncoder.Encode(mode, PreviewPicture(mode.Width, mode.Height));
+            After(300, () => radio.State = Pretend.Working);
+            After(5000, () => Page("picturesPage"));
+            After(600, () => Shot("pictures-01-off"));
+            After(100, () =>
+            {
+                Get<TickLabel>("receiveTick").Checked = true;
+                Do("OnReceivePicturesChanged");
+            });
+            After(1500, () => Shot("pictures-02-waiting"));
+            After(100, () =>
+            {
+                radio.Heard = sound;
+                radio.Talking = true;
+                radio.Signal(-72, true);
+            });
+            After(20000, () => Shot("pictures-03-receiving"));
+            After((int)(mode.Seconds * 1000) - 20000 + 2500, () =>
+            {
+                radio.Talking = false;
+                radio.Heard = null;
+                radio.Signal(PretendRadio.Floor, false);
+            });
+            After(1500, () => Shot("pictures-04-received"));
+            Size before = form.Size;
+            After(100, () =>
+            {
+                before = form.Size;
+                form.Size = form.MinimumSize;
+            });
+            After(600, () => Shot("pictures-05-smallest"));
+            After(100, () => form.Size = before);
+            string photo = Path.Combine(Program.DataFolder, "photo.png");
+            After(100, () =>
+            {
+                using (var b = new Bitmap(800, 600))
+                {
+                    using (Graphics g = Graphics.FromImage(b))
+                    {
+                        g.Clear(Color.FromArgb(30, 60, 110));
+                        g.FillEllipse(Brushes.Orange, 250, 150, 300, 300);
+                    }
+                    b.Save(photo, ImageFormat.Png);
+                }
+                Do("SendPictureFile", photo);
+            });
+            After(4000, () => Shot("pictures-06-sending"));
+            After(100, () => form.Close());
+        }
+
+        // A made-up photograph: sky, sun, hills, a mast, and a callsign.
+        private static int[] PreviewPicture(int width, int height)
+        {
+            using (var b = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (Graphics g = Graphics.FromImage(b))
+                {
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    using (var sky = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, width, height), Color.FromArgb(40, 90, 170), Color.FromArgb(250, 180, 110), 90f))
+                    {
+                        g.FillRectangle(sky, 0, 0, width, height);
+                    }
+                    g.FillEllipse(new SolidBrush(Color.FromArgb(255, 230, 120)), width * 0.65f, height * 0.18f, height * 0.22f, height * 0.22f);
+                    g.FillPolygon(new SolidBrush(Color.FromArgb(70, 110, 60)), new[] { new PointF(0, height), new PointF(0, height * 0.7f), new PointF(width * 0.3f, height * 0.5f), new PointF(width * 0.55f, height * 0.72f), new PointF(width * 0.8f, height * 0.58f), new PointF(width, height * 0.75f), new PointF(width, height) });
+                    using (var mast = new Pen(Color.FromArgb(40, 40, 45), 3))
+                    {
+                        g.DrawLine(mast, width * 0.3f, height * 0.5f, width * 0.3f, height * 0.18f);
+                        g.DrawLine(mast, width * 0.25f, height * 0.24f, width * 0.35f, height * 0.24f);
+                    }
+                    using (var font = new Font(FontFamily.GenericSansSerif, height / 9f, FontStyle.Bold, GraphicsUnit.Pixel))
+                    {
+                        g.DrawString("KD7YCX", font, Brushes.White, height / 30f, height / 40f);
+                    }
+                }
+                var pixels = new int[width * height];
+                for (int y = 0; y < height; y++)
+                {
+                    for (int x = 0; x < width; x++)
+                    {
+                        pixels[y * width + x] = b.GetPixel(x, y).ToArgb();
+                    }
+                }
+                return pixels;
+            }
         }
 
         private static void PlayAudio()

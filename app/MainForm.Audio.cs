@@ -78,6 +78,8 @@ namespace OpenGD77Companion
         private TickLabel skipPackets;
         private TextLabel shortestLabel;
         private ChoiceButton shortestChoice;
+        private TextLabel downloadAsLabel;
+        private ChoiceButton downloadAsChoice;   // WAV or MP3, for the Download keys
         private int filterRule = -1;   // the x of the rule before the two keys; -1 for none
         private bool filterTwoRows;
         private RecordingFilterKind filterKind = RecordingFilterKind.All;
@@ -166,6 +168,21 @@ namespace OpenGD77Companion
                 TellRecorder();
             };
             tips.SetToolTip(shortestLabel, "The shortest recording kept: when the squelch only opens for a moment, it is not kept.\nRecordings already made are not changed.");
+            downloadAsLabel = Words.Line("Download as", Theme.SmallBold, Theme.Text);
+            downloadAsLabel.Width = Theme.Measure(downloadAsLabel.Text, Theme.SmallBold).Width + S(4);
+            downloadAsChoice = new ChoiceButton { AccessibleName = "Download recordings as", Compact = true };
+            downloadAsChoice.SetChoices(new[] { "WAV", "MP3" }, settings.DownloadMp3 ? 1 : 0);
+            downloadAsChoice.SelectedIndexChanged += (s, e) =>
+            {
+                bool mp3 = downloadAsChoice.SelectedIndex == 1;
+                if (settings.DownloadMp3 != mp3)
+                {
+                    settings.DownloadMp3 = mp3;
+                    SaveSettings();
+                }
+            };
+            tips.SetToolTip(downloadAsLabel, "The kind of sound file the Download keys save.\nWAV: as recorded. MP3: about half the size, and plays almost anywhere.");
+            tips.SetToolTip(downloadAsChoice, "The kind of sound file the Download keys save: WAV or MP3.");
             filterBar.Resize += (s, e) => PlaceFilterBar();
             filterBar.Paint += (s, e) =>
             {
@@ -187,6 +204,8 @@ namespace OpenGD77Companion
             filterBar.Controls.Add(skipPackets);
             filterBar.Controls.Add(shortestLabel);
             filterBar.Controls.Add(shortestChoice);
+            filterBar.Controls.Add(downloadAsLabel);
+            filterBar.Controls.Add(downloadAsChoice);
             filterBar.Controls.Add(openFolder);
             filterBar.Controls.Add(deleteTicked);
 
@@ -211,7 +230,7 @@ namespace OpenGD77Companion
             recordingsView.Add("Length", S(110), fill: true, sortable: true);
             ListColumn download = recordingsView.Add("Download", S(116));
             download.Keep = download.Button = true;
-            download.Tip = "Download a copy of this recording, to keep or send";
+            download.Tip = "Download a copy of this recording, to keep or send (WAV or MP3: Download as, above)";
             ListColumn delete = recordingsView.Add("Delete", S(96));
             delete.Keep = delete.Button = true;
             delete.Tip = "Delete this recording";
@@ -550,7 +569,8 @@ namespace OpenGD77Companion
                 return;
             }
             int pad = StripPad, high = StripKey, gap = S(16);
-            int choices = skipPackets.Width + gap + shortestLabel.Width + S(6) + shortestChoice.Width;
+            int choices = skipPackets.Width + gap + shortestLabel.Width + S(6) + shortestChoice.Width +
+                          gap + downloadAsLabel.Width + S(6) + downloadAsChoice.Width;
             int keys = deleteTicked.Width + S(6) + openFolder.Width;
             int left = filterLabel.Width + S(8) + recordingFilter.Width + S(6) + showAllKey.Width;
             // One row while there is room for all of it and a short count;
@@ -587,6 +607,8 @@ namespace OpenGD77Companion
             skipPackets.SetBounds(x, choicesY, skipPackets.Width, high);
             shortestLabel.SetBounds(skipPackets.Right + gap, choicesY, shortestLabel.Width, high);
             shortestChoice.Location = new Point(shortestLabel.Right + S(6), choicesY);
+            downloadAsLabel.SetBounds(shortestChoice.Right + gap, choicesY, downloadAsLabel.Width, high);
+            downloadAsChoice.Location = new Point(downloadAsLabel.Right + S(6), choicesY);
             filterBar.Invalidate();
         }
 
@@ -845,8 +867,11 @@ namespace OpenGD77Companion
             using (var dialog = new SaveFileDialog
             {
                 Title = "Download a copy of the recording",
-                Filter = "Sound file (*.wav)|*.wav",
-                FileName = r.File,
+                Filter = "WAV sound file (*.wav)|*.wav|MP3 sound file, smaller (*.mp3)|*.mp3",
+                FilterIndex = settings.DownloadMp3 ? 2 : 1,
+                FileName = System.IO.Path.GetFileNameWithoutExtension(r.File),
+                AddExtension = true,
+                DefaultExt = settings.DownloadMp3 ? "mp3" : "wav",
                 InitialDirectory = start,
                 OverwritePrompt = true,
             })
@@ -855,9 +880,34 @@ namespace OpenGD77Companion
                 {
                     return;
                 }
+                // The type picked, unless the name typed says otherwise.
+                string ending = System.IO.Path.GetExtension(dialog.FileName).ToLowerInvariant();
+                bool mp3 = (ending == ".mp3") || (ending != ".wav" && dialog.FilterIndex == 2);
                 try
                 {
-                    if (!string.Equals(System.IO.Path.GetFullPath(dialog.FileName), System.IO.Path.GetFullPath(from), StringComparison.OrdinalIgnoreCase))
+                    if (mp3)
+                    {
+                        string problem;
+                        short[] samples = Wav.Read(from, out problem);
+                        if (samples == null)
+                        {
+                            throw new System.IO.IOException(problem);
+                        }
+                        Cursor = Cursors.WaitCursor;
+                        try
+                        {
+                            problem = Mp3File.Write(dialog.FileName, samples);
+                        }
+                        finally
+                        {
+                            Cursor = Cursors.Default;
+                        }
+                        if (problem != null)
+                        {
+                            throw new System.IO.IOException(problem);
+                        }
+                    }
+                    else if (!string.Equals(System.IO.Path.GetFullPath(dialog.FileName), System.IO.Path.GetFullPath(from), StringComparison.OrdinalIgnoreCase))
                     {
                         System.IO.File.Copy(from, dialog.FileName, true);
                     }
@@ -866,6 +916,12 @@ namespace OpenGD77Companion
                 {
                     MessageBox.Show(this, "It could not be saved: " + e.Message, "Not saved", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
+                }
+                if (settings.DownloadMp3 != mp3)             // a type picked in the dialog: the bar follows it
+                {
+                    settings.DownloadMp3 = mp3;
+                    downloadAsChoice.Choose(mp3 ? 1 : 0);
+                    SaveSettings();
                 }
                 downloadFolder = System.IO.Path.GetDirectoryName(dialog.FileName);
                 AddDetail("A copy of the recording saved as " + dialog.FileName + ".");

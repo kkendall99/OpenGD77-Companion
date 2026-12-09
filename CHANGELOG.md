@@ -2,6 +2,17 @@
 
 Every version needs the TYT MD-9600 to run the [KD7YCX Edition firmware](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX) with the USB link, version 1.2 or later. Where a version of the program uses something newer in the link, an older firmware still works with it, without that part, and the program says what is missing.
 
+## Not yet released: SSTV pictures, talk groups
+
+**Talk groups** for a DMR channel, in the New and Edit window (KD7YCX Edition firmware with link version 11, after v1.5; older firmware keeps the talk group box and the TG list choice): a list of the channel's talk groups, each with its name: click the one the channel transmits on (the radio starts on it whenever it comes to the channel; Left and Right switch to the others). Type a number and a name and press Add (the name fills in by itself for a talk group the radio or the built-in list of common Brandmeister groups knows); the pencil (or a double click) changes a row's number or name in place, and a new name is written to the radio's contact for that talk group, so it shows on every channel that has it; the cross takes one out; **Copy a TG list** starts from one of the radio's lists. Saving looks after the radio's TG lists: the channel's own list is written again, a list with just those talk groups is used, or a new one is made named after the channel; a list that other channels use too asks whether to change it for all of them or only this channel. One talk group alone needs no list. Contacts for new talk groups are made by the radio.
+
+**SSTV**, a new page after Audio: SSTV pictures sent and received on FM, through the link's sound (KD7YCX Edition v1.3 or later to receive, v1.4 or later to send).
+
+- **Receive**: tick it and every SSTV picture the radio hears is drawn as it comes, then kept as a PNG in the Pictures folder, listed with when, the mode, the channel and the frequency. A picture cut off part way is kept if an eighth of it came. Robot 36 and 72, Martin 1 and 2, Scottie 1, 2 and DX, PD 50, 90, 120 and 180, recognised by the picture's own header; a sender whose clock is a little out still gives an upright picture.
+- **Send a picture**: choose one, and it is cut to the mode's shape, the station's callsign put in its corner (the Callsign tick box), and sent with the PTT at once. Robot 36 (37 seconds) unless another mode is chosen. Stop ends it.
+- Connected packet heard on the channel (Winlink, a BBS) is no longer taken for APRS.
+- **Download a recording as MP3**: a **Download as** choice (WAV or MP3) on the Audio page's bar, after Shortest, sets what the Download keys save (an MP3 is about half the size); it is remembered, and the Save window's "Save as type" can still change it. The MP3 is made by Windows' own encoder; Windows N needs its Media Feature Pack for it.
+
 ## 1.13, 8 December 2026: channels made on the PC, repeaters from the map, beacons
 
 Needs newer firmware for some of it: KD7YCX Edition v1.5 or later (link version 10) for New, editing a channel, Tune radio with the shift and tone, the colour code and the SSID. With v1.4 those are dim or say that newer firmware is needed, and everything else works as before.

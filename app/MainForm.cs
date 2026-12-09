@@ -112,6 +112,7 @@ namespace OpenGD77Companion
             AddPage(BuildPacketsPage(), "Packets", Glyph.Stack);
             AddPage(BuildChannelPage(), "Channel", Glyph.Radio);
             AddPage(BuildAudioPage(), "Audio", Glyph.Speaker);
+            AddPage(BuildPicturesPage(), "SSTV", Glyph.Picture);
             AddPage(BuildSettingsPage(), "Settings", Glyph.Sliders);
             AddPage(BuildDetailsPage(), "Details", Glyph.Pulse);
             header.TabSelected += i => ShowPage(pages[i]);
@@ -406,6 +407,8 @@ namespace OpenGD77Companion
             ReadTalkFile();
             worker.RecordingMade += OnRecordingMade;
             worker.ClipEnded += OnClipEnded;
+            worker.PictureReceived += OnPictureReceived;
+            worker.Pictures(settings.PicturesReceive);
             TellRecorder();
             worker.Start();
             clock.Start();
@@ -435,6 +438,7 @@ namespace OpenGD77Companion
             ShowListen(s, connected);
             ShowAudio(s, connected);
             ShowTalk(s, connected);
+            ShowPictures(s, connected);
             SettleFigures(s, connected);
 
             // Scan pressed while a packet of ours still waits for a clear

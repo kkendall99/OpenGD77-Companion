@@ -17,6 +17,10 @@
 // The PTT key's sound goes to the radio from here as well (core/Talk.cs):
 // the microphone or the sound file is read on this thread and sent at once,
 // so that the window's drawing never holds it up.
+//
+// SSTV pictures (core/Sstv.cs) are made from the radio's frames here too,
+// while the Pictures page's Receive is on: the picture as it comes is copied
+// for the window a few times a second, and a finished one is posted to it.
 
 using System;
 using System.Collections.Concurrent;
@@ -58,6 +62,9 @@ namespace OpenGD77Companion
         public bool TalkHeld;         // PTT has taken effect: the radio is asked, or on the air
         public bool TalkOnAir;        // the radio is transmitting this PC's sound
         public string TalkProblem;    // why the last press did not go out, or ended early; null when nothing is wrong
+        public SstvMode PictureMode;  // the SSTV picture coming in; null when none is
+        public int PictureRows;       // its rows so far
+        public int[] PicturePixels;   // a copy of it, renewed a few times a second; never changed once given
         public int TalkPresses;       // the presses of PTT the link has taken, so that a problem is known to be the last one's
     }
 
@@ -73,7 +80,12 @@ namespace OpenGD77Companion
         private readonly Talker talker;
         private readonly IClock time;
         private int talkPresses;
-        private bool listenOn, recordOn;
+        private bool listenOn, recordOn, picturesOn;
+        private readonly SstvReceiver sstv = new SstvReceiver();
+        private int sstvVersionCopied = -1;
+        private long sstvCopiedAt;
+        private int[] sstvCopy;
+        private const int PictureCopyMs = 300;
         private bool clipWasPlaying;
         private readonly object gate = new object();
         private readonly Thread thread;
@@ -93,6 +105,7 @@ namespace OpenGD77Companion
         public event Action<string, string, string> SetFinished;
         public event Action<Recording> RecordingMade;
         public event Action<string> ClipEnded;
+        public event Action<SstvPicture, HeardOn> PictureReceived;
 
         // The PC's serial ports, given where to report how it found their
         // names. The preview (companion/preview) puts a pretend radio here, so
@@ -131,6 +144,12 @@ namespace OpenGD77Companion
                     player.Take(frame);
                 }
                 recorder.Take(frame, link.Radio);
+                sstv.Take(frame, time.NowMs);
+            };
+            sstv.Decoder.Finished += picture =>
+            {
+                HeardOn on = HeardOn.From(link.Radio);
+                Post(() => PictureReceived?.Invoke(picture, on));
             };
             link.PacketReceived += (frame, bytes) => recorder.PacketHeard();
 
@@ -232,6 +251,33 @@ namespace OpenGD77Companion
                 if (!link.NewZone(name))
                 {
                     Post(() => SetFinished?.Invoke(Connection.SetNewZone, name, "link lost"));
+                }
+            });
+        }
+
+        // A channel's talk groups: TG list number written (the New window).
+        // SetFinished answers, with Connection.SetTgList and the name.
+        public void SetTalkGroups(int number, string name, List<int> talkGroups)
+        {
+            var copy = new List<int>(talkGroups);
+            commands.Enqueue(() =>
+            {
+                if (!link.SetTalkGroups(number, name, copy))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetTgList, name, "link lost"));
+                }
+            });
+        }
+
+        // A talk group's name (the New window). SetFinished answers, with
+        // Connection.SetTgName and the name.
+        public void NameTalkGroup(int talkGroup, string name)
+        {
+            commands.Enqueue(() =>
+            {
+                if (!link.NameTalkGroup(talkGroup, name))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetTgName, name, "link lost"));
                 }
             });
         }
@@ -392,7 +438,7 @@ namespace OpenGD77Companion
             commands.Enqueue(() =>
             {
                 listenOn = on;
-                link.Listen(listenOn || recordOn);
+                link.Listen(SoundWanted());
                 player.On = on;
             });
         }
@@ -410,9 +456,40 @@ namespace OpenGD77Companion
                 {
                     recordOn = on;
                     recorder.On = on;
-                    link.Listen(listenOn || recordOn);
+                    link.Listen(SoundWanted());
                 }
             });
+        }
+
+        private bool SoundWanted()
+        {
+            return listenOn || recordOn || picturesOn;
+        }
+
+        // Whether SSTV pictures are looked for in the radio's sound: the radio
+        // is asked for its sound for that as well. Off: a picture coming is
+        // ended, and what came of it kept.
+        public void Pictures(bool on)
+        {
+            commands.Enqueue(() =>
+            {
+                if (picturesOn != on)
+                {
+                    picturesOn = on;
+                    if (!on)
+                    {
+                        sstv.Stop();
+                    }
+                    sstv.On = on;
+                    link.Listen(SoundWanted());
+                }
+            });
+        }
+
+        // The picture coming in ends here, keeping what has come.
+        public void StopPicture()
+        {
+            commands.Enqueue(() => sstv.Stop());
         }
 
         // A recording, played from fromMs; samples as Wav.Read gave them.
@@ -524,7 +601,25 @@ namespace OpenGD77Companion
                 TalkOnAir = talker.OnAir,
                 TalkProblem = talker.Problem,
                 TalkPresses = talkPresses,
+                PictureMode = sstv.Decoder.Receiving ? sstv.Decoder.Mode : null,
+                PictureRows = sstv.Decoder.Receiving ? sstv.Decoder.RowsDone : 0,
+                PicturePixels = sstv.Decoder.Receiving ? PictureCopy() : null,
             };
+        }
+
+        // The picture coming in, copied when it has changed, at most every
+        // PictureCopyMs: a PD 120 picture is over a megabyte.
+        private int[] PictureCopy()
+        {
+            SstvDecoder d = sstv.Decoder;
+            long now = time.NowMs;
+            if (d.Version != sstvVersionCopied && (sstvCopy == null || now - sstvCopiedAt >= PictureCopyMs || sstvCopy.Length != d.Pixels.Length))
+            {
+                sstvCopy = (int[])d.Pixels.Clone();
+                sstvVersionCopied = d.Version;
+                sstvCopiedAt = now;
+            }
+            return sstvCopy;
         }
 
         private void Run()
@@ -548,6 +643,7 @@ namespace OpenGD77Companion
                         }
                         player.Tick();
                         recorder.Tick();
+                        sstv.Tick(time.NowMs);
                         clip.Tick();
                         if (clipWasPlaying && !clip.Playing)
                         {

@@ -15,9 +15,9 @@ namespace OpenGD77Companion
     {
         None,
         // The pages.
-        Tower, Chat, Stack, Radio, Sliders, Pulse, Speaker, Map,
+        Tower, Chat, Stack, Radio, Sliders, Pulse, Speaker, Map, Picture,
         // Things to press.
-        Search, Download, Plus, Minus, Send, Refresh, Check, Warning, Folder, Copy, ChevronDown, ChevronUp, Close, Trash, Play,
+        Search, Download, Plus, Minus, Send, Refresh, Check, Warning, Folder, Copy, ChevronDown, ChevronUp, Close, Trash, Play, Pencil,
         // What a station is.
         Car, Home, Cloud, Person, Plane, Pin, Wave, Envelope, Boat,
     }
@@ -210,6 +210,13 @@ namespace OpenGD77Companion
                     Arc(g, pen, 12.5f, 12, 8.2f, -45, 90);
                     break;
 
+                case Glyph.Picture:
+                    // A framed picture: a hill and the sun.
+                    Closed(g, pen, 3, 4.5f, 21, 4.5f, 21, 19.5f, 3, 19.5f);
+                    Lines(g, pen, 3, 17, 9, 11, 13, 15, 15.5f, 12.5f, 21, 18);
+                    Circle(g, pen, 15.8f, 8.8f, 1.8f);
+                    break;
+
                 case Glyph.Play:
                     using (var path = new GraphicsPath())
                     {
@@ -285,6 +292,11 @@ namespace OpenGD77Companion
                 case Glyph.Close:
                     Lines(g, pen, 6, 6, 18, 18);
                     Lines(g, pen, 18, 6, 6, 18);
+                    break;
+
+                case Glyph.Pencil:
+                    Lines(g, pen, 15.5f, 4.5f, 19.5f, 8.5f, 9, 19, 4.5f, 19.5f, 5, 15, 15.5f, 4.5f);
+                    Lines(g, pen, 13, 7, 17, 11);
                     break;
 
                 case Glyph.Trash:

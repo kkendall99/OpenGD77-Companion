@@ -133,6 +133,47 @@ namespace OpenGD77Companion.Core
             }
         }
 
+        // The same sound at four times the rate (32000 a second), for the MP3
+        // encoder Windows has, which takes nothing slower. Each new sample is
+        // read off a windowed sinc through its neighbours (8 each side), so the
+        // sound gains no images of itself above 4 kHz.
+        public const int FourTimesRate = SoundFrame.Rate * 4;
+
+        public static short[] FourTimes(short[] samples)
+        {
+            const int reach = 8;
+            var table = new double[4, 2 * reach];
+            for (int p = 0; p < 4; p++)
+            {
+                for (int k = 0; k < 2 * reach; k++)
+                {
+                    double x = p / 4.0 - (k - reach + 1);      // from input sample n-reach+1+k to the point n+p/4
+                    double t = 0.95 * x;
+                    double sinc = (Math.Abs(t) < 1e-9) ? 1.0 : Math.Sin(Math.PI * t) / (Math.PI * t);
+                    double w = 0.42 + 0.5 * Math.Cos(Math.PI * x / reach) + 0.08 * Math.Cos(2.0 * Math.PI * x / reach);
+                    table[p, k] = 0.95 * sinc * w;
+                }
+            }
+            var output = new short[samples.Length * 4];
+            for (int n = 0; n < samples.Length; n++)
+            {
+                for (int p = 0; p < 4; p++)
+                {
+                    double sum = 0;
+                    for (int k = 0; k < 2 * reach; k++)
+                    {
+                        int j = n - reach + 1 + k;
+                        if (j >= 0 && j < samples.Length)
+                        {
+                            sum += samples[j] * table[p, k];
+                        }
+                    }
+                    output[n * 4 + p] = (short)Math.Max(-32768, Math.Min(32767, Math.Round(sum)));
+                }
+            }
+            return output;
+        }
+
         // The samples of a file Write made. Null, and problem says why, for
         // anything else: another rate, two channels, 8 bits.
         public static short[] Read(string path, out string problem)
