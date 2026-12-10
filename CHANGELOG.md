@@ -2,9 +2,11 @@
 
 Every version needs the TYT MD-9600 to run the [KD7YCX Edition firmware](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX) with the USB link, version 1.2 or later. Where a version of the program uses something newer in the link, an older firmware still works with it, without that part, and the program says what is missing.
 
-## Not yet released: SSTV pictures, talk groups, signal strength
+## 1.14, 9 December 2026: map filters, signal strength, offset and tone, talk groups, SSTV
 
-**Signal strength and direct or through a digipeater** (KD7YCX Edition firmware of 9 December 2026 or later for the strength; whether a packet came direct is read from its path, so that part works on every packet already kept):
+Needs newer firmware for some of it: KD7YCX Edition v1.6 or later (link version 11) for talk groups, the offset and tone on the display, the tone scan and the signal strength. With v1.5 those are missing or say that newer firmware is needed, and everything else works as before.
+
+**Signal strength and direct or through a digipeater** (KD7YCX Edition firmware v1.6 or later for the strength; whether a packet came direct is read from its path, so that part works on every packet already kept):
 
 - Every packet keeps the strength it came in at (the radio's meter while it was on the air), in `heard.log` too. The Packets page has a **Signal** column (S6 -104 dBm), and the CSV file a Signal (dBm) column. For a packet that came through a digipeater, it is the digipeater's signal.
 - The map's station card says at the top right **DIRECT** with the strongest direct reading, its strip on the radio display's green, or **DIGI** with the digipeater's reading; the line under it says which digipeater ("via W7MOT-3").
@@ -15,7 +17,7 @@ Every version needs the TYT MD-9600 to run the [KD7YCX Edition firmware](https:/
 - The digipeater heard is the callsign before a used-up alias (W7MOT-3 in "W7MOT-3*,WIDE2*"); it was shown as WIDE2. This also changes the Through column and the Heard page.
 - On a narrow window the map bar's Center on me and All stations show as pictures alone, then Center on new goes, so that Filters fits.
 
-**Offset and PL tone** (KD7YCX Edition firmware of 9 December 2026 or later):
+**Offset and PL tone** (KD7YCX Edition firmware v1.6 or later):
 
 - The radio's display shows the offset and the tone, between the frequency and the signal reading: OFFSET -0.600 over PL 100.0, or SIMPLEX and NO TONE. The Channel page's list has a **Tone** column. The window opens wider so that they fit.
 - **Click either line to set them**, on the VFO or on a channel: two boxes, the offset (in MHz or kHz, any value, + or -; empty for simplex; the transmit frequency shows as you type) and the tone (PL or DCS; empty for none; 103 is taken as 103.5), a tone squelch tick box, and **Set**. On a stored channel Set saves the channel in the radio.
@@ -23,7 +25,7 @@ Every version needs the TYT MD-9600 to run the [KD7YCX Edition firmware](https:/
 - The New and Edit window's offset key knows GMRS repeaters: +5 MHz on 462.550 to 462.725 MHz. It did nothing there.
 - The Audio tab no longer shows how many recordings there are; it says REC while recording.
 
-**Talk groups** for a DMR channel, in the New and Edit window (KD7YCX Edition firmware with link version 11, after v1.5; older firmware keeps the talk group box and the TG list choice): a list of the channel's talk groups, each with its name: click the one the channel transmits on (the radio starts on it whenever it comes to the channel; Left and Right switch to the others). Type a number and a name and press Add (the name fills in by itself for a talk group the radio or the built-in list of common Brandmeister groups knows); the pencil (or a double click) changes a row's number or name in place, and a new name is written to the radio's contact for that talk group, so it shows on every channel that has it; the cross takes one out; **Copy a TG list** starts from one of the radio's lists. Saving looks after the radio's TG lists: the channel's own list is written again, a list with just those talk groups is used, or a new one is made named after the channel; a list that other channels use too asks whether to change it for all of them or only this channel. One talk group alone needs no list. Contacts for new talk groups are made by the radio.
+**Talk groups** for a DMR channel, in the New and Edit window (KD7YCX Edition firmware v1.6 or later; older firmware keeps the talk group box and the TG list choice): a list of the channel's talk groups, each with its name: click the one the channel transmits on (the radio starts on it whenever it comes to the channel; Left and Right switch to the others). Type a number and a name and press Add (the name fills in by itself for a talk group the radio or the built-in list of common Brandmeister groups knows); the pencil (or a double click) changes a row's number or name in place, and a new name is written to the radio's contact for that talk group, so it shows on every channel that has it; the cross takes one out; **Copy a TG list** starts from one of the radio's lists. Saving looks after the radio's TG lists: the channel's own list is written again, a list with just those talk groups is used, or a new one is made named after the channel; a list that other channels use too asks whether to change it for all of them or only this channel. One talk group alone needs no list. Contacts for new talk groups are made by the radio.
 
 **SSTV**, a new page after Audio: SSTV pictures sent and received on FM, through the link's sound (KD7YCX Edition v1.3 or later to receive, v1.4 or later to send).
 
