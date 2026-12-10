@@ -368,6 +368,9 @@ namespace OpenGD77Companion
         // A small picture before the words (what a kind of station looks like on the map); None for none.
         public Glyph Icon { get; set; }
 
+        // Drawn as a radio button, a ring with a dot when on, in place of the tick box.
+        public bool Round { get; set; }
+
         private int IconRoom { get { return (Icon != Glyph.None) ? Theme.S(16 + 5) : 0; } }
 
         public void FitWidth()
@@ -412,14 +415,21 @@ namespace OpenGD77Companion
             Graphics g = e.Graphics;
             g.Clear((Parent != null) ? Parent.BackColor : Theme.Page);
             var box = new Rectangle(0, 0, BoxRoom, Height);
-            DataList.DrawTickBox(g, box, on ? CheckState.Checked : CheckState.Unchecked, hover, Enabled);
+            if (Round)
+            {
+                DrawRadio(g, box);
+            }
+            else
+            {
+                DataList.DrawTickBox(g, box, on ? CheckState.Checked : CheckState.Unchecked, hover, Enabled);
+            }
             if (Focused && ShowFocusCues)
             {
                 int side = Theme.S(18), w = Theme.S(2);
                 var ring = new Rectangle((BoxRoom - side) / 2 - w, (Height - side) / 2 - w, side + w * 2, side + w * 2);
                 SmoothingMode before = g.SmoothingMode;
                 Theme.Smooth(g);
-                Theme.StrokeRound(g, Theme.Blue, ring, Theme.S(3f) + w, w);
+                Theme.StrokeRound(g, Theme.Blue, ring, Round ? side / 2f + w : Theme.S(3f) + w, w);
                 g.SmoothingMode = before;
             }
             int x = BoxRoom + Theme.S(6);
@@ -430,6 +440,26 @@ namespace OpenGD77Companion
                 x += IconRoom;
             }
             Theme.Draw(g, Text, Font, new Rectangle(x, 0, Math.Max(0, Width - x), Height), Enabled ? Theme.Text : Theme.Disabled);
+        }
+
+        // The tick box's colours, round: a ring, and a dark dot in a lit face when on.
+        private void DrawRadio(Graphics g, Rectangle where)
+        {
+            int side = Theme.S(18);
+            var ring = new Rectangle(where.X + (where.Width - side) / 2, where.Y + (where.Height - side) / 2, side, side);
+            Color face = !Enabled ? Theme.Surface : (on ? Theme.Lit : Color.White);
+            Color edge = !Enabled ? Theme.Disabled : (on ? Theme.LitStrong : (hover ? Theme.Text : Theme.LineStrong));
+            SmoothingMode before = g.SmoothingMode;
+            Theme.Smooth(g);
+            Theme.FillRound(g, edge, ring, side / 2f);
+            int w = Theme.EdgeWidth * ((hover && Enabled) ? 2 : 1);
+            Theme.FillRound(g, face, new Rectangle(ring.X + w, ring.Y + w, side - w * 2, side - w * 2), side / 2f - w);
+            if (on)
+            {
+                int dot = Theme.S(8);
+                Theme.FillRound(g, Enabled ? Theme.LitDark : Theme.Disabled, new Rectangle(ring.X + (side - dot) / 2, ring.Y + (side - dot) / 2, dot, dot), dot / 2f);
+            }
+            g.SmoothingMode = before;
         }
     }
 

@@ -19,6 +19,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
@@ -219,16 +220,55 @@ namespace OpenGD77Companion.Preview
                 times.Add(now.AddMinutes(-minutes - 0.4));
             }
             times.Sort();
+            var kept = new List<KeyValuePair<DateTime, Ax25Frame>>();
             int n = 0;
             foreach (DateTime when in times)
             {
                 // The oldest few are stations not heard since; then anybody.
                 Station s = (n < 5) ? stations[stations.Length - 1 - n] : AnyStation();
                 n++;
-                Ax25Frame frame = FrameOf(s);
-                // The oldest were kept before 1.12, without where the radio was.
-                log.Append(when, frame.Encode(), frame, (n <= 5) ? null : new HeardOn(144390000, 1, "APRS"));
+                kept.Add(new KeyValuePair<DateTime, Ax25Frame>(when, FrameOf(s)));
             }
+            // A car parked all afternoon that has set off east, a position every
+            // 2 minutes at about 30 mph; and a balloon climbing 900 ft a minute.
+            for (int i = 0; i < 6; i++)
+            {
+                kept.Add(new KeyValuePair<DateTime, Ax25Frame>(now.AddMinutes(-180 + 30 * i),
+                    PretendRadio.Frame("KF7TRK-9", "APRS", "WIDE1-1", PositionInfo(33.4610, -112.0740, '>', "Commuting"))));
+            }
+            for (int i = 1; i <= 13; i++)
+            {
+                kept.Add(new KeyValuePair<DateTime, Ax25Frame>(now.AddMinutes(-27 + 2 * i),
+                    // It says its own course, speed (26 knots) and altitude; its last packet only through the digipeater.
+                    PretendRadio.Frame("KF7TRK-9", "APRS", (i == 13) ? "SHAWBT*,WIDE2-1" : "WIDE1-1",
+                        PositionInfo(33.4610 + 0.0028 * i, -112.0740 + 0.0170 * i, '>', "079/026/A=" + (1180 + 14 * i).ToString("000000", CultureInfo.InvariantCulture) + " Commuting"))));
+            }
+            for (int i = 0; i <= 8; i++)
+            {
+                kept.Add(new KeyValuePair<DateTime, Ax25Frame>(now.AddMinutes(-17 + 2 * i),
+                    PretendRadio.Frame("KD7UP-11", "APRS", "WIDE2-1", PositionInfo(33.6200 - 0.0020 * i, -111.8800 + 0.0060 * i, 'O',
+                        "/A=" + (42000 + 1800 * i).ToString("000000", CultureInfo.InvariantCulture) + " Science fair balloon"))));
+            }
+            kept.Sort((a, b) => a.Key.CompareTo(b.Key));
+            n = 0;
+            foreach (var k in kept)
+            {
+                n++;
+                // The oldest were kept before 1.12, without where the radio was.
+                log.Append(k.Key, k.Value.Encode(), k.Value, (n <= 5) ? null : new HeardOn(144390000, 1, "APRS"));
+            }
+        }
+
+        // "!3327.66N/11204.44W>Commuting": a plain position, primary table.
+        private static string PositionInfo(double lat, double lon, char symbol, string comment)
+        {
+            Func<double, int, string> dm = (deg, digits) =>
+            {
+                int d = (int)deg;
+                double min = Math.Round((deg - d) * 60, 2);
+                return d.ToString(new string('0', digits), CultureInfo.InvariantCulture) + min.ToString("00.00", CultureInfo.InvariantCulture);
+            };
+            return "!" + dm(Math.Abs(lat), 2) + (lat < 0 ? "S" : "N") + "/" + dm(Math.Abs(lon), 3) + (lon < 0 ? "W" : "E") + symbol + comment;
         }
 
         private static void SeedMessages()
@@ -378,6 +418,82 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "travel")
+            {
+                // How stations move: the arrows on the map, a moving car's card
+                // and window, a balloon's card, a station that stands.
+                After(300, () => radio.State = Pretend.Working);
+                After(5200, () => Page("mapPage"));
+                After(100, () => Do("FitMapToStations"));
+                After(1500, () => Shot("travel-01-map"));
+                After(100, () => Do("PickOnMap", "KF7TRK-9"));
+                After(800, () => Shot("travel-02-car-card"));
+                // Back in time: three places back, the car alone with its track; then Play.
+                After(100, () => Do("StepMap", -1));
+                After(100, () => Do("StepMap", -1));
+                After(100, () => Do("StepMap", -1));
+                After(900, () => Shot("travel-02b-back-in-time"));
+                After(100, () => Do("PlayMap"));
+                After(1500, () => Shot("travel-02c-playing"));
+                After(100, () => Do("MapToLive"));
+                After(100, () => Do("PickOnMap", "KD7UP-11"));
+                After(800, () => Shot("travel-03-balloon-card"));
+                After(100, () => Do("PickOnMap", "K7DEF"));
+                After(800, () => Shot("travel-04-standing-card"));
+                After(100, () => Do("ShowStation", "KF7TRK-9"));
+                After(900, () => Shot("travel-05-car-window"));
+                After(100, () => Do("ShowStation", "KD7UP-11"));
+                After(900, () => Shot("travel-06-balloon-window"));
+                After(100, () => form.Close());
+                Run();
+                return;
+            }
+            if (only == "propagation")
+            {
+                // The Propagation tick box and its ring: the car at now, then
+                // back in time with its track.
+                After(300, () => radio.State = Pretend.Working);
+                After(5200, () => Page("mapPage"));
+                After(100, () => Do("FitMapToStations"));
+                After(1200, () => Do("PickOnMap", "KF7TRK-9"));
+                // As a click on it: setting Checked does not say it changed.
+                After(600, () => typeof(TickLabel).GetMethod("Flip", Hidden).Invoke(((MapPanel)typeof(MainForm).GetField("mapPanel", Hidden).GetValue(form)).ReachTick, null));
+                After(1200, () => Shot("propagation-01-now"));
+                After(100, () => Do("StepMap", -1));
+                After(100, () => Do("StepMap", -1));
+                After(100, () => Do("StepMap", -1));
+                After(900, () => Shot("propagation-02-back-in-time"));
+                After(100, () => form.Close());
+                Run();
+                return;
+            }
+            if (only == "panel")
+            {
+                // The station panel whole, in a tall window (start a tall screen
+                // first: development.md 7.6): a car that says its speed, course
+                // and altitude, back in time, a balloon, a station at home.
+                After(300, () => radio.State = Pretend.Working);
+                After(5200, () => Page("mapPage"));
+                After(100, () => form.Size = new Size(Theme.S(1300), Theme.S(1400)));
+                After(300, () => Do("FitMapToStations"));
+                After(1200, () => Do("PickOnMap", "KF7TRK-9"));
+                After(1200, () => Shot("panel-01-car"));
+                After(100, () => Do("StepMap", -1));
+                After(100, () => Do("StepMap", -1));
+                After(900, () => Shot("panel-02-car-back-in-time"));
+                After(100, () => Do("MapToLive"));
+                After(100, () => Do("PickOnMap", "KD7UP-11"));
+                After(900, () => Shot("panel-03-balloon"));
+                After(100, () => Do("PickOnMap", "K7DEF"));
+                After(900, () => Shot("panel-04-home"));
+                After(100, () => Do("PickOnMap", "W7ABC-9"));
+                After(900, () => Shot("panel-05-through-a-digipeater"));
+                After(100, () => form.Size = new Size(Theme.S(1300), Theme.S(760)));
+                After(900, () => Shot("panel-06-short-window"));
+                After(100, () => form.Close());
+                Run();
+                return;
+            }
             if (only == "station")
             {
                 // A station's window with where it was heard, and the tabs' counts.
@@ -516,6 +632,45 @@ namespace OpenGD77Companion.Preview
                 After(100, () => form.BeginInvoke((Action)(() => Do("OpenNew"))));
                 After(800, () => ((Segmented)typeof(NewForm).GetField("mode", Hidden).GetValue(OpenNewForm())).SelectedIndex = 1);
                 After(1200, () => Shot("tg-new"));
+                Run();
+                return;
+            }
+            if (only == "display")
+            {
+                // The README's four pictures of the radio's display, with the
+                // firmware of today (link 11): on a repeater channel, so the
+                // offset and the tone show between the frequency and the signal.
+                radio.LinkVersion = 11;
+                After(300, () => radio.State = Pretend.Working);
+                After(5000, () => Page("channelPage"));
+                After(2500, () => Do("SwitchToRow", 3));
+                After(1500, () => Page("heardPage"));
+                After(300, () => radio.Signal(-71, true));
+                After(500, () => Shot("display-receiving"));
+                After(100, () => radio.Signal(PretendRadio.Floor, false));
+                After(1500, () =>
+                {
+                    Settings s = Get<Settings>("settings");
+                    s.TalkFile = @"C:\Users\Ham\Music\Net announcement.mp3";
+                    Set("talkSamples", new float[8000 * 42]);
+                    Set("talkSamplesFor", s.TalkFile);
+                    Do("ShowTalkFile");
+                    Do("OnPttPressed");
+                });
+                After(1200, () => Shot("display-transmitting"));
+                After(100, () => Do("OnPttReleased"));
+                After(1500, () => PressKey(0));
+                After(1200, () => radio.SignalOn = "Shaw Butte");
+                After(5200, () => Shot("display-scanning"));
+                After(100, () => PressKey(0));
+                After(1500, () => PressKey(RadioDisplay.KeyListen));
+                After(900, () =>
+                {
+                    radio.Talking = true;
+                    radio.Signal(-82, true);
+                });
+                After(900, () => Shot("display-listening"));
+                After(100, () => form.Close());
                 Run();
                 return;
             }
@@ -1225,6 +1380,19 @@ namespace OpenGD77Companion.Preview
             After(600, () => Shot("map-08-direct-card"));
             After(100, () => Do("PickOnMap", "W7ABC-9"));
             After(600, () => Shot("map-09-digi-card"));
+            // Center on selected: the map keeps W7ABC-9 in its middle and goes after it as it moves;
+            // then Center on new (Selected goes off), and Center on new clicked again (neither on).
+            Size mapBefore = Size.Empty;
+            After(100, () => { mapBefore = form.Size; form.Size = new Size(Theme.S(1920), Theme.S(900)); });   // wide: the bar has room for both
+            After(100, () => Flip(Get<TickLabel>("mapFollowPicked")));
+            After(1000, () => Shot("map-13-follow-selected"));
+            After(100, () => radio.Hear(FrameOf(new Station { Call = "W7ABC-9", Path = "SHAWBT*,WIDE2-1", Info = "!3332.20N/11202.60W>060/035 Heading to the club meeting" })));
+            After(1500, () => Shot("map-13b-follow-moved"));
+            After(100, () => Flip(Get<TickLabel>("mapFollow")));
+            After(400, () => Shot("map-13c-new-on"));
+            After(100, () => Flip(Get<TickLabel>("mapFollow")));
+            After(400, () => Shot("map-13d-neither"));
+            After(100, () => form.Size = mapBefore);
             // The Filters window, under its key; Through a digipeater unticked: the map behind follows.
             After(100, () => Do("PickOnMap", new object[] { null }));
             After(100, () => form.BeginInvoke((Action)(() => Do("OpenMapFilters"))));
@@ -1241,6 +1409,9 @@ namespace OpenGD77Companion.Preview
             After(100, () => Do("PickOnMap", new object[] { null }));
             After(100, () => Do("FitMapToStations"));
             After(1500, () => Shot("map-04-topo-all"));
+            After(100, () => SlideTo(Get<Slider>("mapOpacity"), 0.4));
+            After(800, () => Shot("map-04a-topo-faded"));
+            After(100, () => SlideTo(Get<Slider>("mapOpacity"), 1.0));
             After(100, () => Get<InputBox>("mapSearch").Text = "W7");
             After(800, () => Shot("map-04b-search"));
             After(100, () => Get<InputBox>("mapSearch").Text = "");
@@ -1509,6 +1680,20 @@ namespace OpenGD77Companion.Preview
             var e = new MouseEventArgs(MouseButtons.Left, (dy == int.MinValue) ? 0 : 1, x, (dy == 0 || dy == int.MinValue) ? y : y + dy, 0);
             MethodInfo m = typeof(VolumeKnob).GetMethod(what, Hidden);
             m.Invoke(knob, new object[] { e });
+        }
+
+        // A click on a tick box or radio button, through its own handling.
+        private static void Flip(TickLabel tick)
+        {
+            typeof(TickLabel).GetMethod("Flip", Hidden).Invoke(tick, null);
+        }
+
+        // A click on a slider, that far along its slot (0 to 1), through its own mouse handling.
+        private static void SlideTo(Slider slider, double part)
+        {
+            int x = (int)Math.Round(Theme.S(10) + (slider.Width - Theme.S(20)) * part), y = slider.Height / 2;
+            typeof(Slider).GetMethod("OnMouseDown", Hidden).Invoke(slider, new object[] { new MouseEventArgs(MouseButtons.Left, 1, x, y, 0) });
+            typeof(Slider).GetMethod("OnMouseUp", Hidden).Invoke(slider, new object[] { new MouseEventArgs(MouseButtons.Left, 0, x, y, 0) });
         }
 
         private static void WheelKnob(int delta)

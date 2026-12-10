@@ -43,6 +43,7 @@ namespace OpenGD77Companion.Tests
             LookingChecks();
             Section("8. Positions, weather, distance");
             PositionTests.Run();
+            TravelTests.Run();
             MapChecks();
             Section("9. Messages, settings, CSV, and the radio's zones and channels");
             CompanionChecks();
@@ -372,6 +373,22 @@ namespace OpenGD77Companion.Tests
             list.Add(p2, t0.AddMinutes(-5), "KD7YCX"); // an old packet from the file
             Equal("Status", list.Stations()[1].What, "an older packet does not replace a newer one");
             Equal(t0.AddMinutes(1), list.Stations()[1].LastHeardUtc, "nor its time");
+
+            // A digipeater's repeat of a packet heard direct is the same packet (the map's card).
+            var reps = new HeardList();
+            reps.Add(p1, t0, "KD7YCX", new HeardOn(144390000, 64, "APRS", -79));
+            reps.Add(p3, t0.AddSeconds(3), "KD7YCX", new HeardOn(144390000, 64, "APRS", -60));
+            Reception rep = reps.Receptions(DateTime.MinValue)["W7ABC-9"];
+            Check(rep.Direct && rep.LastDirect && !rep.Last.Direct, "heard direct, then repeated: the last packet was heard direct too");
+            Check(rep.Dbm == -79 && rep.BestDirectDbm == -79, "the signal is the station's own, not the stronger digipeater's: " + rep.Dbm);
+            Ax25Frame moved = Ax25Frame.Decode(Ax25Frame.Build(Ax25Address.Parse("W7ABC-9"), "APRS", "WIDE1-1", "!4904.50N/07201.75W-").Encode());
+            byte[] e4 = moved.Encode();
+            e4[20] |= 0x80;
+            reps.Add(Ax25Frame.Decode(e4), t0.AddMinutes(4), "KD7YCX");
+            rep = reps.Receptions(DateTime.MinValue)["W7ABC-9"];
+            Check(rep.Direct && !rep.LastDirect, "a later packet heard only through the digipeater");
+            reps.Add(p3, t0.AddMinutes(6), "KD7YCX");
+            Check(!reps.Receptions(DateTime.MinValue)["W7ABC-9"].LastDirect, "the same text again minutes later is a new packet");
 
             Equal("just now", HeardList.AgoText(TimeSpan.FromSeconds(40)), "seconds");
             Equal("5 min ago", HeardList.AgoText(TimeSpan.FromMinutes(5.5)), "minutes");

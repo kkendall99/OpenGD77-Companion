@@ -170,6 +170,13 @@ namespace OpenGD77Companion.Core
             "Bulletin", "Object", "Item", "Third party", "Other", "Empty",
         };
 
+        // A third-party packet: another station's packet passed on by a gateway,
+        // }FROM>TO,PATH:... Decoded, it is the packet inside, of the station inside.
+        public static bool IsThirdParty(string info)
+        {
+            return !string.IsNullOrEmpty(info) && info[0] == '}';
+        }
+
         // Describe's words without whom a message was for: "Message to W7ABC"
         // and "Message for you" are both Message, "Ack to W7ABC" is Ack.
         public static string KindOf(string described)

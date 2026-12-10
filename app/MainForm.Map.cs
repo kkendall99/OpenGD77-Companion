@@ -4,15 +4,43 @@
 // The Maps page: the stations of the APRS page that have said where they
 // are, on a map (MapView.cs), and this station. One 40 px tool bar over it:
 // a search box, zoom out and in, back to this station, all the stations in
-// view, the filters, how many there are, and at the right end which map
-// (Street, Topo, Dark). The search keeps on the map, as each letter is typed,
+// view, the filters, how many there are, how strongly the map shows under
+// the stations (Opacity: below 100% the map is washed toward its ground
+// colour, so callsigns stand out on a busy map), and at the right end which
+// map (Street, Topo, Dark). The search keeps on the map, as each letter is typed,
 // the stations whose callsign, description, path or details have the words in
 // them (as the APRS page's search); Enter fits the map to them. A click on a station opens its
-// card, with Message (its conversation, on the Messages page), Details
-// (its window) and QRZ (its page on qrz.com, in the browser, the callsign
-// without its -SSID). The map is left where it was: the next start opens there.
-// Center on new (ticked): the map glides to each station as it is heard;
-// not while a station's card is open, so the card stays where it is read.
+// panel, which slides in over the right of the map (MapPanel.cs): all that
+// is known of it, its last packets, and Message (its conversation, on the
+// Messages page), Details (its window) and QRZ (its page on qrz.com, in the
+// browser, the callsign without its -SSID). A station under the panel is
+// brought out beside it; Escape or the cross closes it. The map is left where it was: the next start opens there.
+// Center on new and Center on selected, two radio buttons, one or neither
+// on (a click on the one that is on turns it off). New: the map glides to each
+// station as it is heard; not while a station's panel is open, so the map
+// stays where it is read. Selected: the map keeps the station whose panel is
+// open in the middle of the map left of the panel, and glides after it each time it sends a new position,
+// so a moving station is followed as it goes.
+// Back in time: the panel's arrows (and the wheel over its time row) step
+// through the places the station has been (Travel.Places), the newest, where
+// it is now, being place 0; a packet's kind in the panel's list goes to the
+// place it was sent from (10 December 2026); Play steps forward one place a second, from the
+// oldest when it is at now, and Loop starts it again from the oldest after
+// now (and makes the arrows go round: up from now to the oldest, down from
+// the oldest to now). While back in time or playing, the map shows that station alone (and
+// this one), at the place stepped to, with its track and a plate that
+// lists the place; Live, Escape or closing the panel go back to now.
+// The step holds to its place by time, so a new position coming in does not
+// move it. Other stations are not shown where they were then: the filters
+// (how long ago, direct or through a digipeater, signal) would all need
+// working out for that moment, and the user's rule was to hide them unless
+// that came easily (9 December 2026).
+// Propagation, a tick box beside Loop (10 December 2026): a ring on the map
+// round the picked station, about as far as it reaches this one direct
+// (Propagation.cs: the farthest place it was heard direct from and a quarter
+// more, less when its signal there was weak or it was lost nearer than
+// that). The tick box is there only for a station heard direct from a place
+// it gave; the two figures are in the panel's Reception group.
 // Filters: a key that opens the Filters window (MapFilterForm.cs), where
 // which stations stay on the map is chosen, all together: how each was heard
 // (direct, and how strongly, or through a digipeater), how long ago, how far
@@ -20,7 +48,7 @@
 // kinds heard so far, growing as new ones come in) and what kind of station
 // it is. The key is lit, with how many filters are on, while any is.
 // A station that names a voice frequency in its packets (a repeater, or
-// where it listens) shows it beside its callsign; its card's Tune radio key
+// where it listens) shows it beside its callsign; its panel's Tune radio key
 // puts it in the radio's VFO, with the repeater's shift and tone.
 
 using System;
@@ -36,15 +64,20 @@ namespace OpenGD77Companion
     {
         private const int MapOldMinutes = 30;   // a station not heard for this long is drawn grey
         private const int MapCloseZoom = 10;    // a city and the country round it
+        private const int MapPanelPackets = 200; // the last packets a station's panel lists: hours back, to click one
+        private const int MapPlayMs = 1000;     // Play: one place a second
 
         private Panel mapPage;
         private Panel mapBar;
         private MapView map;
-        private MapCard mapCard;
+        private MapPanel mapPanel;
         private Segmented mapLayerChoice;
+        private TextLabel mapOpacityCaption, mapOpacityText;
+        private Slider mapOpacity;                 // how strongly the map's picture shows under the stations
+        private int mapRule3 = -1;                 // the rule before Opacity
         private InputBox mapSearch;
         private FlatButton mapZoomOut, mapZoomIn, mapMe, mapAll;
-        private TickLabel mapFollow;
+        private TickLabel mapFollow, mapFollowPicked;   // Center on new, Center on selected: one or neither
         private FlatButton mapFilterKey;
         private ToolTip mapTips;
         private MapFilterForm mapFilterForm;                  // the Filters window, while it is open
@@ -56,12 +89,16 @@ namespace OpenGD77Companion
         private int mapRule = -1;
         private bool mapStale = true;    // stations changed while the page was not showing
         private bool mapPlaced;          // the map has been put somewhere sensible
-        private string mapPicked;        // the station whose card is open; null for none
+        private string mapPicked;        // the station whose panel is open; null for none
+        private double mapFollowedLat = double.NaN, mapFollowedLon = double.NaN;   // where Center on selected last took the map to it
         private string mapCountText = "";
         private string mapSaying;        // a sentence in place of the count for a while (no place for this station)
         private long mapSayingAt;
         private bool mapSayingGood;      // said in green: done; otherwise amber
         private VoiceChannel mapTuning;  // asked of the radio by Tune radio, not answered yet
+        private DateTime mapStepUtc = DateTime.MinValue;   // back in time: the place shown, by its first position's time; MinValue: now
+        private bool mapPlaying;         // Play: a place a second
+        private Timer mapPlay;
 
         private Panel BuildMapPage()
         {
@@ -81,6 +118,25 @@ namespace OpenGD77Companion
                 SaveSettings();
             };
             tips.SetToolTip(mapLayerChoice, "Street: OpenStreetMap. Topo: hills and contour lines. Dark: a dark map.");
+            mapOpacityCaption = Words.Line("Opacity", Theme.SmallBold, Theme.Text);
+            mapOpacityCaption.Width = Theme.Measure(mapOpacityCaption.Text, mapOpacityCaption.Font).Width + S(4);
+            mapOpacity = new Slider { AccessibleName = "Map opacity" };
+            mapOpacity.SetRange(Settings.MapOpacityLeast, 100);
+            mapOpacity.Follow(settings.MapOpacity);
+            mapOpacityText = Words.Line("", Theme.SmallBold, Theme.Text);
+            mapOpacityText.Width = Theme.Measure("100%", Theme.SmallBold).Width + S(4);
+            ShowMapOpacity();
+            mapOpacity.ValueChanged += (s, e) =>
+            {
+                settings.MapOpacity = mapOpacity.Value;
+                map.Opacity = mapOpacity.Value;
+                ShowMapOpacity();
+                SaveSettings();
+            };
+            foreach (Control c in new Control[] { mapOpacityCaption, mapOpacity, mapOpacityText })
+            {
+                tips.SetToolTip(c, "How strongly the map shows under the stations.\nSlide it left to fade a busy map, so the callsigns stand out.");
+            }
             mapSearch = new InputBox { Icon = Glyph.Search, Cue = "Search the map", Width = S(220), Height = StripKey, EscapeClears = true };
             mapSearch.Box.AccessibleName = "Show only the stations whose callsign, description or details have these words";
             mapSearch.Box.TextChanged += (s, e) => RefreshMapNow();
@@ -107,19 +163,43 @@ namespace OpenGD77Companion
             mapAll.FitWidth();
             mapAll.Click += (s, e) => FitMapToStations();
             tips.SetToolTip(mapAll, "Zoom to show every station on the map");
-            mapFollow = new TickLabel { Text = "Center on new", Checked = settings.MapCentreOnNew };
+            if (settings.MapCentreOnNew && settings.MapCentreOnSelected)
+            {
+                settings.MapCentreOnNew = false;   // one or neither
+            }
+            mapFollow = new TickLabel { Text = "Center on new", Round = true, Checked = settings.MapCentreOnNew };
             mapFollow.FitWidth();
+            mapFollowPicked = new TickLabel { Text = "Center on selected", Round = true, Checked = settings.MapCentreOnSelected };
+            mapFollowPicked.FitWidth();
+            // A click on the one that is off turns it on and the other off; on the one that is on, it goes off.
             mapFollow.CheckedChanged += (s, e) =>
             {
                 settings.MapCentreOnNew = mapFollow.Checked;
-                SaveSettings();
-                if (mapFollow.Checked && !MapCardOpen)
+                if (mapFollow.Checked)
                 {
-                    BringMapToLatest();
+                    settings.MapCentreOnSelected = mapFollowPicked.Checked = false;
+                }
+                SaveSettings();
+                if (mapFollow.Checked)
+                {
+                    FollowNew(map.Latest);
                 }
             };
+            mapFollowPicked.CheckedChanged += (s, e) =>
+            {
+                settings.MapCentreOnSelected = mapFollowPicked.Checked;
+                if (mapFollowPicked.Checked)
+                {
+                    settings.MapCentreOnNew = mapFollow.Checked = false;
+                }
+                SaveSettings();
+                FollowPicked();
+            };
             tips.SetToolTip(mapFollow, "When a packet comes in, the map moves to the station that sent it\n(and halfway to the station it was for, when both fit). Zoom stays as it is.\n" +
-                                  "Paused while a station's card is open.");
+                                  "With a station's panel open, the panel shows the new station too\n" +
+                                  "(not while you step back in time on a station). Click it again to turn it off.");
+            tips.SetToolTip(mapFollowPicked, "Keeps the station you clicked in the middle of the map, and moves with it\n" +
+                                  "each time it sends a new position. Zoom stays as it is. Click it again to turn it off.");
 
             mapFilterKey = new FlatButton { Text = "Filters", Icon = Glyph.Filter, Compact = true, Height = StripKey, AccessibleName = "Filters" };
             mapFilterKey.FitWidth();
@@ -129,7 +209,7 @@ namespace OpenGD77Companion
             mapBar.Resize += (s, e) => PlaceMapBar();
             mapBar.Paint += (s, e) =>
             {
-                foreach (int rule in new[] { mapRule, mapRule2 })
+                foreach (int rule in new[] { mapRule, mapRule2, mapRule3 })
                 {
                     if (rule >= 0)
                     {
@@ -145,33 +225,87 @@ namespace OpenGD77Companion
             mapBar.Controls.Add(mapMe);
             mapBar.Controls.Add(mapAll);
             mapBar.Controls.Add(mapFollow);
+            mapBar.Controls.Add(mapFollowPicked);
             mapBar.Controls.Add(mapFilterKey);
             mapBar.Controls.Add(mapCount);
-            TabOrder(mapSearch, mapZoomOut, mapZoomIn, mapMe, mapAll, mapFollow, mapFilterKey, mapLayerChoice);
+            mapBar.Controls.Add(mapOpacityCaption);
+            mapBar.Controls.Add(mapOpacity);
+            mapBar.Controls.Add(mapOpacityText);
+            TabOrder(mapSearch, mapZoomOut, mapZoomIn, mapMe, mapAll, mapFollow, mapFollowPicked, mapFilterKey, mapOpacity, mapLayerChoice);
 
             Card card = FillCard();
             map = new MapView(Program.DataFolder)
             {
                 Dock = DockStyle.Fill,
                 Layer = MapLayers.At(settings.MapLayer),
+                Opacity = settings.MapOpacity,
                 Metric = settings.Metric,
             };
             map.MarkClicked += PickOnMap;
             map.MarkOpened += ShowStation;
             map.ViewChanged += OnMapMoved;
+            map.Held = () => settings.MapCentreOnSelected ? mapPicked : null;   // a zoom keeps it in the middle
             map.LatestClicked += GoToLatest;
-            map.Resize += (s, e) => PlaceMapCard();
+            map.Resize += (s, e) => mapPanel?.Place();
 
-            mapCard = new MapCard { Visible = false };
-            mapCard.MessageKey.Click += (s, e) => StartMessageTo(mapPicked);
-            mapCard.DetailsKey.Click += (s, e) => ShowStation(mapPicked);
-            mapCard.QrzKey.Click += (s, e) => OpenQrz(mapPicked);
-            tips.SetToolTip(mapCard.QrzKey, "Look this callsign up on qrz.com, in the browser");
-            mapCard.TuneKey.Click += (s, e) => TuneToStation(mapPicked);
-            tips.SetToolTip(mapCard.TuneKey, "Put the frequency this station names into the radio's VFO, with the repeater's shift and tone.\n" +
+            mapPanel = new MapPanel();
+            mapPanel.MessageKey.Click += (s, e) => StartMessageTo(mapPicked);
+            mapPanel.DetailsKey.Click += (s, e) => ShowStation(mapPicked);
+            tips.SetToolTip(mapPanel.DetailsKey, "Open the station's window: every packet kept from it, and Save as CSV");
+            mapPanel.QrzKey.Click += (s, e) => OpenQrz(mapPicked);
+            tips.SetToolTip(mapPanel.QrzKey, "Look this callsign up on qrz.com, in the browser");
+            mapPanel.TuneKey.Click += (s, e) => TuneToStation(mapPicked);
+            tips.SetToolTip(mapPanel.TuneKey, "Put the frequency this station names into the radio's VFO, with the repeater's shift and tone.\n" +
                                              "The radio leaves the APRS frequency: packets are not heard until it goes back.");
-            mapCard.CloseKey.Click += (s, e) => PickOnMap(null);
-            map.Controls.Add(mapCard);
+            mapPanel.CloseKey.Click += (s, e) => PickOnMap(null);
+            tips.SetToolTip(mapPanel.CloseKey, "Close (Escape)");
+            mapPanel.EarlierKey.Click += (s, e) => StepMap(-1);
+            tips.SetToolTip(mapPanel.EarlierKey, "Its position before this one, back in time\n(or turn the mouse wheel over this row)");
+            mapPanel.LaterKey.Click += (s, e) => StepMap(1);
+            tips.SetToolTip(mapPanel.LaterKey, "Its position after this one, toward now\n(or turn the mouse wheel over this row)");
+            mapPanel.Stepped += StepMap;
+            mapPanel.PlacePicked += back =>
+            {
+                StopMapPlay();
+                ShowMapPlace(MapPlaces(), back);
+            };
+            mapPanel.LiveKey.Click += (s, e) => MapToLive();
+            tips.SetToolTip(mapPanel.LiveKey, "Back to where it is now: the other stations come back (Escape)");
+            mapPanel.PlayKey.Click += (s, e) => PlayMap();
+            tips.SetToolTip(mapPanel.PlayKey, "Go through its positions one a second, up to now\n(from the oldest when it is at now)");
+            mapPanel.LoopTick.CheckedChanged += (s, e) =>
+            {
+                if (settings.MapPlayLoop != mapPanel.LoopTick.Checked)
+                {
+                    settings.MapPlayLoop = mapPanel.LoopTick.Checked;
+                    SaveSettings();
+                    RefreshMapNow();   // the arrows: at the ends too with Loop
+                }
+            };
+            tips.SetToolTip(mapPanel.LoopTick, "When Play reaches now, start again from the oldest position;\nthe arrows go round the same way");
+            mapPanel.ReachTick.CheckedChanged += (s, e) =>
+            {
+                if (settings.MapPropagation != mapPanel.ReachTick.Checked)
+                {
+                    settings.MapPropagation = mapPanel.ReachTick.Checked;
+                    SaveSettings();
+                    RefreshMapNow();   // the ring on, or off
+                }
+            };
+            tips.SetToolTip(mapPanel.ReachTick, "A ring on the map round this station: about how far it reaches this one direct.\n" +
+                                               "A rough figure: the farthest place it was heard direct from and a quarter more,\n" +
+                                               "less when its signal out there was weak or it was lost nearer than that.");
+            mapPanel.EscapePressed += MapEscape;
+            map.EscapePressed += MapEscape;
+            map.TrackClicked += i =>
+            {
+                StopMapPlay();
+                List<TravelPlace> places = MapPlaces();
+                ShowMapPlace(places, places.Count - 1 - i);
+            };
+            mapPlay = new Timer { Interval = MapPlayMs };
+            mapPlay.Tick += (s, e) => MapPlayTick();
+            map.Controls.Add(mapPanel);
 
             card.Controls.Add(map);
             card.Controls.Add(mapBar);
@@ -187,7 +321,7 @@ namespace OpenGD77Companion
 
         private void PlaceMapBar()
         {
-            if (mapBar == null || mapCount == null)
+            if (mapBar == null || mapCount == null || mapOpacityText == null)
             {
                 return;   // not all built yet
             }
@@ -195,23 +329,33 @@ namespace OpenGD77Companion
             // Street, Topo, Dark always at the right end. On a narrow window the
             // search box gives up width first (down to 140 px), then Center on me
             // and All stations their words (the pictures and tips stay), then
-            // Center on new goes, so that Filters stays; past that, what still
-            // runs under the map choice is hidden, Filters first.
+            // Center on new and selected go, then Opacity, so that Filters stays; past that,
+            // what still runs under the map choice is hidden, Filters first.
+            // Opacity sits just before the map choice.
             int layerAt = mapBar.Width - pad - mapLayerChoice.Width;
+            int track = S(110);
+            int opacityWidth = mapOpacityCaption.Width + S(6) + track + S(8) + mapOpacityText.Width;
+            bool opacityOn = true;
+            Func<int> end = () => opacityOn ? layerAt - gap * 2 - opacityWidth : layerAt;
             MapKeyWords(true);
             mapFollow.Visible = true;
+            int followWidth = mapFollow.Width + S(10) + mapFollowPicked.Width;
             Func<int> rest = () => mapZoomOut.Width + S(6) + mapZoomIn.Width + mapMe.Width + S(6) + mapAll.Width
-                     + (mapFollow.Visible ? mapFollow.Width + gap : 0)
+                     + (mapFollow.Visible ? followWidth + gap : 0)
                      + mapFilterKey.Width + S(160) + gap * 6;
-            if (layerAt - pad - rest() < S(140))
+            if (end() - pad - rest() < S(140))
             {
                 MapKeyWords(false);
             }
-            if (layerAt - pad - rest() < S(140))
+            if (end() - pad - rest() < S(140))
             {
                 mapFollow.Visible = false;
             }
-            int searchWidth = Math.Max(S(140), Math.Min(S(220), layerAt - pad - rest()));
+            if (end() - pad - rest() < S(140))
+            {
+                opacityOn = false;
+            }
+            int searchWidth = Math.Max(S(140), Math.Min(S(220), end() - pad - rest()));
             mapSearch.SetBounds(pad, y, searchWidth, StripKey);
             mapRule = mapSearch.Right + gap;
             mapZoomOut.Location = new Point(mapRule + gap, y);
@@ -219,22 +363,45 @@ namespace OpenGD77Companion
             mapMe.Location = new Point(mapZoomIn.Right + gap, y);
             mapAll.Location = new Point(mapMe.Right + S(6), y);
             mapFollow.SetBounds(mapAll.Right + gap, y, mapFollow.Width, StripKey);
-            mapRule2 = (mapFollow.Visible ? mapFollow.Right : mapAll.Right) + gap;
+            mapFollowPicked.SetBounds(mapFollow.Right + S(10), y, mapFollowPicked.Width, StripKey);
+            mapRule2 = (mapFollow.Visible ? mapFollowPicked.Right : mapAll.Right) + gap;
             mapFilterKey.Location = new Point(mapRule2 + gap, y);
             int x = mapFilterKey.Right + gap;
             mapLayerChoice.Location = new Point(Math.Max(mapZoomIn.Right + gap, layerAt), y);
-            bool filterFits = mapFilterKey.Right + gap <= mapLayerChoice.Left;
+            int stop = mapLayerChoice.Left;
+            if (opacityOn)
+            {
+                int ox = mapLayerChoice.Left - gap - opacityWidth;
+                mapRule3 = ox - gap;
+                stop = mapRule3;
+                mapOpacityCaption.SetBounds(ox, y, mapOpacityCaption.Width, StripKey);
+                mapOpacity.SetBounds(mapOpacityCaption.Right + S(6), 0, track, StripHigh);
+                mapOpacityText.SetBounds(mapOpacity.Right + S(8), y, mapOpacityText.Width, StripKey);
+            }
+            else
+            {
+                mapRule3 = -1;
+            }
+            mapOpacityCaption.Visible = mapOpacity.Visible = mapOpacityText.Visible = opacityOn;
+            bool filterFits = mapFilterKey.Right + gap <= stop;
             mapFilterKey.Visible = filterFits;
-            mapFollow.Visible = mapFollow.Visible && mapFollow.Right + gap <= mapLayerChoice.Left;
-            mapAll.Visible = mapAll.Right + gap <= mapLayerChoice.Left;
-            mapMe.Visible = mapMe.Right + gap <= mapLayerChoice.Left;
+            mapFollow.Visible = mapFollow.Visible && mapFollowPicked.Right + gap <= stop;
+            mapFollowPicked.Visible = mapFollow.Visible;
+            mapAll.Visible = mapAll.Right + gap <= stop;
+            mapMe.Visible = mapMe.Right + gap <= stop;
             if (!filterFits)
             {
                 mapRule2 = -1;
             }
-            mapCount.Visible = x + S(40) < mapLayerChoice.Left - gap;
-            mapCount.SetBounds(x, y, Math.Max(0, mapLayerChoice.Left - gap - x), StripKey);
+            mapCount.Visible = x + S(40) < stop - gap;
+            mapCount.SetBounds(x, y, Math.Max(0, stop - gap - x), StripKey);
             mapBar.Invalidate();
+        }
+
+        // The opacity in figures, beside its slider.
+        private void ShowMapOpacity()
+        {
+            mapOpacityText.Text = mapOpacity.Value.ToString(CultureInfo.CurrentCulture) + "%";
         }
 
         // Center on me and All stations with their words, or as pictures alone.
@@ -282,7 +449,7 @@ namespace OpenGD77Companion
         }
 
         // A packet just in (not one read back from the history file): the map
-        // marks its station, and goes to it when Center on new is ticked.
+        // marks its station, and goes to it when Center on new is on.
         private void MapHeard(HeardStation s)
         {
             if (map == null || s == null)
@@ -291,19 +458,69 @@ namespace OpenGD77Companion
             }
             string to = (s.LastDecoded != null) ? s.LastDecoded.Addressee : null;
             map.ShowLatest(s.Call, to, s.What, s.LastHeardUtc.ToLocalTime());
-            if (settings.MapCentreOnNew && !MapCardOpen)
+            if (settings.MapCentreOnNew)
             {
-                BringMapToLatest();
+                FollowNew(s.Call);
             }
         }
 
-        // A station's card is on the map (it shows while its station is in view).
-        private bool MapCardOpen
+        // Center on new: the map goes to the station heard last, and an open
+        // panel turns to it. Not while back in time on the picked station; a
+        // station not on the map (no position, or filtered out), or this one,
+        // leaves the panel as it is.
+        private void FollowNew(string call)
         {
-            get
+            if (map == null || MapPast)
             {
-                Rectangle at;
-                return map != null && mapPicked != null && map.AreaOf(mapPicked, out at);
+                return;
+            }
+            if (MapPanelOpen && call != null && !string.Equals(call, mapPicked, StringComparison.OrdinalIgnoreCase)
+                && (myCall == null || !string.Equals(call, myCall, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (mapStale)
+                {
+                    RefreshMapNow();   // the new station may not be among the marks yet
+                }
+                if (map.Bring(call) != null)
+                {
+                    PickOnMap(call);
+                }
+            }
+            BringMapToLatest();
+        }
+
+        // A station's panel is open over the map.
+        private bool MapPanelOpen
+        {
+            get { return mapPanel != null && mapPanel.Open; }
+        }
+
+        private void BringMapToLatest()
+        {
+            if (mapStale)
+            {
+                RefreshMapNow();   // the new station may not be among the marks yet
+            }
+            if (map.BringLatest())
+            {
+                mapPlaced = true;
+            }
+        }
+
+        // Center on selected: the map glides to the station whose panel is open,
+        // in the middle of what the panel leaves of the map.
+        private void FollowPicked()
+        {
+            if (map == null || mapPicked == null || !settings.MapCentreOnSelected)
+            {
+                return;
+            }
+            MapMark m = map.Bring(mapPicked);
+            if (m != null)
+            {
+                mapFollowedLat = m.Latitude;
+                mapFollowedLon = m.Longitude;
+                mapPlaced = true;
             }
         }
 
@@ -325,20 +542,8 @@ namespace OpenGD77Companion
             }
         }
 
-        private void BringMapToLatest()
-        {
-            if (mapStale)
-            {
-                RefreshMapNow();   // the new station may not be among the marks yet
-            }
-            if (map.BringLatest())
-            {
-                mapPlaced = true;
-            }
-        }
-
         // The plate naming the last station heard, clicked: the map goes to it
-        // and opens its card; a station that sent no position opens its window.
+        // and opens its panel; a station that sent no position opens its window.
         private void GoToLatest(string call)
         {
             if (call == null)
@@ -393,7 +598,7 @@ namespace OpenGD77Companion
             UpdateMapCount();
         }
 
-        // Tune radio on a station's card: the radio's VFO to the frequency it
+        // Tune radio on a station's panel: the radio's VFO to the frequency it
         // names, with the shift and tone when the firmware can set them.
         private void TuneToStation(string call)
         {
@@ -467,7 +672,6 @@ namespace OpenGD77Companion
 
         private void OnMapMoved()
         {
-            PlaceMapCard();
             if (mapSave != null && mapPlaced)
             {
                 mapSave.Stop();
@@ -602,7 +806,7 @@ namespace OpenGD77Companion
             return stations.Receptions((minutes > 0) ? now.AddMinutes(-minutes) : DateTime.MinValue);
         }
 
-        // The digipeater a packet came through, as the card says it: its callsign,
+        // The digipeater a packet came through, as the panel says it: its callsign,
         // or "a digipeater" when it left only an alias (WIDE2) in the path. Null: direct.
         private static string ViaName(PacketRecord p)
         {
@@ -613,6 +817,14 @@ namespace OpenGD77Companion
         // The stations through the filters, oldest first; and this station last.
         private List<MapMark> MapMarks()
         {
+            if (MapPast)
+            {
+                List<MapMark> past = PastMarks();
+                if (past != null)
+                {
+                    return past;
+                }
+            }
             DateTime now = DateTime.UtcNow;
             List<HeardStation> list = new List<HeardStation>();
             var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -658,6 +870,7 @@ namespace OpenGD77Companion
                     Tone = tone,
                     Old = (now - s.LastHeardUtc).TotalMinutes > MapOldMinutes,
                     Frequency = (s.Voice != null) ? s.Voice.TabText : null,
+                    Heading = (s.Travel != null) ? s.Travel.HeadingNow(now) : double.NaN,
                 });
             }
             double lat, lon;
@@ -667,6 +880,253 @@ namespace OpenGD77Companion
                 marks.Add(new MapMark { Call = myCall ?? "This station", Latitude = lat, Longitude = lon, Me = true });
             }
             return marks;
+        }
+
+        // ------------------------------------------------------------------
+        // Back in time: the picked station's places.
+
+        // Back in time, or playing: the map shows the picked station alone.
+        private bool MapPast
+        {
+            get { return mapPicked != null && (mapStepUtc != DateTime.MinValue || mapPlaying); }
+        }
+
+        // The picked station's places, the newest (where it is now) first.
+        private List<TravelPlace> MapPlaces()
+        {
+            HeardStation s = (mapPicked != null) ? stations.Find(mapPicked) : null;
+            return (s != null) ? Travel.Places(s.Fixes) : new List<TravelPlace>();
+        }
+
+        // How many places back the panel shows: 0 for now. Held by time, so
+        // a place added at the new end leaves it on the same place.
+        private int MapBack(List<TravelPlace> places)
+        {
+            if (mapStepUtc == DateTime.MinValue || places.Count < 2)
+            {
+                return 0;
+            }
+            for (int i = 0; i < places.Count; i++)
+            {
+                if (places[i].FirstUtc <= mapStepUtc)
+                {
+                    return i;
+                }
+            }
+            return places.Count - 1;
+        }
+
+        // The arrows and the wheel: +1 a place toward now, -1 back. Stops Play.
+        // With Loop they go round as Play does: after now the oldest, and
+        // before the oldest now.
+        private void StepMap(int later)
+        {
+            StopMapPlay();
+            List<TravelPlace> places = MapPlaces();
+            int back = MapBack(places) - later;
+            if (settings.MapPlayLoop && places.Count >= 2)
+            {
+                back = (back + places.Count) % places.Count;
+            }
+            ShowMapPlace(places, back);
+        }
+
+        // The panel and the map at the place `back` places back (0: now).
+        private void ShowMapPlace(List<TravelPlace> places, int back)
+        {
+            back = Math.Max(0, Math.Min(places.Count - 1, back));
+            mapStepUtc = (back <= 0) ? DateTime.MinValue : places[back].FirstUtc;
+            RefreshMapNow();
+            if (mapPicked != null && !settings.MapCentreOnSelected)
+            {
+                map.ShowMark(mapPicked);   // (Center on selected has glided to it)
+            }
+        }
+
+        private void MapToLive()
+        {
+            StopMapPlay();
+            ShowMapPlace(MapPlaces(), 0);
+        }
+
+        private void MapEscape()
+        {
+            if (MapPast)
+            {
+                MapToLive();
+            }
+            else
+            {
+                PickOnMap(null);
+            }
+        }
+
+        // Play, or Pause while playing (where it is: back in time, or at now
+        // with the other stations back).
+        private void PlayMap()
+        {
+            if (mapPlaying)
+            {
+                StopMapPlay();
+                RefreshMapNow();
+                return;
+            }
+            List<TravelPlace> places = MapPlaces();
+            if (places.Count < 2)
+            {
+                return;
+            }
+            mapPlaying = true;
+            int back = MapBack(places);
+            ShowMapPlace(places, (back == 0) ? places.Count - 1 : back);
+            mapPlay.Stop();
+            mapPlay.Start();
+        }
+
+        // A place forward each second. At now: again from the oldest with
+        // Loop; without, it stops there and the other stations come back.
+        private void MapPlayTick()
+        {
+            if (!mapPlaying || mapPicked == null)
+            {
+                StopMapPlay();
+                return;
+            }
+            List<TravelPlace> places = MapPlaces();
+            int back = MapBack(places);
+            if (back > 0)
+            {
+                ShowMapPlace(places, back - 1);
+            }
+            else if (settings.MapPlayLoop && places.Count >= 2)
+            {
+                ShowMapPlace(places, places.Count - 1);
+            }
+            else
+            {
+                StopMapPlay();
+                ShowMapPlace(places, 0);
+            }
+        }
+
+        private void StopMapPlay()
+        {
+            mapPlaying = false;
+            if (mapPlay != null)
+            {
+                mapPlay.Stop();
+            }
+        }
+
+        // Back in time: the picked station at the place shown, and this
+        // station. Null when the picked one is gone or has no place.
+        private List<MapMark> PastMarks()
+        {
+            HeardStation s = stations.Find(mapPicked);
+            List<TravelPlace> places = MapPlaces();
+            if (s == null || s.Position == null || places.Count == 0)
+            {
+                return null;
+            }
+            DateTime now = DateTime.UtcNow;
+            int back = MapBack(places);
+            Tone tone;
+            Glyph picture = StationLook.Picture(s, out tone);
+            var mark = new MapMark { Call = s.Call, Picture = picture, Tone = tone };
+            if (back == 0)
+            {
+                // Now (playing): where it is, as heard in the Heard filter's time.
+                Reception r = null;
+                if (mapReceptions != null)
+                {
+                    mapReceptions.TryGetValue(s.Call, out r);
+                }
+                mark.Latitude = s.Position.Latitude;
+                mark.Longitude = s.Position.Longitude;
+                mark.Direct = r != null && r.Direct;
+                mark.Bars = (mark.Direct && r.BestDirectDbm.HasValue) ? RadioMeter.Bars(r.BestDirectDbm.Value) : 0;
+                mark.Heading = (s.Travel != null) ? s.Travel.HeadingNow(now) : double.NaN;
+                mark.Frequency = (s.Voice != null) ? s.Voice.TabText : null;
+            }
+            else
+            {
+                // Then: its first position at that place, as that packet was heard;
+                // the arrow the way it came, when it came moving and did not stand.
+                TravelPlace at = places[back];
+                Reception heard = HeardAt(s.Call, at);
+                mark.Latitude = at.Latitude;
+                mark.Longitude = at.Longitude;
+                mark.Direct = heard != null && heard.Direct;
+                mark.Bars = (mark.Direct && heard.BestDirectDbm.HasValue) ? RadioMeter.Bars(heard.BestDirectDbm.Value) : 0;
+                mark.Heading = (!double.IsNaN(at.SpeedKmh) && at.StoodText().Length == 0) ? at.HeadingDeg : double.NaN;
+            }
+            var marks = new List<MapMark> { mark };
+            double lat, lon;
+            MyLocation(out lat, out lon);
+            if (!double.IsNaN(lat))
+            {
+                marks.Insert(0, new MapMark { Call = myCall ?? "This station", Latitude = lat, Longitude = lon, Me = true });
+            }
+            return marks;
+        }
+
+        // How a station was heard while at a place, by the live view's rules
+        // over its time there: any packet direct wins, with the strongest
+        // direct reading. The first position's packet when none is kept.
+        private Reception HeardAt(string call, TravelPlace at)
+        {
+            Reception r = stations.ReceptionOf(call, at.FirstUtc, at.LastUtc);
+            PacketRecord p = at.Packet;
+            if (r == null && p != null)
+            {
+                r = new Reception { Last = p, LastDirect = p.Direct, Direct = p.Direct, BestDirectDbm = p.Direct ? p.On.Dbm : null };
+            }
+            return r;
+        }
+
+        // The map's plate and track back in time; none at now.
+        private void ShowMapPast()
+        {
+            if (!MapPast)
+            {
+                map.History = null;
+                map.Track = null;
+                return;
+            }
+            List<TravelPlace> places = MapPlaces();
+            int back = MapBack(places);
+            var track = new List<PointF>(places.Count);
+            for (int i = places.Count - 1; i >= 0; i--)
+            {
+                track.Add(new PointF((float)places[i].Longitude, (float)places[i].Latitude));
+            }
+            map.Track = track;
+            map.History = PlaceText(places, back);
+        }
+
+        // The plate on the map back in time, a line each: Time 10:07:18,
+        // Position 19 of 23, At position 26 min (or "< 1 minute", the user's
+        // words), Heading NE 42°, Avg speed
+        // 42 mph. Heading and speed are left out where they are not known
+        // (the oldest place kept; a gap too long to say how fast it went).
+        private List<KeyValuePair<string, string>> PlaceText(List<TravelPlace> places, int back)
+        {
+            TravelPlace at = places[back];
+            var lines = new List<KeyValuePair<string, string>>
+            {
+                new KeyValuePair<string, string>("Time", WhenText(at.FirstUtc)),
+                new KeyValuePair<string, string>("Position", back.ToString("N0", CultureInfo.CurrentCulture) + " of " + (places.Count - 1).ToString("N0", CultureInfo.CurrentCulture)),
+                new KeyValuePair<string, string>("At position", ((at.LastUtc - at.FirstUtc).TotalMinutes < 1) ? "< 1 minute" : Travel.SpanText(at.LastUtc - at.FirstUtc)),
+            };
+            if (!double.IsNaN(at.HeadingDeg))
+            {
+                lines.Add(new KeyValuePair<string, string>("Heading", Geo.Compass(at.HeadingDeg) + " " + Math.Round(at.HeadingDeg).ToString("0", CultureInfo.InvariantCulture) + "°"));
+            }
+            if (!double.IsNaN(at.SpeedKmh))
+            {
+                lines.Add(new KeyValuePair<string, string>("Avg speed", Travel.SpeedText(at.SpeedKmh, settings.Metric)));
+            }
+            return lines;
         }
 
         private void RefreshMap()
@@ -718,6 +1178,11 @@ namespace OpenGD77Companion
             {
                 mapCountText += ", " + without.ToString("N0", CultureInfo.CurrentCulture) + " more sent no position";
             }
+            ShowMapPast();
+            if (MapPast)
+            {
+                mapCountText = mapPicked + (mapPlaying ? ", playing its positions" : ", back in time") + ": other stations hidden";
+            }
             UpdateMapCount();
             if (mapFilterForm != null)
             {
@@ -726,10 +1191,14 @@ namespace OpenGD77Companion
 
             if (mapPicked != null)
             {
-                if (marks.Exists(m => m.Call == mapPicked))
+                MapMark picked = marks.Find(m => m.Call == mapPicked);
+                if (picked != null)
                 {
-                    FillMapCard();
-                    PlaceMapCard();
+                    FillMapPanel();
+                    if (picked.Latitude != mapFollowedLat || picked.Longitude != mapFollowedLon)
+                    {
+                        FollowPicked();   // it has moved: after it
+                    }
                 }
                 else
                 {
@@ -913,88 +1382,176 @@ namespace OpenGD77Companion
             }
         }
 
-        // A station clicked on the map: its card. null: the card goes.
+        // A station clicked on the map: its panel. null: the panel goes.
         private void PickOnMap(string call)
         {
+            bool wasPast = MapPast;
+            if (!string.Equals(call, mapPicked, StringComparison.OrdinalIgnoreCase))
+            {
+                StopMapPlay();
+                mapStepUtc = DateTime.MinValue;   // another station, or none: now
+            }
             mapPicked = call;
             map.Selected = call;
+            if (wasPast && !MapPast)
+            {
+                RefreshMapNow();   // the other stations back
+            }
             if (call == null)
             {
-                // Say where the keyboard goes before the card that has it goes (trap 29).
-                if (mapCard.ContainsFocus)
+                // Say where the keyboard goes before the panel that has it goes (trap 29).
+                if (mapPanel.ContainsFocus)
                 {
                     map.Focus();
                 }
-                mapCard.Visible = false;
+                mapPanel.SlideOut();
+                map.CoverRight = 0;
+                map.RangeKm = double.NaN;
                 return;
             }
-            FillMapCard();
-            PlaceMapCard();
+            FillMapPanel();
+            mapPanel.SlideIn();
+            map.CoverRight = mapPanel.Width;
+            if (settings.MapCentreOnSelected)
+            {
+                FollowPicked();
+            }
+            else
+            {
+                map.KeepClear(call);   // out from under the panel
+            }
         }
 
-        private void FillMapCard()
+        private void FillMapPanel()
         {
             HeardStation s = stations.Find(mapPicked);
             if (s == null)
             {
+                map.RangeKm = double.NaN;
                 return;
             }
+            bool metric = settings.Metric;
+            DateTime now = DateTime.UtcNow;
+            var info = new MapPanelInfo { Call = s.Call, Kind = s.What ?? "" };
             Tone tone;
-            Glyph picture = StationLook.Picture(s, out tone);
+            info.Picture = StationLook.Picture(s, out tone);
+            info.Tone = tone;
             double lat, lon;
             MyLocation(out lat, out lon);
             double km = Km(s, lat, lon);
-            double bearing = Bearing(s, lat, lon);
-            string far = double.IsNaN(km) ? "" : Geo.DistanceText(km, settings.Metric) + " " + Geo.Compass(bearing) + " of you";
-            string heardAgo = "heard " + HeardList.AgoText(DateTime.UtcNow - s.LastHeardUtc);
+            info.Bearing = Bearing(s, lat, lon);
+            info.Far = double.IsNaN(km) ? "" : Geo.DistanceText(km, metric) + " " + Geo.Compass(info.Bearing) + " of you";
+            info.AgoShort = HeardList.AgoText(now - s.LastHeardUtc);
+            info.Ago = "heard " + info.AgoShort;
+            Travel t = s.Travel;
+            if (t != null)
+            {
+                info.Travel = t.Summary(metric, now);
+                info.TravelWay = t.Moving ? t.HeadingDeg : double.NaN;
+            }
+
+            // Its places, and the one stepped back to: when, how far from
+            // here, which way and how fast it came, how long it stood.
+            List<TravelPlace> places = Travel.Places(s.Fixes);
+            int back = MapBack(places);
+            info.Places = places.Count;
+            info.Back = back;
+            info.Past = MapPast;
+            info.Playing = mapPlaying;
+            info.Loop = settings.MapPlayLoop;
+            if (back > 0)
+            {
+                TravelPlace at = places[back];
+                info.AgoShort = WhenText(at.FirstUtc);
+                info.Ago = info.AgoShort + ", " + HeardList.AgoText(now - at.FirstUtc);
+                if (!double.IsNaN(lat))
+                {
+                    double atKm = Geo.DistanceKm(lat, lon, at.Latitude, at.Longitude);
+                    info.Bearing = Geo.BearingDeg(lat, lon, at.Latitude, at.Longitude);
+                    info.Far = Geo.DistanceText(atKm, metric) + " " + Geo.Compass(info.Bearing) + " of you";
+                }
+                string way = at.CameText(metric);
+                info.Travel = (way.Length > 0) ? way : "The oldest position kept";
+                info.TravelWay = (way.Length > 0) ? at.HeadingDeg : double.NaN;
+                info.Stood = at.StoodText();
+            }
+            if (places.Count >= 2)
+            {
+                info.Count = "Pos " + back.ToString("N0", CultureInfo.CurrentCulture) + " of " + (places.Count - 1).ToString("N0", CultureInfo.CurrentCulture);
+            }
+
+            // Propagation: about how far it reaches this station, when that can
+            // be worked out; ticked, a ring that far round it on the map. The
+            // tick box is on the play row, so for a station with places to play.
+            Propagation reach = Propagation.Of(s.Fixes, lat, lon);
+            info.Reach = reach != null;
+            info.ShowReach = settings.MapPropagation;
+            map.RangeKm = (reach != null && places.Count >= 2 && settings.MapPropagation) ? reach.RangeKm : double.NaN;
+            info.Said = HeardList.DetailsText(s.LastDecoded, metric).Trim();
+            info.Voice = (s.Voice != null) ? s.Voice.Text : "";
+            info.LookUp = Qrz.Callsign(s.Call) != null;
+
             // How it was heard in the Heard filter's time: direct wins.
             Reception r = null;
             if (mapReceptions == null || !mapReceptions.TryGetValue(s.Call, out r))
             {
-                MapReceptions(DateTime.UtcNow, settings.MapFilter.Minutes).TryGetValue(s.Call, out r);
+                MapReceptions(now, settings.MapFilter.Minutes).TryGetValue(s.Call, out r);
             }
-            string lastVia = (r != null) ? ViaName(r.Last) : null;
-            string where = s.LastOn.Known ? "Heard on " + s.LastOn.Text : "";
-            if (lastVia != null)
+            // Its path: direct wins; when its last packet came only through a
+            // digipeater, that is said on a line of its own.
+            string path = (s.Via == "direct") ? "Direct" : "Via " + s.Via;
+            string lastPacket = null;
+            if (r != null)
             {
-                where = (where.Length == 0) ? "Heard via " + lastVia
-                      : r.Direct ? where + "; last packet via " + lastVia
-                      : where + ", via " + lastVia;
-            }
-            mapCard.Fill(s.Call, picture, tone, s.What, heardAgo, far, bearing, HeardList.DetailsText(s.LastDecoded, settings.Metric), where,
-                         (s.Voice != null) ? s.Voice.Text : "", Qrz.Callsign(s.Call) != null,
-                         (r != null) ? (bool?)r.Direct : null, (r != null) ? r.Dbm : null);
-        }
-
-        // Beside the station, inside the map; hidden while the station is off it.
-        private void PlaceMapCard()
-        {
-            if (mapCard == null || mapPicked == null)
-            {
-                return;
-            }
-            Rectangle at;
-            if (!map.AreaOf(mapPicked, out at))
-            {
-                if (mapCard.ContainsFocus)
+                info.Direct = r.Direct;
+                info.Dbm = r.Dbm;
+                // A repeat of a packet heard direct is the same packet, not a later one.
+                string lastVia = ViaName(r.Last);
+                path = (lastVia == null) ? "Direct"
+                     : r.LastDirect ? "Direct, also via " + lastVia
+                     : r.Direct ? "Direct"
+                     : "Via " + lastVia;
+                if (lastVia != null && r.Direct && !r.LastDirect)
                 {
-                    map.Focus();
+                    lastPacket = "Via " + lastVia;
                 }
-                mapCard.Visible = false;
-                return;
             }
-            // To the right of its callsign, else to the left of its picture:
-            // the station stays in sight beside its card.
-            int margin = S(8), beside = S(10);
-            int x = at.Right + beside;
-            if (x + mapCard.Width > map.Width - margin)
+            info.Groups = StationFacts.ForPanel(s, metric, path, lastPacket, (back > 0) ? places[back] : null,
+                                                (reach != null) ? Geo.DistanceText(reach.DirectKm, metric) : null,
+                                                (reach != null) ? "About " + Geo.DistanceText(reach.RangeKm, metric) : null);
+
+            // Back in time, the head says how it was heard while at the place
+            // shown, as its marker does: direct when it was in range then.
+            Reception there = (back > 0) ? HeardAt(s.Call, places[back]) : null;
+            if (there != null)
             {
-                x = at.Left - beside - mapCard.Width;
+                info.Direct = there.Direct;
+                info.Dbm = there.Dbm;
             }
-            x = Math.Max(margin, Math.Min(x, map.Width - margin - mapCard.Width));
-            int y = Math.Max(margin, Math.Min(at.Top - S(8), map.Height - margin - mapCard.Height));
-            mapCard.Location = new Point(x, y);
-            mapCard.Visible = true;
+
+            // Its last packets: the panel has room for them. Each with the
+            // place it was sent from (the last it was at by then).
+            List<PacketRecord> packets = stations.PacketsFrom(s.Call);
+            info.PacketCount = packets.Count;
+            int from = 0;
+            for (int i = 0; i < packets.Count && i < MapPanelPackets; i++)
+            {
+                PacketRecord p = packets[i];
+                while (from < places.Count && places[from].FirstUtc > p.WhenUtc)
+                {
+                    from++;   // the packets and the places are both the newest first
+                }
+                string text = PacketDetails(p.Decoded, metric);
+                info.Packets.Add(new MapPanelPacket
+                {
+                    When = WhenText(p.WhenUtc),
+                    Kind = (p.Decoded != null) ? p.Decoded.Kind ?? "" : "",
+                    Via = p.Via ?? "",
+                    Text = (text.Length > 0) ? text : PacketLog.Printable(p.Frame.ToString()),
+                    Place = (places.Count >= 2 && from < places.Count) ? from : -1,
+                });
+            }
+            mapPanel.Fill(info);
         }
     }
 }

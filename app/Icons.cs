@@ -17,7 +17,7 @@ namespace OpenGD77Companion
         // The pages.
         Tower, Chat, Stack, Radio, Sliders, Pulse, Speaker, Map, Picture,
         // Things to press.
-        Search, Download, Plus, Minus, Send, Refresh, Check, Warning, Folder, Copy, ChevronDown, ChevronUp, Close, Trash, Play, Pencil, Filter,
+        Search, Download, Plus, Minus, Send, Refresh, Check, Warning, Folder, Copy, ChevronDown, ChevronUp, Close, Trash, Play, Pause, Loop, Pencil, Filter,
         // What a station is.
         Car, Home, Cloud, Person, Plane, Pin, Wave, Envelope, Boat,
     }
@@ -223,6 +223,17 @@ namespace OpenGD77Companion
                         path.AddPolygon(new[] { P(7, 4.5f), P(19.5f, 12), P(7, 19.5f) });
                         g.FillPath(brush, path);
                     }
+                    break;
+
+                case Glyph.Pause:
+                    g.FillRectangle(brush, 6.5f, 5, 4, 14);
+                    g.FillRectangle(brush, 13.5f, 5, 4, 14);
+                    break;
+
+                case Glyph.Loop:
+                    // Round and round: an arrow chasing its own tail.
+                    Arc(g, pen, 12, 12, 7.5f, 20, 290);
+                    Lines(g, pen, 17.4f, 2.6f, 17.4f, 7.4f, 12.6f, 7.4f);
                     break;
 
                 case Glyph.Search:

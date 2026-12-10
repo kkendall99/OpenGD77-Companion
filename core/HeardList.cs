@@ -39,6 +39,37 @@ namespace OpenGD77Companion.Core
 
         public ICollection<string> Kinds { get { return KindsUtc.Keys; } }
 
+        // Its packets with a position of its own, for Travel; the last MaxFixes.
+        internal const int MaxFixes = 5000;
+        internal readonly List<PacketRecord> Fixes = new List<PacketRecord>();
+        private Travel travel;
+        private bool travelKnown;
+
+        // How it has been moving (Travel); null with fewer than two positions.
+        // Worked out again after each new position.
+        public Travel Travel
+        {
+            get
+            {
+                if (!travelKnown)
+                {
+                    travel = Travel.Of(Fixes);
+                    travelKnown = true;
+                }
+                return travel;
+            }
+        }
+
+        internal void AddFix(PacketRecord p)
+        {
+            Fixes.Add(p);
+            if (Fixes.Count > MaxFixes)
+            {
+                Fixes.RemoveRange(0, Fixes.Count - MaxFixes);   // the history file is read oldest first
+            }
+            travelKnown = false;
+        }
+
         // When it last sent this kind of packet; DateTime.MinValue for never.
         public DateTime SentUtc(string kind)
         {
@@ -182,6 +213,8 @@ namespace OpenGD77Companion.Core
         public bool Direct;          // at least one packet came straight from it
         public int? BestDirectDbm;   // the strongest of those, when the radio said
         public PacketRecord Last;    // its newest packet in the time
+        public bool LastDirect;      // that packet was heard straight from it too: a digipeater's
+                                     // repeat of it is the same packet, heard direct a moment before
 
         // What the card and the marker show: the strongest direct reading;
         // with none direct, the last packet's, which is the digipeater's.
@@ -191,6 +224,10 @@ namespace OpenGD77Companion.Core
     public sealed class HeardList
     {
         public const int MaxPackets = 20000;
+
+        // A digipeater repeats a packet within seconds; APRS treats the same
+        // text from the same station within 30 seconds as the same packet.
+        private const int RepeatSeconds = 30;
 
         private readonly Dictionary<string, HeardStation> byCall = new Dictionary<string, HeardStation>(StringComparer.OrdinalIgnoreCase);
         private readonly List<PacketRecord> packets = new List<PacketRecord>();
@@ -245,7 +282,15 @@ namespace OpenGD77Companion.Core
             }
 
             // An object or an item is somewhere else than the station that sends it.
+            // So is the station inside a third-party packet (}...): a gateway
+            // passing on another station's packet, from the internet or from
+            // another band; the place and the voice frequency are that one's,
+            // not the gateway's (KI6RVO-2 put in Turkey, 9 December 2026).
             AprsDecoded d = record.Decoded;
+            if (Aprs.IsThirdParty(frame.InfoText))
+            {
+                d = null;
+            }
             if (d != null && d.ObjectName == null && (d.Kind == "Position" || d.Kind == "Status" || d.Kind == "Weather") &&
                 !string.IsNullOrWhiteSpace(d.Comment) && whenUtc >= s.VoiceUtc)
             {
@@ -256,6 +301,10 @@ namespace OpenGD77Companion.Core
                     s.VoiceKind = d.Kind;
                     s.VoiceUtc = whenUtc;
                 }
+            }
+            if (d != null && d.Position != null && d.ObjectName == null)
+            {
+                s.AddFix(record);
             }
             if (d != null && d.Position != null && d.ObjectName == null && (s.Position == null || whenUtc >= s.PositionUtc))
             {
@@ -280,21 +329,65 @@ namespace OpenGD77Companion.Core
                     break;
                 }
                 Reception r;
-                if (!result.TryGetValue(p.From, out r))
+                result.TryGetValue(p.From, out r);
+                result[p.From] = Heard(r, p);
+            }
+            return result;
+        }
+
+        // How one station was heard from one time to another, by the same
+        // rules: its packets in that time, and a digipeater's repeats of them
+        // that came just after it (not the next packet it sent). Null: none kept.
+        public Reception ReceptionOf(string call, DateTime fromUtc, DateTime toUtc)
+        {
+            DateTime end = toUtc.AddSeconds(RepeatSeconds);
+            var inTime = new List<PacketRecord>();
+            var texts = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = packets.Count - 1; i >= 0 && packets[i].WhenUtc >= fromUtc; i--)
+            {
+                PacketRecord p = packets[i];
+                if (p.WhenUtc <= end && string.Equals(p.From, call, StringComparison.OrdinalIgnoreCase))
                 {
-                    r = new Reception { Last = p };
-                    result[p.From] = r;
-                }
-                if (p.Direct)
-                {
-                    r.Direct = true;
-                    if (p.On.Dbm.HasValue && (!r.BestDirectDbm.HasValue || p.On.Dbm.Value > r.BestDirectDbm.Value))
+                    inTime.Add(p);
+                    if (p.WhenUtc <= toUtc)
                     {
-                        r.BestDirectDbm = p.On.Dbm;
+                        texts.Add(p.Frame.InfoText);
                     }
                 }
             }
-            return result;
+            Reception r = null;
+            foreach (PacketRecord p in inTime)   // the newest first, as above
+            {
+                if (p.WhenUtc <= toUtc || texts.Contains(p.Frame.InfoText))
+                {
+                    r = Heard(r, p);
+                }
+            }
+            return r;
+        }
+
+        // A packet added to how its station was heard, the newest first:
+        // direct wins, with the strongest direct reading.
+        private static Reception Heard(Reception r, PacketRecord p)
+        {
+            if (r == null)
+            {
+                r = new Reception { Last = p, LastDirect = p.Direct };
+            }
+            else if (!r.LastDirect && p.Direct && (r.Last.WhenUtc - p.WhenUtc).TotalSeconds <= RepeatSeconds &&
+                     p.Frame.InfoText == r.Last.Frame.InfoText)
+            {
+                r.LastDirect = true;
+            }
+            if (p.Direct)
+            {
+                r.Direct = true;
+                if (p.On.Dbm.HasValue && (!r.BestDirectDbm.HasValue || p.On.Dbm.Value > r.BestDirectDbm.Value))
+                {
+                    r.BestDirectDbm = p.On.Dbm;
+                }
+            }
+            return r;
         }
 
         // A station's packets, the newest first.

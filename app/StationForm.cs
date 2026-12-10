@@ -207,50 +207,8 @@ namespace OpenGD77Companion
             this.myLon = myLon;
             this.metric = metric;
 
-            var facts = new List<KeyValuePair<string, string>>();
-            if (s == null)
-            {
-                heardText = "";
-                facts.Add(new KeyValuePair<string, string>("This station", "Nothing from it is kept"));
-            }
-            else
-            {
-                string ago = HeardList.AgoText(DateTime.UtcNow - s.LastHeardUtc);
-                heardText = "Last heard " + ago;
-                facts.Add(new KeyValuePair<string, string>("Last heard",
-                    ago + " (" + s.LastHeardUtc.ToLocalTime().ToString("MMM d, HH:mm", CultureInfo.CurrentCulture) + ")"));
-                facts.Add(new KeyValuePair<string, string>("Heard on", s.LastOn.Known ? s.LastOn.Text : "Not recorded"));
-                facts.Add(new KeyValuePair<string, string>("Came", (s.Via == "direct") ? "directly" : "through " + s.Via));
-                facts.Add(new KeyValuePair<string, string>("Packets kept", s.Count.ToString(CultureInfo.InvariantCulture)));
-                AprsPosition p = s.Position;
-                if (p != null)
-                {
-                    facts.Add(new KeyValuePair<string, string>(
-                        "Position at " + s.PositionUtc.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture),
-                        Geo.FormatLatLon(p.Latitude, p.Longitude)));
-                    if (!double.IsNaN(myLat) && !double.IsNaN(myLon))
-                    {
-                        double km = Geo.DistanceKm(myLat, myLon, p.Latitude, p.Longitude);
-                        facts.Add(new KeyValuePair<string, string>("From here",
-                            Geo.DistanceText(km, metric) + " " + Geo.Compass(Geo.BearingDeg(myLat, myLon, p.Latitude, p.Longitude))));
-                    }
-                    string moving = Moving(p, metric);
-                    if (moving.Length > 0)
-                    {
-                        facts.Add(new KeyValuePair<string, string>("Moving", moving));
-                    }
-                }
-                else
-                {
-                    facts.Add(new KeyValuePair<string, string>("Position", "It has not sent one"));
-                }
-                string details = MainForm.PacketDetails(s.LastDecoded, metric);
-                if (details.Length > 0)
-                {
-                    facts.Add(new KeyValuePair<string, string>("Last said", details));
-                }
-            }
-            about.Set(facts);
+            heardText = (s == null) ? "" : "Last heard " + HeardList.AgoText(DateTime.UtcNow - s.LastHeardUtc);
+            about.Set(StationFacts.ForWindow(s, myLat, myLon, metric));
             picture = StationLook.Picture(s, out pictureTone);
             band.Invalidate();
 
@@ -261,31 +219,6 @@ namespace OpenGD77Companion
             list.RowCount = rows.Count;
             list.SelectedIndex = (was != null) ? rows.IndexOf(was) : -1;
             list.Reload();
-        }
-
-        // "46 km/h, heading W (251°), 395 m up", or "" when it says none of it.
-        private static string Moving(AprsPosition p, bool metric)
-        {
-            var parts = new List<string>();
-            if (p.SpeedKmh.HasValue && p.SpeedKmh.Value > 0)
-            {
-                double v = metric ? p.SpeedKmh.Value : p.SpeedKmh.Value / 1.609344;
-                parts.Add(Math.Round(v).ToString("0", CultureInfo.InvariantCulture) + (metric ? " km/h" : " mph"));
-            }
-            if (p.CourseDeg.HasValue)
-            {
-                parts.Add("heading " + Geo.Compass(p.CourseDeg.Value) + " (" + p.CourseDeg.Value.ToString(CultureInfo.InvariantCulture) + "°)");
-            }
-            if (p.AltitudeM.HasValue)
-            {
-                double a = metric ? p.AltitudeM.Value : p.AltitudeM.Value / 0.3048;
-                parts.Add(Math.Round(a).ToString("0", CultureInfo.InvariantCulture) + (metric ? " m" : " ft") + " up");
-            }
-            if (parts.Count == 0)
-            {
-                return "";
-            }
-            return string.Join(", ", parts.ToArray());
         }
     }
 }

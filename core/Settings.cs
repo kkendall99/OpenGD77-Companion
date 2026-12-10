@@ -76,10 +76,15 @@ namespace OpenGD77Companion.Core
 
         // The Maps page as it was left: which map, where, how close.
         public int MapLayer { get; set; }
+        public int MapOpacity { get; set; } = 100;   // how strongly the map's picture shows under the stations, in percent (MapOpacityLeast to 100)
+        public const int MapOpacityLeast = 10;
         public double MapLatitude { get; set; } = double.NaN;
         public double MapLongitude { get; set; } = double.NaN;
         public int MapZoom { get; set; }
-        public bool MapCentreOnNew { get; set; }   // the map moves to each station as it is heard
+        public bool MapCentreOnNew { get; set; }        // the map moves to each station as it is heard
+        public bool MapCentreOnSelected { get; set; }   // the map keeps the station whose card is open in its middle, and moves with it (not both on)
+        public bool MapPlayLoop { get; set; }           // the station panel's Play starts again from the oldest place after the newest
+        public bool MapPropagation { get; set; }        // the station panel's Propagation: a ring round the station, as far as it is reckoned to reach
         public MapFilter MapFilter { get; set; } = new MapFilter();   // which stations the Maps page shows (the Filters window)
 
         public bool HasMapView { get { return !double.IsNaN(MapLatitude) && !double.IsNaN(MapLongitude) && MapZoom > 0; } }
@@ -149,6 +154,15 @@ namespace OpenGD77Companion.Core
                         break;
                     case "MapCentreOnNew":
                         s.MapCentreOnNew = value == "1";
+                        break;
+                    case "MapCentreOnSelected":
+                        s.MapCentreOnSelected = value == "1";
+                        break;
+                    case "MapPlayLoop":
+                        s.MapPlayLoop = value == "1";
+                        break;
+                    case "MapPropagation":
+                        s.MapPropagation = value == "1";
                         break;
                     case "MapKind":
                         // Before the Filters window (1.13): one kind of packet, as the Type choice.
@@ -262,6 +276,12 @@ namespace OpenGD77Companion.Core
                             s.MapLayer = n;
                         }
                         break;
+                    case "MapOpacity":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= MapOpacityLeast && n <= 100)
+                        {
+                            s.MapOpacity = n;
+                        }
+                        break;
                     case "MapLatitude":
                         if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out d) && Math.Abs(d) <= 90)
                         {
@@ -317,10 +337,14 @@ namespace OpenGD77Companion.Core
                 "MyLatitude=" + (double.IsNaN(MyLatitude) ? "" : MyLatitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "MyLongitude=" + (double.IsNaN(MyLongitude) ? "" : MyLongitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "MapLayer=" + MapLayer.ToString(CultureInfo.InvariantCulture),
+                "MapOpacity=" + MapOpacity.ToString(CultureInfo.InvariantCulture),
                 "MapLatitude=" + (double.IsNaN(MapLatitude) ? "" : MapLatitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "MapLongitude=" + (double.IsNaN(MapLongitude) ? "" : MapLongitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "MapZoom=" + MapZoom.ToString(CultureInfo.InvariantCulture),
                 "MapCentreOnNew=" + (MapCentreOnNew ? "1" : "0"),
+                "MapCentreOnSelected=" + (MapCentreOnSelected ? "1" : "0"),
+                "MapPlayLoop=" + (MapPlayLoop ? "1" : "0"),
+                "MapPropagation=" + (MapPropagation ? "1" : "0"),
                 "MapAgeMinutes=" + MapFilter.Minutes.ToString(CultureInfo.InvariantCulture),
                 "MapDirect=" + (MapFilter.Direct ? "1" : "0"),
                 "MapDigi=" + (MapFilter.Digi ? "1" : "0"),

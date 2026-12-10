@@ -5,8 +5,11 @@
 // pictures the Heard list gives them with their callsigns beside, this
 // station in the display's light, a scale and the map makers' credit. Drag
 // to move it, the wheel or + and - to zoom at the pointer, a double-click to
-// zoom in there. A click on a station says which (MarkClicked); the page
-// opens its card (MapCard, below), which follows the station as the map moves.
+// zoom in there (with Center on selected, about that station, which stays in
+// the middle). A click on a station says which (MarkClicked); the page
+// opens its panel (MapPanel.cs), over the right of the map: CoverRight says
+// how wide, so that the credit moves left of it and a station is centred
+// in what is left.
 //
 // The station heard last is drawn in red, the colour of transmitting: rings
 // spread from it for a few seconds as its packet comes in, and it stays red
@@ -16,7 +19,18 @@
 //
 // A station that names a voice frequency in its packets (VoiceChannel) has
 // it beside its callsign, on the radio display's green, and a green corner on
-// its picture: its card can tune the radio there.
+// its picture: its panel can tune the radio there.
+//
+// Back in time (History): the page shows one station at an earlier place and
+// its track, the line through every place it has been with a dot at each (a
+// click on a dot steps there, TrackClicked); a plate top left, the map
+// showing through it, lists the place shown (when, which of how many, how
+// long there, heading, speed) in place of the last one heard; nothing is
+// drawn in red.
+//
+// Propagation (RangeKm): a ring round the picked station, that far from it
+// on the ground, lightly filled, under the track and the stations. It goes
+// with the station back in time and while playing.
 
 using System;
 using System.Collections.Generic;
@@ -42,6 +56,7 @@ namespace OpenGD77Companion
         public bool Direct;        // heard straight from it (in the Heard filter's time): bars after its callsign
         public int Bars;           // ... how many lit, 1 to 5; 0 when the radio did not say how strong
         public string Via;         // the digipeater its last packet came through, when not Direct; null when not known
+        public double Heading = double.NaN;   // moving: the way it is going (Travel.HeadingNow); NaN when not
     }
 
     internal sealed class MapView : Control
@@ -49,6 +64,7 @@ namespace OpenGD77Companion
         private readonly TileStore tiles;
         private readonly int side;               // a tile's pixels, at the screen's text size
         private MapLayer layer = MapLayers.Street;
+        private int opacity = 100;          // percent; the rest is washed toward the ground colour
         private int zoom = 4;
         private double cx, cy;                   // the centre, in the world's pixels at zoom
         private List<MapMark> marks = new List<MapMark>();
@@ -61,6 +77,7 @@ namespace OpenGD77Companion
         private double downCx, downCy;
         private int wheel;
         private Rectangle creditBox;
+        private int coverRight;   // the width at the right under the station panel
 
         // The station heard last, who its packet was for, and the plate that names them.
         private const int RippleMs = 4000;   // how long the rings spread from a station just heard
@@ -70,6 +87,12 @@ namespace OpenGD77Companion
         private DateTime latestWhen;
         private long latestAt = Clock.LongAgo;
         private Rectangle latestBox;
+
+        // Back in time: the plate's words (null: now), the track, its dots as drawn.
+        private List<KeyValuePair<string, string>> history;
+        private List<PointF> track;
+        private double rangeKm = double.NaN;
+        private readonly List<KeyValuePair<int, PointF>> trackDots = new List<KeyValuePair<int, PointF>>();
         private readonly Timer moving;
         private bool gliding;
         private double glideFromX, glideFromY, glideToX, glideToY;
@@ -102,6 +125,11 @@ namespace OpenGD77Companion
         // A click on the plate that names the station heard last: its callsign.
         public event Action<string> LatestClicked;
 
+        // Back in time: a click on a dot of the track (its place in Track);
+        // Escape (otherwise MarkClicked(null)).
+        public event Action<int> TrackClicked;
+        public event Action EscapePressed;
+
         // A click on a station: its callsign; on the map, or on this station: null.
         public event Action<string> MarkClicked;
 
@@ -110,6 +138,11 @@ namespace OpenGD77Companion
 
         // Moved or zoomed.
         public event Action ViewChanged;
+
+        // The station kept in the middle (Center on selected), or null: a
+        // zoom keeps it where it is and then brings it back to the middle,
+        // so the zoom does not lose it until its next packet.
+        public Func<string> Held;
 
         public bool Metric { get; set; }
 
@@ -127,6 +160,23 @@ namespace OpenGD77Companion
                     ZoomBy(layer.MaxZoom - zoom);
                 }
                 Invalidate();
+            }
+        }
+
+        // How strongly the map's picture shows, 10 to 100 percent: below 100 the
+        // picture is washed toward its own ground colour, so that the stations
+        // stand out on a busy map.
+        public int Opacity
+        {
+            get { return opacity; }
+            set
+            {
+                value = Math.Max(0, Math.Min(100, value));
+                if (opacity != value)
+                {
+                    opacity = value;
+                    Invalidate();
+                }
             }
         }
 
@@ -171,6 +221,94 @@ namespace OpenGD77Companion
             }
         }
 
+        // Back in time: what the plate top left lists, each a name and what
+        // it is ("Heading", "NE 42°"); null: now.
+        public List<KeyValuePair<string, string>> History
+        {
+            get { return history; }
+            set
+            {
+                if (history != null || value != null)
+                {
+                    history = value;
+                    Invalidate();
+                }
+            }
+        }
+
+        // How far the picked station is reckoned to reach (Propagation), km: a
+        // ring that far round it. NaN for none.
+        public double RangeKm
+        {
+            get { return rangeKm; }
+            set
+            {
+                if (!rangeKm.Equals(value))
+                {
+                    rangeKm = value;
+                    Invalidate();
+                }
+            }
+        }
+
+        // The places of the station shown back in time, oldest first, as
+        // latitude (Y) and longitude (X); null for none.
+        public List<PointF> Track
+        {
+            get { return track; }
+            set
+            {
+                track = value;
+                Invalidate();
+            }
+        }
+
+        // The station brought into the part of the map the panel leaves: the
+        // map glides to it when it is off the map, or just out from under the panel.
+        public void ShowMark(string call)
+        {
+            Rectangle area;
+            if (!AreaOf(call, out area) || area.Left < 0 || area.Top < 0 || area.Bottom > Height || area.Left > Width - coverRight)
+            {
+                Bring(call);
+                return;
+            }
+            KeepClear(call);
+        }
+
+        // The width at the right the station panel covers: the credit moves
+        // left of it, and Bring centres a station in the rest of the map.
+        public int CoverRight
+        {
+            get { return coverRight; }
+            set
+            {
+                if (value != coverRight)
+                {
+                    coverRight = Math.Max(0, value);
+                    Invalidate();
+                }
+            }
+        }
+
+        // When the station is under the panel at the right, the map glides
+        // just far enough to bring it out beside the panel.
+        public void KeepClear(string call)
+        {
+            Rectangle area;
+            if (down || coverRight <= 0 || !AreaOf(call, out area))
+            {
+                return;
+            }
+            int margin = Theme.S(16);
+            int over = area.Right - (Width - coverRight - margin);
+            int shift = Math.Min(over, area.Left - margin);   // not off the left edge either
+            if (shift > 0)
+            {
+                GlideTo((gliding ? glideToX : cx) + shift, gliding ? glideToY : cy);
+            }
+        }
+
         // Oldest first: the newest is drawn on top.
         public void SetMarks(List<MapMark> list)
         {
@@ -195,9 +333,15 @@ namespace OpenGD77Companion
             Invalidate();
         }
 
+        // The station heard last, or null.
+        public string Latest
+        {
+            get { return latest; }
+        }
+
         // The map glides to the station heard last, and halfway to the one its
-        // packet was for when both fit at this zoom. False when the station has
-        // not said where it is.
+        // packet was for when both fit at this zoom, in the part of the map the
+        // station panel leaves. False when the station has not said where it is.
         public bool BringLatest()
         {
             MapMark from = FindMark(latest);
@@ -219,14 +363,32 @@ namespace OpenGD77Companion
                 double dx = x2 - x;
                 dx -= Math.Round(dx / world) * world;
                 int margin = Theme.S(80);
-                if (Math.Abs(dx) < Width - margin * 2 && Math.Abs(y2 - y) < Height - margin * 2)
+                if (Math.Abs(dx) < Width - coverRight - margin * 2 && Math.Abs(y2 - y) < Height - margin * 2)
                 {
                     x += dx / 2;
                     y = (y + y2) / 2;
                 }
             }
-            GlideTo(x, y);
+            GlideTo(x + coverRight / 2.0, y);
             return true;
+        }
+
+        // The map glides to the station named, at this zoom. Its mark, or null
+        // when it is not on the map.
+        public MapMark Bring(string call)
+        {
+            MapMark mark = FindMark(call);
+            if (mark == null)
+            {
+                return null;
+            }
+            if (!down)
+            {
+                double x, y;
+                MapMath.ToWorld(mark.Latitude, mark.Longitude, World, out x, out y);
+                GlideTo(x + coverRight / 2.0, y);   // not out of the hand of someone dragging it
+            }
+            return mark;
         }
 
         public void CentreOn(double lat, double lon, int newZoom)
@@ -342,7 +504,14 @@ namespace OpenGD77Companion
                 return;
             }
             gliding = false;
-            // The place under the pointer stays under it.
+            string held = (Held != null) ? Held() : null;
+            MapMark kept = down ? null : FindMark(held);
+            if (kept != null)
+            {
+                PointF p = ScreenOf(kept.Latitude, kept.Longitude);
+                at = new Point((int)Math.Round(p.X), (int)Math.Round(p.Y));
+            }
+            // The place under the pointer (or the station kept) stays under it.
             double offX = at.X - Width / 2.0, offY = at.Y - Height / 2.0;
             double f = Math.Pow(2, z - zoom);
             double px = (cx + offX) * f, py = (cy + offY) * f;
@@ -352,6 +521,10 @@ namespace OpenGD77Companion
             Settle();
             Invalidate();
             Moved();
+            if (kept != null)
+            {
+                Bring(kept.Call);   // back to the middle, when it was off it
+            }
         }
 
         private void Moved()
@@ -472,6 +645,13 @@ namespace OpenGD77Companion
                 }
             }
             g.PixelOffsetMode = PixelOffsetMode.Default;
+            if (opacity < 100)
+            {
+                using (var wash = new SolidBrush(Color.FromArgb((100 - opacity) * 255 / 100, GroundOf(layer))))
+                {
+                    g.FillRectangle(wash, 0, 0, w, h);
+                }
+            }
             missing.Sort((a, b) => a.Key.CompareTo(b.Key));
             tiles.Want(missing.ConvertAll(p => p.Value));
 
@@ -608,20 +788,156 @@ namespace OpenGD77Companion
                 {
                     continue;   // the map is not buried in the names of stations far off
                 }
-                var label = new Rectangle((int)(p.Chip.Right + Theme.S(3)), (int)(p.At.Y - labelHigh / 2f), LabelWidth(p.Mark), labelHigh);
+                // Past the arrow of a station moving to the right.
+                float gap = (!double.IsNaN(m.Heading) && Math.Sin(m.Heading * Math.PI / 180) > 0.3) ? Theme.S(13) : Theme.S(3);
+                var label = new Rectangle((int)(p.Chip.Right + gap), (int)(p.At.Y - labelHigh / 2f), LabelWidth(p.Mark), labelHigh);
                 if (!taken.Exists(t => t.IntersectsWith(label)))
                 {
                     p.Label = label;
                     taken.Add(label);
                 }
             }
-            DrawLink(g, chip);
-            DrawPath(g, chip);
+            DrawRange(g);
+            if (history != null)
+            {
+                DrawTrack(g);
+            }
+            else
+            {
+                DrawLink(g, chip);
+                DrawPath(g, chip);
+            }
             foreach (Placed p in placed)
             {
                 DrawMark(g, p);
             }
-            DrawRings(g, chip);
+            if (history == null)
+            {
+                DrawRings(g, chip);
+            }
+        }
+
+        // Propagation: the ring round the picked station, RangeKm from it every
+        // way on the ground (so not quite a circle on a map this far north or
+        // south), lightly filled, under everything else on the map. Drawn when
+        // the station itself is off the map too.
+        private void DrawRange(Graphics g)
+        {
+            MapMark m = (!double.IsNaN(rangeKm) && rangeKm > 0) ? FindMark(selected) : null;
+            if (m == null)
+            {
+                return;
+            }
+            PointF middle = ScreenOf(m.Latitude, m.Longitude);
+            double turn = rangeKm / 6371.0088;   // the range as an angle at the earth's middle
+            double lat0 = m.Latitude * Math.PI / 180;
+            float radius = Math.Abs(ScreenOf(Math.Min(85, m.Latitude + turn * 180 / Math.PI), m.Longitude).Y - middle.Y);
+            if (radius < Theme.S(16f) || radius > 1e6f || Math.Abs(middle.X) > 1e6f || Math.Abs(middle.Y) > 1e6f)
+            {
+                return;   // under the station's picture, or the map is in too close to draw it
+            }
+            int count = Math.Max(72, Math.Min(720, (int)(radius / 4)));
+            var points = new PointF[count];
+            for (int i = 0; i < count; i++)
+            {
+                // The place that far from the station, setting off this way.
+                double way = i * 2 * Math.PI / count;
+                double lat = Math.Asin(Math.Sin(lat0) * Math.Cos(turn) + Math.Cos(lat0) * Math.Sin(turn) * Math.Cos(way));
+                double east = Math.Atan2(Math.Sin(way) * Math.Sin(turn) * Math.Cos(lat0), Math.Cos(turn) - Math.Sin(lat0) * Math.Sin(lat));
+                // Across the screen from the station, not through ScreenOf: that
+                // would bring a point past the date line round to the other side.
+                float y = ScreenOf(Math.Max(-85, Math.Min(85, lat * 180 / Math.PI)), m.Longitude).Y;
+                points[i] = new PointF(middle.X + (float)(east / (2 * Math.PI) * World), y);
+            }
+            Theme.Smooth(g);
+            using (var fill = new SolidBrush(Color.FromArgb(26, Theme.Blue)))
+            using (var casing = new Pen(Color.FromArgb(190, Color.White), Theme.S(4.5f)) { LineJoin = LineJoin.Round })
+            using (var pen = new Pen(Color.FromArgb(230, Theme.BlueInk), Theme.S(2f)) { LineJoin = LineJoin.Round, DashStyle = DashStyle.Dash })
+            {
+                g.FillPolygon(fill, points);
+                g.DrawPolygon(casing, points);
+                g.DrawPolygon(pen, points);
+            }
+        }
+
+        // Back in time: the line through the station's places, oldest to
+        // newest, with a dot at each; a dot within a few pixels of the one
+        // before is left out.
+        private void DrawTrack(Graphics g)
+        {
+            trackDots.Clear();
+            if (track == null || track.Count < 2)
+            {
+                return;
+            }
+            var points = new List<PointF>(track.Count);
+            foreach (PointF t in track)
+            {
+                points.Add(ScreenOf(t.Y, t.X));
+            }
+            Theme.Smooth(g);
+            using (var casing = new Pen(Color.FromArgb(190, Color.White), Theme.S(5f)) { LineJoin = LineJoin.Round })
+            using (var pen = new Pen(Theme.BlueInk, Theme.S(2f)) { LineJoin = LineJoin.Round })
+            {
+                for (int i = 1; i < points.Count; i++)
+                {
+                    PointF a = points[i - 1], b = points[i];
+                    if (Math.Abs(a.X) > 1e6f || Math.Abs(a.Y) > 1e6f || Math.Abs(b.X) > 1e6f || Math.Abs(b.Y) > 1e6f)
+                    {
+                        continue;
+                    }
+                    g.DrawLine(casing, a, b);
+                }
+                for (int i = 1; i < points.Count; i++)
+                {
+                    PointF a = points[i - 1], b = points[i];
+                    if (Math.Abs(a.X) > 1e6f || Math.Abs(a.Y) > 1e6f || Math.Abs(b.X) > 1e6f || Math.Abs(b.Y) > 1e6f)
+                    {
+                        continue;
+                    }
+                    g.DrawLine(pen, a, b);
+                }
+            }
+            float r = Theme.S(4f), apart = Theme.S(7f);
+            PointF lastDot = new PointF(float.NaN, float.NaN);
+            using (var fill = new SolidBrush(Theme.Surface))
+            using (var rim = new Pen(Theme.BlueInk, Theme.S(2f)))
+            {
+                for (int i = points.Count - 1; i >= 0; i--)   // the newest first: it keeps its dot
+                {
+                    PointF p = points[i];
+                    if (p.X < -r || p.Y < -r || p.X > Width + r || p.Y > Height + r)
+                    {
+                        continue;
+                    }
+                    if (!float.IsNaN(lastDot.X) && Math.Abs(p.X - lastDot.X) < apart && Math.Abs(p.Y - lastDot.Y) < apart)
+                    {
+                        continue;
+                    }
+                    lastDot = p;
+                    trackDots.Add(new KeyValuePair<int, PointF>(i, p));
+                    g.FillEllipse(fill, p.X - r, p.Y - r, r * 2, r * 2);
+                    g.DrawEllipse(rim, p.X - r, p.Y - r, r * 2, r * 2);
+                }
+            }
+        }
+
+        // The track's dot under the pointer: its place in Track; -1 for none.
+        private int TrackDotAt(Point p)
+        {
+            if (history == null)
+            {
+                return -1;
+            }
+            float reach = Theme.S(7f);
+            foreach (KeyValuePair<int, PointF> d in trackDots)
+            {
+                if (Math.Abs(d.Value.X - p.X) <= reach && Math.Abs(d.Value.Y - p.Y) <= reach)
+                {
+                    return d.Key;
+                }
+            }
+            return -1;
         }
 
         // The red arrow from the station heard last to the one its packet was
@@ -672,7 +988,7 @@ namespace OpenGD77Companion
             }
         }
 
-        // The way the open card's station reached this one, when it came through
+        // The way the open panel's station reached this one, when it came through
         // a digipeater the map knows: a dashed line from it to the digipeater,
         // and on to this station, under the stations.
         private void DrawPath(Graphics g, float chip)
@@ -758,11 +1074,11 @@ namespace OpenGD77Companion
             {
                 r += 1L << 20;
             }
-            if (Same(p.Mark.Call, latestTo))
+            if (history == null && Same(p.Mark.Call, latestTo))
             {
                 r += 1L << 21;
             }
-            if (Same(p.Mark.Call, latest))
+            if (history == null && Same(p.Mark.Call, latest))
             {
                 r += 1L << 22;
             }
@@ -777,12 +1093,37 @@ namespace OpenGD77Companion
             return r;
         }
 
+        // A moving station: a pointer on the edge of its picture, the way it is
+        // going (0 up, north; 90 right, east), with a light edge for any map.
+        private static void DrawHeading(Graphics g, RectangleF chip, double headingDeg, Color ink)
+        {
+            double rad = headingDeg * Math.PI / 180;
+            float sx = (float)Math.Sin(rad), sy = (float)-Math.Cos(rad);
+            float half = chip.Width / 2f;
+            // From the middle to the square's edge that way, a little in at the rounded corners.
+            float edge = half / Math.Max(Math.Abs(sx), Math.Abs(sy)) * 0.94f;
+            float cx = chip.X + half, cy = chip.Y + half;
+            float baseR = edge - Theme.S(1f), tipR = edge + Theme.S(11f), wide = Theme.S(7f);
+            var points = new[]
+            {
+                new PointF(cx + sx * tipR, cy + sy * tipR),
+                new PointF(cx + sx * baseR - sy * wide, cy + sy * baseR + sx * wide),
+                new PointF(cx + sx * baseR + sy * wide, cy + sy * baseR - sx * wide),
+            };
+            using (var brush = new SolidBrush(ink))
+            using (var pen = new Pen(Color.FromArgb(220, Color.White), Theme.S(1.5f)) { LineJoin = LineJoin.Round })
+            {
+                g.DrawPolygon(pen, points);
+                g.FillPolygon(brush, points);
+            }
+        }
+
         private void DrawMark(Graphics g, Placed p)
         {
             MapMark m = p.Mark;
             bool picked = m.Call == selected;
-            bool last = Same(m.Call, latest);
-            bool forIt = Same(m.Call, latestTo);
+            bool last = history == null && Same(m.Call, latest);
+            bool forIt = history == null && Same(m.Call, latestTo);
             RectangleF ring = RectangleF.Inflate(p.Chip, Theme.S(3), Theme.S(3));
             Theme.Smooth(g);
             if (m.Me)
@@ -801,10 +1142,14 @@ namespace OpenGD77Companion
             {
                 if (picked || last)
                 {
-                    // A ring round the one whose card is open (blue), or the one heard last (red).
+                    // A ring round the one whose panel is open (blue), or the one heard last (red).
                     Theme.FillRound(g, picked ? Theme.BlueInk : Theme.Red, ring, Theme.Corner + Theme.S(2));
                 }
                 Icons.DrawChip(g, m.Picture, m.Old ? Tone.Grey : m.Tone, p.Chip);
+                if (!double.IsNaN(m.Heading))
+                {
+                    DrawHeading(g, p.Chip, m.Heading, Theme.InkOf(m.Old ? Tone.Grey : m.Tone));
+                }
                 if (m.Frequency != null)
                 {
                     // A corner of the radio display's green: the radio can be tuned to it.
@@ -881,7 +1226,7 @@ namespace OpenGD77Companion
         }
 
         // Five bars rising left to right in the box, the first `lit` in `on`,
-        // the rest in `off`. Also the map card's.
+        // the rest in `off`. Also the station panel's.
         internal static void DrawBars(Graphics g, Rectangle box, int lit, Color on, Color off)
         {
             const int count = 5;
@@ -966,8 +1311,8 @@ namespace OpenGD77Companion
             string text = layer.Credit;
             Size size = Theme.Measure(text, Theme.Small);
             int pad = Theme.S(6);
-            int wide = Math.Min(Width - Theme.S(20), size.Width + pad * 2);
-            creditBox = new Rectangle(Width - wide, Height - size.Height - Theme.S(6), wide, size.Height + Theme.S(6));
+            int wide = Math.Min(Math.Max(Theme.S(60), Width - coverRight - Theme.S(20)), size.Width + pad * 2);
+            creditBox = new Rectangle(Width - coverRight - wide, Height - size.Height - Theme.S(6), wide, size.Height + Theme.S(6));
             Theme.Fill(g, Color.FromArgb(215, Theme.Surface), creditBox);
             Theme.Draw(g, text, Theme.Small, new Rectangle(creditBox.X + pad, creditBox.Y, creditBox.Width - pad * 2, creditBox.Height), Theme.TextSoft);
         }
@@ -980,6 +1325,10 @@ namespace OpenGD77Companion
         {
             latestBox = Rectangle.Empty;
             int top = Theme.S(10);
+            if (history != null)
+            {
+                return DrawHistory(g, top);
+            }
             if (latest == null)
             {
                 return top;
@@ -999,7 +1348,7 @@ namespace OpenGD77Companion
             int callWide = Theme.Measure(latest, Theme.SmallBold).Width;
             int restWide = Theme.Measure(rest, Theme.Small).Width;
             int high = Theme.Small.Height + Theme.S(12);
-            int wide = Math.Min(Width - Theme.S(20), pad + dot + gap + leadWide + gap + callWide + restWide + pad);
+            int wide = Math.Min(Math.Max(Theme.S(60), Width - coverRight - Theme.S(20)), pad + dot + gap + leadWide + gap + callWide + restWide + pad);
             if (wide <= pad * 2)
             {
                 return top;
@@ -1022,16 +1371,76 @@ namespace OpenGD77Companion
             return latestBox.Bottom + Theme.S(8);
         }
 
-        // A sentence on an amber plate, top left, from top down.
+        // The face of a plate laid on the map: the panel's own, the map
+        // showing through it.
+        private static readonly Color PlateFace = Color.FromArgb(215, Theme.Surface);
+
+        // Back in time: the plate top left, in place of the last one heard:
+        // "Selected Station:" over the place shown, one line each, white on
+        // black with the map showing through, the names as legends down the
+        // left and what they are in a column beside them, a faint rule under
+        // every line. Nothing happens on a click.
+        private static readonly Color PastFace = Color.FromArgb(178, 0, 0, 0);
+        private static readonly Color PastEdge = Color.FromArgb(56, 255, 255, 255);
+        private static readonly Color PastRule = Color.FromArgb(44, 255, 255, 255);
+
+        private int DrawHistory(Graphics g, int top)
+        {
+            const string title = "Selected Station:";
+            int padX = Theme.S(12), padTop = Theme.S(4), padBottom = Theme.S(8), gap = Theme.S(14);
+            int rowHigh = Theme.Small.Height + Theme.S(9);
+            int nameWide = 0, valueWide = 0;
+            foreach (KeyValuePair<string, string> line in history)
+            {
+                nameWide = Math.Max(nameWide, Theme.LegendWidth(line.Key));
+                valueWide = Math.Max(valueWide, Theme.Measure(line.Value, Theme.SmallBold).Width);
+            }
+            nameWide += Theme.S(4);   // Windows measures a legend a little short
+            int inside = Math.Max(nameWide + gap + valueWide, Theme.Measure(title, Theme.SmallBold).Width) + Theme.S(10);
+            int wide = Math.Min(Math.Max(Theme.S(60), Width - coverRight - Theme.S(20)), padX + inside + padX);
+            if (history.Count == 0 || wide <= padX * 2 + nameWide + gap)
+            {
+                return top;
+            }
+            var plate = new Rectangle(Theme.S(10), top, wide, padTop + rowHigh * (history.Count + 1) + padBottom);
+            Theme.Smooth(g);
+            Theme.FillRound(g, PastFace, plate, Theme.PanelCorner);
+            Theme.StrokeRound(g, PastEdge, plate, Theme.PanelCorner, Theme.EdgeWidth);
+            int y = plate.Y + padTop;
+            int valueX = plate.X + padX + nameWide + gap;
+            var head = new Rectangle(plate.X + padX, y, plate.Width - padX * 2, rowHigh - Theme.EdgeWidth);
+            Theme.Draw(g, title, Theme.SmallBold, head, Theme.OnInk, Theme.OneLine | TextFormatFlags.EndEllipsis);
+            Theme.Hairline(g, PastRule, head.X, head.Bottom, head.Right);
+            y += rowHigh;
+            foreach (KeyValuePair<string, string> line in history)
+            {
+                var row = new Rectangle(plate.X + padX, y, plate.Width - padX * 2, rowHigh - Theme.EdgeWidth);
+                Theme.DrawLegend(g, line.Key, new Rectangle(row.X, row.Y, nameWide, row.Height), Theme.OnInkMuted);
+                Theme.Draw(g, line.Value, Theme.SmallBold, new Rectangle(valueX, row.Y, Math.Max(0, row.Right - valueX), row.Height), Theme.OnInk,
+                           Theme.OneLine | TextFormatFlags.EndEllipsis);
+                Theme.Hairline(g, PastRule, row.X, row.Bottom, row.Right);
+                y += rowHigh;
+            }
+            return plate.Bottom + Theme.S(8);
+        }
+
+        // A sentence on a plate, top left, from top down: an amber dot before
+        // it, as the plate of the last one heard has a red one.
         private void DrawNote(Graphics g, string text, int top)
         {
-            int pad = Theme.S(10);
-            int wide = Math.Min(Width - Theme.S(20), Theme.Measure(text, Theme.Small).Width + pad * 2);
+            int pad = Theme.S(10), dot = Theme.S(10), gap = Theme.S(8);
+            int wide = Math.Min(Width - Theme.S(20), pad + dot + gap + Theme.Measure(text, Theme.Small).Width + pad);
             var plate = new Rectangle(Theme.S(10), top, wide, Theme.Small.Height + Theme.S(12));
             Theme.Smooth(g);
-            Theme.FillRound(g, Theme.AmberSoft, plate, Theme.Corner);
-            Theme.StrokeRound(g, Theme.Amber, plate, Theme.Corner, Theme.EdgeWidth);
-            Theme.Draw(g, text, Theme.Small, new Rectangle(plate.X + pad, plate.Y, plate.Width - pad * 2, plate.Height), Theme.AmberInk);
+            Theme.FillRound(g, PlateFace, plate, Theme.Corner);
+            Theme.StrokeRound(g, Theme.LineStrong, plate, Theme.Corner, Theme.EdgeWidth);
+            using (var fill = new SolidBrush(Theme.Amber))
+            {
+                g.FillEllipse(fill, plate.X + pad, plate.Y + (plate.Height - dot) / 2f, dot, dot);
+            }
+            int x = plate.X + pad + dot + gap;
+            Theme.Draw(g, text, Theme.Small, new Rectangle(x, plate.Y, Math.Max(0, plate.Right - pad - x), plate.Height), Theme.Text,
+                       Theme.OneLine | TextFormatFlags.EndEllipsis);
         }
 
         // ------------------------------------------------------------------
@@ -1095,7 +1504,7 @@ namespace OpenGD77Companion
                 pointed = call;
                 Invalidate();
             }
-            Cursor = (over != null || creditBox.Contains(e.Location) || latestBox.Contains(e.Location)) ? Cursors.Hand : Cursors.Default;
+            Cursor = (over != null || creditBox.Contains(e.Location) || latestBox.Contains(e.Location) || TrackDotAt(e.Location) >= 0) ? Cursors.Hand : Cursors.Default;
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
@@ -1133,6 +1542,15 @@ namespace OpenGD77Companion
                 return;
             }
             Placed p = MarkAt(e.Location);
+            if (p == null)
+            {
+                int dot = TrackDotAt(e.Location);
+                if (dot >= 0)
+                {
+                    TrackClicked?.Invoke(dot);
+                    return;
+                }
+            }
             MarkClicked?.Invoke((p != null && !p.Mark.Me) ? p.Mark.Call : null);
         }
 
@@ -1236,7 +1654,14 @@ namespace OpenGD77Companion
                     ZoomBy(-1);
                     break;
                 case Keys.Escape:
-                    MarkClicked?.Invoke(null);
+                    if (EscapePressed != null)
+                    {
+                        EscapePressed();
+                    }
+                    else
+                    {
+                        MarkClicked?.Invoke(null);
+                    }
                     break;
                 case Keys.Enter:
                     if (selected != null)
@@ -1292,254 +1717,6 @@ namespace OpenGD77Companion
                 tiles.Dispose();
             }
             base.Dispose(disposing);
-        }
-    }
-
-    // A station's card on the map: what it is, when it was heard, how far and
-    // which way, what it said, where the radio heard it; and the two things
-    // to do from there.
-    internal sealed class MapCard : Control
-    {
-        private const int CommentLines = 4;
-
-        public readonly FlatButton MessageKey;
-        public readonly FlatButton DetailsKey;
-        public readonly FlatButton QrzKey;
-        public readonly FlatButton TuneKey;
-        public readonly FlatButton CloseKey;
-
-        private string call = "";
-        private Glyph picture = Glyph.Pin;
-        private Tone tone = Tone.Blue;
-        private string kind = "";
-        private string ago = "";
-        private string distance = "";
-        private double bearing = double.NaN;
-        private string comment = "";
-        private string heardOn = "";
-        private string voice = "";
-        private bool qrzShown;
-        private bool? direct;     // heard straight from it (true) or through a digipeater (false); null: not known
-        private int? dbm;         // the strength to show: the strongest direct, else the digipeater's
-
-        public MapCard()
-        {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            SetStyle(ControlStyles.Selectable, false);
-            Width = Theme.S(330);
-            Height = Theme.S(200);
-            int key = Theme.S(28);
-            CloseKey = new FlatButton { Icon = Glyph.Close, Compact = true, Width = key, Height = key, AccessibleName = "Close the card" };
-            MessageKey = new FlatButton { Text = "Message", Icon = Glyph.Chat, Kind = ButtonKind.Primary, Compact = true, Height = key };
-            MessageKey.FitWidth();
-            DetailsKey = new FlatButton { Text = "Details", Icon = Glyph.Stack, Compact = true, Height = key };
-            DetailsKey.FitWidth();
-            QrzKey = new FlatButton { Text = "QRZ", Compact = true, Height = key, AccessibleName = "Look up on qrz.com" };
-            QrzKey.FitWidth();
-            TuneKey = new FlatButton { Text = "Tune radio", Icon = Glyph.Radio, Compact = true, Height = key, Visible = false };
-            TuneKey.FitWidth();
-            Controls.Add(CloseKey);
-            Controls.Add(MessageKey);
-            Controls.Add(DetailsKey);
-            Controls.Add(QrzKey);
-            Controls.Add(TuneKey);
-            MessageKey.TabIndex = 0;
-            DetailsKey.TabIndex = 1;
-            QrzKey.TabIndex = 2;
-            TuneKey.TabIndex = 3;
-            CloseKey.TabIndex = 4;
-        }
-
-        private int Pad { get { return Theme.S(10); } }
-        private int HeadHigh { get { return Theme.S(40); } }
-
-        // talkOn: the voice frequency it names, as VoiceChannel.Text says it;
-        // "" for none, and then no Tune radio key. lookUp: a callsign qrz.com
-        // can look up (not an object's name), for the QRZ key.
-        // heardDirect: true when a packet came straight from it, false when all
-        // came through a digipeater, null when not known; signal: the reading
-        // to show at the right of the strip, null for none.
-        public void Fill(string station, Glyph glyph, Tone glyphTone, string what, string heardAgo, string far, double way, string said, string where, string talkOn, bool lookUp,
-                         bool? heardDirect = null, int? signal = null)
-        {
-            direct = heardDirect;
-            dbm = signal;
-            voice = talkOn ?? "";
-            TuneKey.Visible = voice.Length > 0;
-            QrzKey.Visible = lookUp;
-            // Wide enough for the keys in one row (Tune radio makes four).
-            int keys = MessageKey.Width + Theme.S(6) + DetailsKey.Width;
-            if (lookUp)
-            {
-                keys += Theme.S(6) + QrzKey.Width;
-            }
-            if (voice.Length > 0)
-            {
-                keys += Theme.S(6) + TuneKey.Width;
-            }
-            Width = Math.Max(Theme.S(330), Pad * 2 + keys);
-            qrzShown = lookUp;
-            call = station ?? "";
-            picture = glyph;
-            tone = glyphTone;
-            kind = what ?? "";
-            ago = heardAgo ?? "";
-            distance = far ?? "";
-            bearing = way;
-            comment = (said ?? "").Trim();
-            heardOn = where ?? "";
-            Height = Lay();
-            Invalidate();
-        }
-
-        // The rows from the top; returns the height they need.
-        private int Lay()
-        {
-            int y = HeadHigh + Theme.S(8);
-            y += Theme.Small.Height + Theme.S(8);                 // the kind and when
-            if (distance.Length > 0)
-            {
-                y += Theme.Body.Height + Theme.S(4);
-            }
-            if (comment.Length > 0)
-            {
-                y += CommentHigh() + Theme.S(4);
-            }
-            if (heardOn.Length > 0)
-            {
-                y += HeardOnHigh + Theme.S(4);
-            }
-            if (voice.Length > 0)
-            {
-                y += VoiceHigh + Theme.S(4);
-            }
-            y += Theme.S(6);
-            int key = MessageKey.Height;
-            MessageKey.Location = new Point(Pad, y);
-            DetailsKey.Location = new Point(MessageKey.Right + Theme.S(6), y);
-            QrzKey.Location = new Point(DetailsKey.Right + Theme.S(6), y);
-            TuneKey.Location = new Point((qrzShown ? QrzKey.Right : DetailsKey.Right) + Theme.S(6), y);
-            CloseKey.Location = new Point(Width - Theme.S(6) - CloseKey.Width, (HeadHigh - CloseKey.Height) / 2);
-            return y + key + Pad;
-        }
-
-        // The plate saying what Tune radio sets: two lines when it needs them.
-        private int VoiceHigh
-        {
-            get
-            {
-                int most = Theme.SmallBold.Height * 2;
-                return Math.Min(most, Theme.MeasureWrapped("Talk on " + voice, Theme.SmallBold, Width - Pad * 2 - Theme.S(16))) + Theme.S(8);
-            }
-        }
-
-        // Where it was heard, and through which digipeater: two lines when it needs them.
-        private int HeardOnHigh
-        {
-            get { return Math.Min(Theme.Small.Height * 2, Theme.MeasureWrapped(heardOn, Theme.Small, Width - Pad * 2)) + Theme.S(2); }
-        }
-
-        private int CommentHigh()
-        {
-            int most = Theme.Body.Height * CommentLines;
-            return Math.Min(most, Theme.MeasureWrapped(comment, Theme.Body, Width - Pad * 2));
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            Graphics g = e.Graphics;
-            g.Clear(Theme.Surface);
-            int edge = Theme.EdgeWidth;
-
-            // The strip that names it: on the display's green when it was heard
-            // straight from it. At its right, DIRECT or DIGI and the signal.
-            bool lit = direct == true;
-            Theme.Fill(g, lit ? Theme.Lit : Theme.Legend, new Rectangle(0, 0, Width, HeadHigh));
-            Theme.Hairline(g, lit ? Theme.LitEdge : Theme.LineStrong, 0, HeadHigh - edge, Width);
-            float chip = Theme.S(26);
-            Icons.DrawChip(g, picture, tone, new RectangleF(Pad, (HeadHigh - chip) / 2f, chip, chip));
-            int textX = Pad + (int)chip + Theme.S(8);
-            int right = CloseKey.Left - Theme.S(8);
-            if (direct.HasValue)
-            {
-                string reading = dbm.HasValue ? RadioMeter.SignalText(dbm.Value) : "";
-                if (reading.Length > 0)
-                {
-                    int wide = Theme.Measure(reading, Theme.Small).Width;
-                    Theme.Draw(g, reading, Theme.Small, new Rectangle(right - wide, 0, wide + Theme.S(2), HeadHigh), lit ? Theme.LitDark : Theme.TextSoft);
-                    right -= wide + Theme.S(6);
-                }
-                string word = lit ? "Direct" : "Digi";
-                int tagWide = Theme.TagWidth(word);
-                var tagAt = new Rectangle(right - tagWide, 0, tagWide, HeadHigh);
-                if (lit)
-                {
-                    Theme.Tag(g, word, tagAt, Tone.Lit);
-                }
-                else
-                {
-                    Theme.Tag(g, word, tagAt, Tone.Grey);
-                }
-                right -= tagWide + Theme.S(8);
-            }
-            Theme.Draw(g, call, Theme.BodyBold, new Rectangle(textX, 0, Math.Max(0, right - textX), HeadHigh), lit ? Theme.LitDark : Theme.Text);
-
-            int y = HeadHigh + Theme.S(8);
-            int lineHigh = Theme.Small.Height + Theme.S(4);
-            int x = Pad;
-            if (kind.Length > 0)
-            {
-                x += Theme.Tag(g, kind, new Rectangle(x, y, Width - Pad * 2, lineHigh), StationLook.KindTone(kind)) + Theme.S(8);
-            }
-            Theme.Draw(g, ago, Theme.Small, new Rectangle(x, y, Width - Pad - x, lineHigh), Theme.TextSoft);
-            y += Theme.Small.Height + Theme.S(8);
-
-            if (distance.Length > 0)
-            {
-                int high = Theme.Body.Height;
-                int arrow = Theme.S(16);
-                Icons.DrawBearing(g, bearing, new RectangleF(Pad, y + (high - arrow) / 2f, arrow, arrow), Theme.TextSoft);
-                Theme.Draw(g, distance, Theme.Body, new Rectangle(Pad + arrow + Theme.S(6), y, Width - Pad * 2 - arrow, high), Theme.Text);
-                y += high + Theme.S(4);
-            }
-            if (comment.Length > 0)
-            {
-                int high = CommentHigh();
-                Theme.Draw(g, comment, Theme.Body, new Rectangle(Pad, y, Width - Pad * 2, high), Theme.Text,
-                           TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
-                y += high + Theme.S(4);
-            }
-            if (heardOn.Length > 0)
-            {
-                int high = HeardOnHigh;
-                Theme.Draw(g, heardOn, Theme.Small, new Rectangle(Pad, y, Width - Pad * 2, high), Theme.TextSoft,
-                           TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
-                y += high + Theme.S(4);
-            }
-            if (voice.Length > 0)
-            {
-                // What Tune radio sets, on the display's green.
-                var plate = new Rectangle(Pad, y, Width - Pad * 2, VoiceHigh);
-                Theme.FillRound(g, Theme.Lit, plate, Theme.Corner);
-                Theme.StrokeRound(g, Theme.LitEdge, plate, Theme.Corner, Theme.EdgeWidth);
-                Theme.Draw(g, "Talk on " + voice, Theme.SmallBold, Rectangle.Inflate(plate, -Theme.S(8), -Theme.S(4)), Theme.LitDark,
-                           TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
-            }
-
-            using (var pen = new Pen(Theme.LineStrong, edge))
-            {
-                g.DrawRectangle(pen, edge / 2f, edge / 2f, Width - edge, Height - edge);
-            }
-        }
-
-        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
-        {
-            if (keyData == Keys.Escape)
-            {
-                CloseKey.PerformClick();
-                return true;
-            }
-            return base.ProcessCmdKey(ref msg, keyData);
         }
     }
 }

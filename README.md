@@ -7,9 +7,9 @@ A Windows program for APRS with your radio, over the radio's USB cable. The radi
 >
 > **The radio must run our firmware, the [KD7YCX Edition](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX/releases).** It does not work with TYT's own firmware, or with the standard OpenGD77 firmware: the link between the radio and the PC is only in the KD7YCX Edition. Flash the radio with it first ([how to](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX#installing)).
 
-![The OpenGD77 Companion with a TYT MD-9600: the radio's display across the top, and the Audio page playing back a recording of what the radio heard](docs/screenshots/overview.png)
+![The OpenGD77 Companion with a TYT MD-9600: the radio's display across the top, the Maps page around Phoenix with the stations heard on 144.390 MHz, and the panel of W7CGC-9 open at the right](docs/screenshots/overview.png)
 
-*Above: the program at work with an MD-9600. The two maps further down are real too; the other pictures on this page show it with made-up sample stations.*
+*Above: the program at work with an MD-9600, on a real afternoon around Phoenix on 144.390 MHz. W7CGC-9's panel is open: it came through the digipeater W7MOT-3 (the dashed line runs from it to W7MOT-3 and on to this station), and it names a frequency to talk to it on, 446.300 MHz with a 100.0 Hz tone, ready for Tune radio. KC7HES, in red, has just been heard. The pictures of the map further down are real too; the others on this page show the program with made-up sample stations.*
 
 - [What it does](#what-it-does)
 - [What you need](#what-you-need)
@@ -44,33 +44,40 @@ Across the top of the window is a copy of the radio's display. It shows what the
 
 ### Maps
 
-Every station the radio hears that sends its position, on a map, with its callsign beside it. Tune the radio to your APRS channel and watch the beacons arrive.
+Every station the radio hears that sends its position, on a map, with its callsign beside it. Tune the radio to your APRS channel and watch the beacons arrive. The picture at the top of this page is the Maps page.
 
-![The Maps page around Phoenix: the stations heard on 144.390 MHz with their callsigns, KG0KM in red as the station heard last, and the card of KE7JVX-3 opened with its Message and Details keys](docs/screenshots/map.png)
-
-*Above: the Maps page on a real afternoon around Phoenix, on 144.390 MHz.*
+> [!NOTE]
+> **Coming in the next version** (the download is still 1.14): the station's panel (1.14 has a smaller card in its place), going back in time and Play, Propagation, the arrows on moving stations, Center on selected and the Opacity slider.
 
 - **Move around**: drag the map. Zoom with the mouse wheel, the **-** and **+** keys, or a double-click where you want to look closer.
 - **Search**, at the left of the bar: as you type, only the stations whose callsign or words match stay on the map. Enter fits the map to them; Ctrl+F goes to the box.
-- **Street**, **Topo** and **Dark**, at the right of the bar, choose the map: streets and towns, hills and contours, or a dark map for the evening.
+- **Street**, **Topo** and **Dark**, at the right of the bar, choose the map: streets and towns, hills and contours, or a dark map for the evening. **Opacity**, the slider before them, fades a busy map so that the callsigns stand out.
 - **Center on me** goes to your own station. **All stations** fits every station on the map. The map opens where you left it.
-- **Click a station** to open its card: what kind of station it is, when it was last heard, how far away it is and in which direction, what it said, and the frequency and channel the radio heard it on. **Message** starts a conversation with it on the Messages page; **Details** opens its window with everything it sent; **QRZ** opens its page on qrz.com.
-- **Tune radio.** Some stations say in their packets which repeater or frequency they are on. Those have a green corner and the frequency beside the callsign, and their card says what to set, for example "Talk on 145.310 MHz FM, -600 kHz, tone 107.2 Hz both ways". **Tune radio** on the card puts the radio there on its VFO, with the shift and tone, or with the colour code and time slot for a DMR repeater. The radio then leaves the APRS frequency, so packets stop until you go back.
+- **Click a station** and its panel slides in over the right of the map, with everything known of it, each line whole: what kind of station it is, when it was last heard, how far away it is and in which direction, what it said, the frequency and channel the radio heard it on and the path its packets took, its position with the speed, course and elevation it reports, its trip, and its last packets. The facts are in groups (Reception, Position, This trip, History), one to a line. Once a station has sent two positions, the panel also says how it is moving, worked out from where it was each time: "Moving NE at about 42 mph", or "Stationary for 8 h". **Message** starts a conversation with it on the Messages page; **Details** opens its window with everything it sent; **QRZ** opens its page on qrz.com. The cross or Escape closes the panel. A station the panel would cover moves out beside it.
+- **Back in time.** When a station has been in more than one place, the arrows at the right of the panel's top line step back through its earlier positions and forward again (the mouse wheel over that line does the same); **Pos 0 of 4** says which one is shown, 0 being now. The map shows that station alone at that place, with its track (a line through every place it has been: click a dot to go there) and, at the top left, when it was there, how long it stood there, its heading and its average speed. **Play** goes through its positions one a second up to now, **Loop** starts again from the oldest, and **Live** or Escape goes straight back to now, with every station back on the map. In the panel's list of packets, click a packet's type (POSITION, STATUS ...) to see where the station was when it sent it.
+- **Propagation**, a tick box beside Loop for a station you have heard direct: a ring round the station, about as far out as its signal reaches you direct, read from the farthest place you heard it direct from. The panel shows both figures under Reception. It is a rough estimate: hills and antennas are not known to it.
+
+![A station's panel on the map: W7CGC-9, heard through the digipeater W7MOT-3 at S9+10, with Message, Details, QRZ and Tune radio; Pos 0 of 4 with the arrows, Play and Loop; 42 mi south of you; the frequency to talk on; what it said; and its facts in groups: Reception, Position, History and its packets](docs/screenshots/map-panel.png)
+
+*Above: W7CGC-9's panel, from the picture at the top of this page.*
+
+- **Tune radio.** Some stations say in their packets which repeater or frequency they are on. Those have a green corner and the frequency beside the callsign, and their panel says what to set, for example "Talk on 145.310 MHz FM, -600 kHz, tone 107.2 Hz both ways". **Tune radio** on the panel puts the radio there on its VFO, with the shift and tone, or with the colour code and time slot for a DMR repeater. The radio then leaves the APRS frequency, so packets stop until you go back.
 - **See who sent each packet, and who it was for.** With many stations on the map it is hard to tell which one just spoke, so the program marks it:
-  - **The sender** is drawn in red. As its packet comes in, red rings spread from it for a few seconds, and its label stays red with white letters until the next packet arrives. (In the picture above, KG0KM has just sent its position.)
+  - **The sender** is drawn in red. As its packet comes in, red rings spread from it for a few seconds, and its label stays red with white letters until the next packet arrives. (In the picture at the top of this page, KC7HES has just sent its position.)
   - **The receiver**: when the packet is a message or an acknowledgement for another station, that station is edged in red, and a red arrow points from the sender to it, with a dot running along the arrow. If the receiver is off the edge of the map, the arrow still points the way.
   - **The Last heard plate** at the top left says who sent it, what they sent and when. Click it to go to that station.
-- **Center on new**: tick it and the map glides to each station as it is heard. The zoom stays as you set it. While a station's card is open the map stays where it is.
+- **Which way they are going.** A station that is moving has a small arrow on the edge of its picture, pointing the way it is heading. The arrow goes when it stops, or when its last position is more than half an hour old.
+- **Center on new** and **Center on selected**, one or neither (click the one that is on to turn it off). Center on new: the map glides to each station as it is heard; with a station's panel open, it goes to each new station in the part the panel leaves, and the panel turns to it. Center on selected: the map keeps the station you clicked in the middle of what the panel leaves and moves with it each time it sends a new position, so you can watch a car go. The zoom stays as you set it.
 - **Filters**: one key opens a window with every filter together.
   - **How it was heard**: direct, or through a digipeater. For the stations heard direct, the **Signal**: any, S9 and up, or below -100 dBm (the weak ones at the edge of your range).
   - **Heard**: in the last minute, and so on up to 24 hours, or at any time. **Distance from you**. **Voice frequency**: only the stations that name a repeater or frequency to talk on.
   - **Packet type** (position, status, object, weather, message, third party, telemetry, ack, other) and **what the station is** (cars and mobiles, homes, people on foot, aircraft, boats, weather stations, digis and igates, other), as tick boxes, with **All** and **None**.
   - Beside each choice, how many stations it would leave. The map changes as you tick, behind the window. **Done** keeps it, **Cancel** puts it back as it was, **Clear all** shows every station again. The key lights up and says how many filters are on, and the bar says how many stations are shown ("4 of 151"). When the station heard last is hidden, the Last heard plate says so.
-- **Direct or through a digipeater.** A station heard direct has signal bars after its callsign, one to five, and its card says **DIRECT** at the top, on the display's green, with its strongest reading. A station heard only through a digipeater has no bars, and its card says **DIGI** with the digipeater's reading and which digipeater it came through; a dashed line runs from the station to that digipeater and on to you. Zoomed out, stations heard through a digipeater show without their callsigns until you point at one, so that those near you stand out.
+- **Direct or through a digipeater.** A station heard direct has signal bars after its callsign, one to five, and its panel says **DIRECT** at the top, on the display's green, with its strongest reading. A station heard only through a digipeater has no bars, and its panel says **DIGI** with the digipeater's reading and which digipeater it came through; a dashed line runs from the station to that digipeater and on to you. Zoomed out, stations heard through a digipeater show without their callsigns until you point at one, so that those near you stand out.
 
-![The Map filters window over the map: only stations heard direct, heard in the last 2 hours; 4 of 151 stations shown. The card of W0NWA-11 is open, marked DIRECT, with its signal bars, and its repeater: talk on 441.100 MHz FM, +5 MHz, tone 103.5 Hz](docs/screenshots/map-filters.png)
+![The Map filters window: only stations heard direct, heard in the last 2 hours; 4 of 151 stations shown](docs/screenshots/map-filters.png)
 
-*Above: the Filters window on a real evening, with a new antenna that hears 151 stations: only the 4 heard direct in the last two hours are left on the map. W0NWA-11's card says DIRECT, and names the repeater it is on, ready for Tune radio. On the radio's display, SIMPLEX and NO TONE: the offset and tone of the APRS channel.*
+*Above: the Filters window on a real evening, with a new antenna that hears 151 stations: only the 4 heard direct in the last two hours are left on the map.*
 
 - A station not heard for 30 minutes turns grey. Your own station is always shown, in the colours of the radio's display.
 
@@ -89,6 +96,8 @@ Every station the radio hears, newest at the top, with how far away it is and in
 - **Send Beacon** sends this station's position from the PC, so others see you on their maps: pick a picture (house, car, truck, van, RV, person on foot or boat), add a comment if you like, and choose **How often**: just once, or every 10 to 60 minutes until you press **Stop beaconing**. The line beside the key says whether it went out and whether a digipeater repeated it. It waits, and says why, while the radio is off the APRS frequency, on DMR, scanning, or does not know where it is.
 
 ![A station's window: everything it sent](docs/screenshots/station.png)
+
+A station's window also works out how it has been moving, from all the positions it sent: moving which way and how fast, or how long it has stood still; its trip so far (or its last one), with the distance, the average speed and the top speed; for a balloon or an aircraft, its altitude and how fast it is climbing or coming down; and how far it went in all the time it was heard. What the station itself reports is shown beside it as **Speed**, **Course** and **Elevation** (**Altitude** for an aircraft or a balloon). The height is above mean sea level (MSL), as APRS sends it, not above the ground.
 
 ### Messages
 
