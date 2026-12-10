@@ -80,8 +80,7 @@ namespace OpenGD77Companion.Core
         public double MapLongitude { get; set; } = double.NaN;
         public int MapZoom { get; set; }
         public bool MapCentreOnNew { get; set; }   // the map moves to each station as it is heard
-        public string MapKind { get; set; } = "";  // the Maps page shows the stations that sent this kind of packet; "" for all
-        public int MapAgeMinutes { get; set; }      // ... heard within this many minutes; 0 for any time
+        public MapFilter MapFilter { get; set; } = new MapFilter();   // which stations the Maps page shows (the Filters window)
 
         public bool HasMapView { get { return !double.IsNaN(MapLatitude) && !double.IsNaN(MapLongitude) && MapZoom > 0; } }
 
@@ -152,13 +151,53 @@ namespace OpenGD77Companion.Core
                         s.MapCentreOnNew = value == "1";
                         break;
                     case "MapKind":
-                        s.MapKind = value.Trim();
+                        // Before the Filters window (1.13): one kind of packet, as the Type choice.
+                        if (value.Length > 0)
+                        {
+                            s.MapFilter.HideKinds.UnionWith(Aprs.KindOrder);
+                            s.MapFilter.HideKinds.Remove(value);
+                        }
+                        break;
+                    case "MapSignal":
+                        // The Signal choice, before the Filters window: 1 direct, 2 direct S9 and up, 3 direct and weak.
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= 1 && n <= 3)
+                        {
+                            s.MapFilter.Digi = false;
+                            s.MapFilter.Signal = n - 1;
+                        }
                         break;
                     case "MapAgeMinutes":
                         if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n <= 24 * 60)
                         {
-                            s.MapAgeMinutes = n;
+                            s.MapFilter.Minutes = n;
                         }
+                        break;
+                    case "MapDirect":
+                        s.MapFilter.Direct = value != "0";
+                        break;
+                    case "MapDigi":
+                        s.MapFilter.Digi = value != "0";
+                        break;
+                    case "MapDirectSignal":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n < MapFilter.SignalText.Length)
+                        {
+                            s.MapFilter.Signal = n;
+                        }
+                        break;
+                    case "MapWithin":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n <= 20000)
+                        {
+                            s.MapFilter.Within = n;
+                        }
+                        break;
+                    case "MapVoiceOnly":
+                        s.MapFilter.VoiceOnly = value == "1";
+                        break;
+                    case "MapHideKinds":
+                        MapFilter.ReadList(value, s.MapFilter.HideKinds);
+                        break;
+                    case "MapHideLooks":
+                        MapFilter.ReadList(value, s.MapFilter.HideLooks);
                         break;
                     case "RecordShortestSeconds":
                         if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n <= 3600)
@@ -282,8 +321,14 @@ namespace OpenGD77Companion.Core
                 "MapLongitude=" + (double.IsNaN(MapLongitude) ? "" : MapLongitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "MapZoom=" + MapZoom.ToString(CultureInfo.InvariantCulture),
                 "MapCentreOnNew=" + (MapCentreOnNew ? "1" : "0"),
-                "MapKind=" + OneLine(MapKind),
-                "MapAgeMinutes=" + MapAgeMinutes.ToString(CultureInfo.InvariantCulture),
+                "MapAgeMinutes=" + MapFilter.Minutes.ToString(CultureInfo.InvariantCulture),
+                "MapDirect=" + (MapFilter.Direct ? "1" : "0"),
+                "MapDigi=" + (MapFilter.Digi ? "1" : "0"),
+                "MapDirectSignal=" + MapFilter.Signal.ToString(CultureInfo.InvariantCulture),
+                "MapWithin=" + MapFilter.Within.ToString(CultureInfo.InvariantCulture),
+                "MapVoiceOnly=" + (MapFilter.VoiceOnly ? "1" : "0"),
+                "MapHideKinds=" + OneLine(MapFilter.ListText(MapFilter.HideKinds)),
+                "MapHideLooks=" + OneLine(MapFilter.ListText(MapFilter.HideLooks)),
                 "BeaconSymbol=" + OneLine(BeaconSymbol),
                 "BeaconComment=" + OneLine(BeaconComment),
                 "BeaconEveryMinutes=" + BeaconEveryMinutes.ToString(CultureInfo.InvariantCulture),

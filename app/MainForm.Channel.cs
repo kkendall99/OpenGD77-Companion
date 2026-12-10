@@ -92,6 +92,18 @@ namespace OpenGD77Companion
         private readonly Asked<int> colourAsked = new Asked<int>(windowClock);
         private bool slotFromBand;
         private readonly Asked<int> squelchAsked = new Asked<int>(windowClock);
+        private readonly Asked<long> shiftAsked = new Asked<long>(windowClock);      // the VFO's shift, Hz
+        private readonly Asked<string> toneAsked = new Asked<string>(windowClock);   // the VFO's tones, "1000 0": sent, then waited for
+        private long shiftSent;                       // the shift and tones the last TUNE from this page asked for
+        private string toneSent;
+        private string tuneOkWords;                   // what to say when the radio has done it; null for the words of a plain tuning
+        private bool toneScanWasOn;                   // the radio was scanning for a tone at the last look
+        private string toneScanTried;                 // the tone it was trying then
+        private string tonesBefore = "0 0";           // its send and wait tones at the last look before the scan
+        private int toneScanChannel;                  // the channel it was scanning on (RadioChannel.Number), 0 on the VFO
+        private bool toneScanForForm;                 // the Edit window asked for the scan: its answers go there
+        private bool channelsStale;                   // a tone was saved in a channel while the Edit window was open: read the lists again when it closes
+        private string shiftSavedWords;               // the panel's Set on a channel, written with EDITCH: what to say when the radio has it
         // Changes of channel the radio has not answered yet, by the place asked
         // for: for each time it was asked, in that order, whether it was with
         // the band's keys. The link answers once for each time asked.
@@ -110,7 +122,7 @@ namespace OpenGD77Companion
         private long tuneOkAt;                        // when it said so
 
         private const string NoChannelsText = "This zone has no channels.";
-        private const int SkipColumn = 5;                 // the channel list's Scan-skip boxes
+        private const int SkipColumn = 6;                 // the channel list's Scan-skip boxes
         private const string NoSquelchText = "FM only";   // beside the squelch, dim, on a DMR channel
 
         private Panel BuildChannelPage()
@@ -134,6 +146,7 @@ namespace OpenGD77Companion
             mhzCaption = Words.Line("MHz", Theme.Small, Theme.TextSoft);
             tuneButton = new FlatButton { Text = "Tune", Kind = ButtonKind.Primary, Height = StripKey, Compact = true, TabIndex = 1, AccessibleName = "Tune the radio to this frequency" };
             tuneButton.FitWidth();
+
             modeCaption = Words.Line("Mode", Theme.SmallBold, Theme.Text);
             tuneMode = new Segmented { TabIndex = 2, AccessibleName = "Mode", Compact = true };
             tuneMode.SetChoices(RadioSettings.Modes, 0);
@@ -295,11 +308,15 @@ namespace OpenGD77Companion
                 RowHeight = S(34),
             };
             channelList.Add("Name", S(250)).Keep = true;
-            // The seven are 934 wide, a little under the list in a window of
-            // the size the program opens at. Each is as wide as its heading and
-            // its tag need in a small window at 150%, where capitals take most room.
+            // The eight are 1,064 wide, a little over the list in a window of
+            // the size the program opens at (1,300 wide since the Tone column
+            // came), where all but the name and the boxes are made a little
+            // narrower to fit. Each is as wide as its heading and its
+            // tag need in a small window at 150%, where capitals take most room.
             channelList.Add("Frequency (MHz)", S(166), right: true);
             channelList.Add("Offset", S(100), right: true);
+            ListColumn tone = channelList.Add("Tone", S(130));
+            tone.Tip = "PL: the tone sent with your voice, which opens a repeater.\nRX: the tone this radio waits for before it lets a signal be heard.\nboth: the same tone is sent and waited for.";
             channelList.Add("Mode", S(80));
             channelList.Add("APRS", S(84));
             ListColumn skip = channelList.Add("Scan-skip", S(104));
@@ -458,8 +475,10 @@ namespace OpenGD77Companion
                 case 2:
                     return new Cell { Text = c.OffsetText, Soft = true };
                 case 3:
-                    return new Cell { Text = c.ModeText, Tag = c.IsFm ? Tone.Grey : Tone.Teal };
+                    return new Cell { Text = c.ToneText, Soft = true };
                 case 4:
+                    return new Cell { Text = c.ModeText, Tag = c.IsFm ? Tone.Grey : Tone.Teal };
+                case 5:
                     return c.HasAprs ? new Cell { Text = "APRS", Tag = Tone.Blue } : default(Cell);
                 case SkipColumn:
                     return new Cell { Ticked = c.Skip };
@@ -1274,8 +1293,13 @@ namespace OpenGD77Companion
             {
                 SayScan(null);
             }
-            AddDetail("Asking the radio to tune its VFO to " + RadioSettings.FrequencyText(figuresHz) + " MHz, " + mode + " (the figures on its display).");
-            worker.Tune(figuresHz, mode, squelch);
+            long txHz;
+            string txTone, rxTone;
+            VfoExtras(s.Radio, figuresHz, out txHz, out txTone, out rxTone);
+            NoteVfoTune(s.Radio, figuresHz, txHz, txTone, rxTone);
+            AddDetail("Asking the radio to tune its VFO to " + RadioSettings.FrequencyText(figuresHz) + " MHz, " + mode +
+                      ((txHz != 0) ? ", transmitting on " + RadioSettings.FrequencyText(txHz) + " MHz" : "") + " (the figures on its display).");
+            worker.Tune(figuresHz, mode, squelch, txHz, txTone, rxTone);
         }
 
         private void ForgetFigures()
@@ -1332,6 +1356,455 @@ namespace OpenGD77Companion
             worker.Squelch(squelch);
         }
 
+        // The offset and the tones on the radio's display, clicked: two
+        // boxes to type them in (ShiftTonePanel), under the line clicked,
+        // with a Scan key that has the radio find a repeater's tone. What is
+        // set goes to the radio at once: on the VFO by tuning it again to the
+        // frequency it is on with the offset and the tones together; on a
+        // stored channel by writing the channel (EDITCH), everything else of
+        // it as the radio has it. The display shows the change: as for the
+        // mode, only a refusal is put in words.
+        private bool VfoSettable(LinkSnapshot now)
+        {
+            return now != null && now.Radio.IsVfo && RadioDisplay.ShiftSettable(now.Radio);
+        }
+
+        // The stored channel the radio is on, with what EDITCH needs to write
+        // it again; null on the VFO, or when it is not in the lists read.
+        private RadioChannel ChannelSettable(LinkSnapshot now)
+        {
+            if (now == null || now.Radio.IsVfo || !RadioDisplay.ShiftSettable(now.Radio))
+            {
+                return null;
+            }
+            RadioChannel c = FindChannel(now.Radio.Channel);
+            return (c != null && c.HasDetails) ? c : null;
+        }
+
+        private string ModeToTune(RadioStatus radio)
+        {
+            string mode = modeAsked.From(radio.ModeText);
+            return RadioSettings.IsMode(mode) ? mode : RadioSettings.Modes[0];
+        }
+
+        private void OnOffsetAsked(Rectangle line)
+        {
+            OpenShiftTone(line, false);
+        }
+
+        private void OnToneAsked(Rectangle line)
+        {
+            OpenShiftTone(line, true);
+        }
+
+        private void OpenShiftTone(Rectangle line, bool toneFirst)
+        {
+            ForgetOutcome();
+            LinkSnapshot now = Fresh();
+            string what = toneFirst ? "the tone" : "the offset";
+            if (!CanSet(now, true, what))
+            {
+                return;
+            }
+            RadioChannel channel = ChannelSettable(now);
+            if (!VfoSettable(now) && channel == null)
+            {
+                SayVfoOnly(now);
+                return;
+            }
+            if (now.Radio.ToneScanning)
+            {
+                SayScan("The radio is scanning for the tone. Press SCAN to stop it first.");
+                return;
+            }
+            if (channel != null)
+            {
+                // As the radio has the channel now: its screen's copy, which is the stored one.
+                string tx = (now.Radio.TxTone.Length > 0) ? now.Radio.TxTone : "0";
+                string rx = (now.Radio.RxTone.Length > 0) ? now.Radio.RxTone : "0";
+                ShiftTonePanel.Open(header, new Point(line.Left, line.Bottom + S(4)), channel.RxHz, now.Radio.ShiftHz,
+                                    tx, rx != "0", channel.IsFm, now.Radio.IsFm, toneFirst,
+                                    (shift, tone, squelch) => AskChannelShiftAndTone(channel, shift, tone, squelch), () => AskToneScan(false));
+                return;
+            }
+            string[] tones = TonesNow(now.Radio);
+            bool fm = ModeToTune(now.Radio) != "DMR";
+            ShiftTonePanel.Open(header, new Point(line.Left, line.Bottom + S(4)), now.Radio.FrequencyHz, shiftAsked.From(now.Radio.ShiftHz),
+                                tones[0], tones[1] != "0", fm, true, toneFirst, AskShiftAndTone, () => AskToneScan(false));
+        }
+
+        // The panel's Set on a stored channel: the channel written again with
+        // the offset and the tone typed, the rest of it as the radio has it.
+        private void AskChannelShiftAndTone(RadioChannel c, long shift, string tone, bool squelch)
+        {
+            LinkSnapshot now = Fresh();
+            if (!CanSet(now, true, "the offset"))
+            {
+                return;
+            }
+            if (now.Radio.IsVfo || now.Radio.Channel != c.Number)
+            {
+                SayScan("The radio has moved off " + c.Name + ". Click the offset or the tone again.");
+                return;
+            }
+            var ch = new NewChannel
+            {
+                Number = c.Number,
+                Name = c.Name,
+                RxHz = c.RxHz,
+                TxHz = c.RxHz + shift,
+                Mode = c.ModeText,
+                TxTone = c.IsFm ? tone : "0",
+                RxTone = (c.IsFm && squelch) ? tone : "0",
+                ColourCode = c.ColourCode,
+                Slot = c.Slot,
+                TalkGroup = c.TalkGroup,
+                TgList = c.TgList,
+            };
+            string problem = ch.Problem();
+            if (problem != null)
+            {
+                SayScan(problem);
+                return;
+            }
+            string offsetWords = (shift == 0) ? "simplex" : "offset " + RadioChannel.Offset(0, shift);
+            string toneWords = !c.IsFm ? "" : (tone == "0") ? ", no tone" : ", tone " + RadioChannel.ToneWords(ch.TxTone, ch.RxTone);
+            shiftSavedWords = c.Name + " is saved in the radio: " + offsetWords + toneWords + ".";
+            AddDetail("Asking the radio to save " + c.Name + " with " + offsetWords + toneWords + ".");
+            worker.EditChannel(ch);
+        }
+
+        // The radio's answer to the panel's Set on a channel.
+        private void OnChannelShiftSaved(string result)
+        {
+            string words = shiftSavedWords;
+            shiftSavedWords = null;
+            if (result != "ok")
+            {
+                SayScan(ChannelWriteRefusal(result));
+                return;
+            }
+            AddDetail(words);
+            SayScan(words);
+            ReadChannelsAgain(words);
+        }
+
+        private static string ChannelWriteRefusal(string result)
+        {
+            switch (result)
+            {
+                case "transmitting":
+                    return "The radio is transmitting. Try again when it has finished.";
+                case "menu open":
+                    return "The radio has a menu open. Press Back on the radio until it shows the channel, then try again.";
+                case "typing":
+                    return "Figures are half typed on the radio. Press Back on the radio, then try again.";
+                case "no such channel":
+                    return "The radio does not have that channel any more.";
+                case "out of band":
+                    return "The radio cannot use that frequency.";
+                case "write failed":
+                    return "The radio could not write its memory. Try again.";
+                case "link lost":
+                    return "The radio is not connected.";
+                default:
+                    return "The radio did not save the channel: " + result + ".";
+            }
+        }
+
+        // The channel list read again, to show what the radio now has; the
+        // words said once it is read. While the Edit window is open, when it closes.
+        private void ReadChannelsAgain(string words)
+        {
+            if (newForm != null)
+            {
+                channelsStale = true;
+                return;
+            }
+            RadioZone z = SelectedZone();
+            zoneToPick = (z != null) ? z.Name : null;
+            ForgetChannels();
+            EnsureChannels();
+            if (words != null)
+            {
+                newSaid = words;
+                SayOutcome(words, Tone.Green);
+            }
+        }
+
+        private string[] TonesNow(RadioStatus radio)
+        {
+            string[] t = toneAsked.From(radio.TxTone + " " + radio.RxTone).Split(' ');
+            return (t.Length == 2) ? t : new[] { t[0], "0" };
+        }
+
+        private void AskShiftAndTone(long shift, string tone, bool squelch)
+        {
+            LinkSnapshot now = Fresh();
+            if (!CanSet(now, true, "the offset") || !VfoSettable(now))
+            {
+                return;
+            }
+            RadioStatus radio = now.Radio;
+            long hz = radio.FrequencyHz;
+            long tx = hz + shift;
+            if (!RadioSettings.CanTune(tx))
+            {
+                SayScan("The radio cannot transmit on " + RadioSettings.FrequencyText(tx) + " MHz. It tunes from 127 to 178 MHz and from 380 to 564 MHz.");
+                return;
+            }
+            string mode = ModeToTune(radio);
+            bool fm = mode != "DMR";
+            string rx = squelch ? tone : "0";
+            shiftAsked.Set(shift);
+            shiftSent = shift;
+            toneSent = null;
+            if (fm)
+            {
+                toneAsked.Set(tone + " " + rx);
+                toneSent = tone + " " + rx;
+            }
+            tuneFromBand = true;
+            tuneOkWords = null;
+            AddDetail("Asking the radio to set its VFO's offset to " + ((shift == 0) ? "simplex" : RadioChannel.Offset(0, shift)) + " on " + RadioSettings.FrequencyText(hz) + " MHz" +
+                      (fm ? ", tone " + ((tone == "0") ? "none" : RadioChannel.ToneWords(tone, rx)) : "") + ".");
+            worker.Tune(hz, mode, 0, (shift != 0) ? tx : 0, fm ? tone : null, fm ? rx : null);
+            header.Invalidate();
+        }
+
+        // The panel's Scan, or the Edit window's (forForm): the radio
+        // listens for each PL tone in turn and stops on the one a signal it
+        // hears sends, which it then sends and waits for; on a stored channel
+        // it writes that tone into the channel. The display shows the tones
+        // going by. Null when asked, or why not.
+        private string AskToneScan(bool forForm)
+        {
+            LinkSnapshot now = Fresh();
+            if (now == null)
+            {
+                return "The radio is not connected.";
+            }
+            if (!forForm && !CanSet(now, true, "the tone"))
+            {
+                return null;
+            }
+            toneScanForForm = forForm;
+            toneScanChannel = now.Radio.IsVfo ? 0 : now.Radio.Channel;
+            AddDetail("Asking the radio to scan for the PL tone on " + (now.Radio.IsVfo ? "" : now.Radio.ChannelName + ", ") + RadioSettings.FrequencyText(now.Radio.FrequencyHz) + " MHz.");
+            worker.Scan(Connection.ScanTone);
+            return null;
+        }
+
+        // The Edit window's Scan: the radio must be on the channel edited.
+        private string AskToneScanFor(RadioChannel c)
+        {
+            LinkSnapshot now = Fresh();
+            if (now == null)
+            {
+                return "The radio is not connected.";
+            }
+            if (now.Radio.IsVfo || now.Radio.Channel != c.Number)
+            {
+                return "The radio is not on " + c.Name + ". Close this window, click " + c.Name + " in the list, and try again.";
+            }
+            if (!now.Radio.IsFm)
+            {
+                return "The radio is on DMR. A tone scan is for FM.";
+            }
+            if (now.Radio.ToneScanning)
+            {
+                return null; // it is scanning already
+            }
+            return AskToneScan(true);
+        }
+
+        private void OnToneScanFinished(string result)
+        {
+            string words;
+            switch (result)
+            {
+                case "ok":
+                    words = "Listening for the tone. The radio tries the tones only while a station is on the air: have someone key up the repeater, or wait for a signal. It stops on the tone it hears" +
+                            ((toneScanChannel != 0) ? " and saves it in the channel" : "") + ". Press SCAN to stop.";
+                    break;
+                case "bad request":
+                    words = "Scanning for a tone from here needs newer firmware on the radio: " + Connection.FirmwareForToneScan + ".";
+                    break;
+                case "not FM":
+                    words = "A tone scan is for FM. Click the mode on the radio's display to set FM first.";
+                    break;
+                case "not VFO":
+                    words = "The firmware on the radio scans for a tone only on the VFO. Flash the newer build to scan on a stored channel.";
+                    break;
+                case "APRS channel":
+                    words = "This is an APRS channel: the radio sends no tone on it. A tone scan is for voice channels.";
+                    break;
+                case "zone empty":
+                    words = "The zone the radio is on has no channels.";
+                    break;
+                case "out of band":
+                    words = "The radio cannot use this channel's frequency.";
+                    break;
+                case "scanning":
+                    words = "The radio is scanning. Press SCAN to stop it, then try again.";
+                    break;
+                case "typing":
+                    words = "Figures are half typed on the radio. Press Back on the radio, then try again.";
+                    break;
+                case "menu open":
+                    words = "The radio has a menu open. Press Back on the radio until it shows the frequency, then try again.";
+                    break;
+                case "transmitting":
+                    words = "The radio is transmitting. Try again when it has finished.";
+                    break;
+                case "link lost":
+                    words = "The radio is not connected.";
+                    break;
+                default:
+                    words = "The radio did not scan for the tone: " + result + ".";
+                    break;
+            }
+            if (toneScanForForm && newForm != null)
+            {
+                newForm.ToneScanAnswered(result == "ok", words);
+                if (result != "ok")
+                {
+                    toneScanForForm = false;
+                }
+                return;
+            }
+            toneScanForForm = false;
+            SayScan(words);
+        }
+
+        // What became of the tone scan: started, refused, ended. Called
+        // with each look at the radio, so that the end is said once.
+        private void FollowToneScan(RadioStatus radio)
+        {
+            bool scanning = radio != null && radio.ToneScanning;
+            if (radio != null && !scanning && !toneScanWasOn)
+            {
+                tonesBefore = radio.TxTone + " " + radio.RxTone;
+            }
+            if (scanning)
+            {
+                toneScanTried = radio.RxTone;
+                if (!toneScanWasOn && toneScanChannel == 0 && !radio.IsVfo)
+                {
+                    toneScanChannel = radio.Channel; // started at the radio
+                }
+                newForm?.ToneScanTrying(radio.RxTone);
+            }
+            else if (toneScanWasOn && radio != null)
+            {
+                // Found: the radio stops on a tone and sends it too. The scan
+                // steps faster than INFO comes (250 ms), so the tone found may
+                // not be the last one seen tried; stopped first, the tones are
+                // as before it.
+                bool found = radio.RxTone != "0" && radio.RxTone == radio.TxTone &&
+                             ((radio.TxTone + " " + radio.RxTone) != tonesBefore || radio.RxTone == toneScanTried);
+                bool channel = toneScanChannel != 0 && !radio.IsVfo && radio.Channel == toneScanChannel;
+                string toneWords = found ? RadioChannel.ToneWords(radio.TxTone, "0") : null;
+                if (newForm != null)
+                {
+                    newForm.ToneScanEnded(found ? radio.TxTone : null);
+                }
+                if (found && channel)
+                {
+                    string name = (radio.ChannelName.Length > 0) ? radio.ChannelName : "the channel";
+                    string words = "Found the tone: " + toneWords + ", saved in " + name + ". The radio sends it with your voice, and its speaker opens only for signals that send it.";
+                    AddDetail("The radio found the tone " + toneWords + " and saved it in " + name + ".");
+                    if (!toneScanForForm)
+                    {
+                        SayScan(words);
+                    }
+                    ReadChannelsAgain(toneScanForForm ? null : words);
+                }
+                else if (found && !toneScanForForm)
+                {
+                    SayScan("Found the tone: " + toneWords + ". The radio now sends it with your voice, and its speaker opens only for signals that send it.");
+                }
+                toneScanTried = null;
+                toneScanChannel = 0;
+                toneScanForForm = false;
+            }
+            toneScanWasOn = scanning;
+        }
+
+        // A click on the offset or the tones while they cannot be set from here.
+        private void SayVfoOnly(LinkSnapshot now)
+        {
+            if (now == null || !now.Radio.KnowsSettings)
+            {
+                return; // CanSet has said why
+            }
+            if (!now.Radio.KnowsVfoSettings || !now.Radio.KnowsRepeater)
+            {
+                SayScan("Setting the offset and the tone from here needs newer firmware on the radio: " + Connection.FirmwareForVfoSettings + ".");
+            }
+            else if (!now.Radio.IsVfo && !now.Radio.KnowsNew)
+            {
+                SayScan("Changing a stored channel from here needs newer firmware on the radio: " + Connection.FirmwareForNew + ".");
+            }
+            else if (!now.Radio.IsVfo)
+            {
+                // The lists have not been read yet, or the channel is not in them.
+                string name = (now.Radio.ChannelName.Length > 0) ? now.Radio.ChannelName : "this channel";
+                SayScan("The Channel page is still reading the radio's channels. Click the offset or the tone of " + name + " again in a moment.");
+                EnsureChannels();
+            }
+        }
+
+        // What goes with a frequency the VFO is tuned to from this page or
+        // the display's figures: its offset while it stays on the band, and
+        // its tones (left out: kept). From a channel, or to another band, the
+        // VFO starts afresh: simplex, no tone. Firmware that does not say
+        // them is sent neither, as before: simplex, its tones kept.
+        private void VfoExtras(RadioStatus radio, long toHz, out long txHz, out string txTone, out string rxTone)
+        {
+            txHz = 0;
+            txTone = null;
+            rxTone = null;
+            if (!radio.KnowsVfoSettings || !radio.KnowsRepeater)
+            {
+                return;
+            }
+            bool sameBand = (radio.FrequencyHz < 300000000) == (toHz < 300000000);
+            if (!radio.IsVfo || !sameBand)
+            {
+                txTone = "0";
+                rxTone = "0";
+                return;
+            }
+            long shift = RadioSettings.KeptShift(radio.FrequencyHz, shiftAsked.From(radio.ShiftHz), toHz);
+            txHz = (shift != 0) ? toHz + shift : 0;
+        }
+
+        // The VFO's settings once tuned so, as the radio will say them: for
+        // the bar at once, and the words when it is done.
+        private string NoteVfoTune(RadioStatus radio, long hz, long txHz, string txTone, string rxTone)
+        {
+            string mhz = RadioSettings.FrequencyText(hz) + " MHz";
+            if (!radio.KnowsVfoSettings || !radio.KnowsRepeater)
+            {
+                return "The radio is now on " + mhz + ", on its VFO. It transmits on the same frequency.";
+            }
+            long shift = (txHz != 0) ? txHz - hz : 0;
+            string tones = (txTone != null) ? txTone + " " + rxTone : toneAsked.From(radio.TxTone + " " + radio.RxTone);
+            shiftAsked.Set(shift);
+            shiftSent = shift;
+            toneSent = null;
+            if (txTone != null)
+            {
+                toneAsked.Set(tones);
+                toneSent = tones;
+            }
+            string[] t = tones.Split(' ');
+            string toneWords = RadioChannel.ToneWords(t[0], (t.Length > 1) ? t[1] : "0");
+            string where = (shift == 0) ? "It transmits on the same frequency" : "It transmits on " + RadioSettings.FrequencyText(txHz) + " MHz (" + RadioChannel.Offset(0, shift) + ")";
+            return "The radio is now on " + mhz + ", on its VFO. " + where + ((toneWords.Length > 0 && ModeToTune(radio) != "DMR") ? ", with " + toneWords + "." : ".");
+        }
+
         // Enter in the frequency box, or the Tune button.
         private void TuneToTyped()
         {
@@ -1357,9 +1830,15 @@ namespace OpenGD77Companion
             int squelch = (mode != "DMR" && now.Radio.HasSquelch) ? tuneSquelch.Value : 0;
             tuneTyping = true; // the box keeps what was typed until the radio has answered
             tuneFromBand = false;
+            long txHz;
+            string txTone, rxTone;
+            VfoExtras(now.Radio, hz, out txHz, out txTone, out rxTone);
+            tuneOkWords = NoteVfoTune(now.Radio, hz, txHz, txTone, rxTone);
             SayOutcome("Tuning the radio to " + RadioSettings.FrequencyText(hz) + " MHz...", Tone.Grey);
-            AddDetail("Asking the radio to tune its VFO to " + RadioSettings.FrequencyText(hz) + " MHz, " + mode + ".");
-            worker.Tune(hz, mode, squelch);
+            AddDetail("Asking the radio to tune its VFO to " + RadioSettings.FrequencyText(hz) + " MHz, " + mode +
+                      ((txHz != 0) ? ", transmitting on " + RadioSettings.FrequencyText(txHz) + " MHz" : "") + ".");
+            worker.Tune(hz, mode, squelch, txHz, txTone, rxTone);
+            UpdateTuneCard();
         }
 
         // The Scan-skip box of a channel's row: the channel left out of the
@@ -1454,6 +1933,11 @@ namespace OpenGD77Companion
 
         private void OnSetFinished(string what, string value, string result)
         {
+            if (what == Connection.SetEditChannel && newForm == null && shiftSavedWords != null)
+            {
+                OnChannelShiftSaved(result);
+                return;
+            }
             if (what == Connection.SetNewZone || what == Connection.SetNewChannel || what == Connection.SetEditChannel || what == Connection.SetTgList || what == Connection.SetTgName)
             {
                 newForm?.Finished(what, value, result);
@@ -1567,13 +2051,23 @@ namespace OpenGD77Companion
                             tuneAwaitHz = hz;
                             tuneOkAt = Clock.Now;
                         }
+                        shiftAsked.Answered(shiftSent);
+                        if (toneSent != null)
+                        {
+                            toneAsked.Answered(toneSent);
+                        }
                         if (!tuneFromBand)
                         {
-                            SayOutcome("The radio is now on " + mhz + ", on its VFO. It transmits on the same frequency.", Tone.Green);
+                            SayOutcome(tuneOkWords ?? "The radio is now on " + mhz + ", on its VFO. It transmits on the same frequency.", Tone.Green);
                         }
                     }
                     else
                     {
+                        shiftAsked.Refused(shiftSent);
+                        if (toneSent != null)
+                        {
+                            toneAsked.Refused(toneSent);
+                        }
                         if (tuneFromBand && figuresSent)
                         {
                             ForgetFigures();
@@ -1882,7 +2376,7 @@ namespace OpenGD77Companion
             using (var form = new NewForm(scale, zones, (picked != null) ? picked.Number : -1, radio.FrequencyHz, radio.ModeText,
                                           name => { handed = true; worker.NewZone(name); return null; },
                                           c => { handed = true; worker.AddChannel(c); return null; },
-                                          () => worker.RequestTgLists(), TalkGroupLink(radio, () => handed = true)))
+                                          () => worker.RequestTgLists(), TalkGroupLink(radio, () => handed = true), now: radio))
             {
                 newForm = form;
                 DialogResult result;
@@ -1938,9 +2432,19 @@ namespace OpenGD77Companion
                 return;
             }
             bool handed = false;
+            channelsStale = false;
+            NewForm.ToneScanner scanner = null;
+            if (c.IsFm && radio.KnowsVfoSettings)
+            {
+                scanner = new NewForm.ToneScanner
+                {
+                    Start = () => AskToneScanFor(c),
+                    Stop = () => { if (worker != null) { worker.Scan(Connection.ScanStop); } },
+                };
+            }
             using (var form = new NewForm(scale, zones, z.Number, c.RxHz, c.ModeText, null,
                                           ch => { handed = true; worker.EditChannel(ch); return null; },
-                                          () => worker.RequestTgLists(), TalkGroupLink(radio, () => handed = true), c))
+                                          () => worker.RequestTgLists(), TalkGroupLink(radio, () => handed = true), c, scanner))
             {
                 newForm = form;
                 DialogResult result;
@@ -1954,8 +2458,14 @@ namespace OpenGD77Companion
                 }
                 if (!handed)
                 {
+                    if (channelsStale)
+                    {
+                        channelsStale = false;
+                        ReadChannelsAgain(form.ToneFoundWords);
+                    }
                     return;
                 }
+                channelsStale = false;
                 // Read again: the list shows what the radio now has (a lost
                 // answer may have been a write all the same).
                 zoneToPick = z.Name;

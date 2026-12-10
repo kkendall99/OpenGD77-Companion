@@ -319,11 +319,22 @@ namespace OpenGD77Companion
         public const int FlagMode = 2;
         public const int FlagSlot = 3;
         public const int FlagColour = 4;
+        public const int FlagOffset = 5;   // the offset and the tone, beside MHz: on the VFO they are set with a click
+        public const int FlagTone = 6;
 
         private Rectangle powerFlag;   // where each was last drawn, in the band; empty when it was not
         private Rectangle modeFlag;
         private Rectangle slotFlag;
         private Rectangle colourFlag;
+        private Rectangle offsetLine;
+        private Rectangle toneLine;
+
+        // Where the offset or the tones were last drawn, in the band; empty
+        // when they were not.
+        public Rectangle LineOf(int flag)
+        {
+            return (flag == FlagOffset) ? offsetLine : (flag == FlagTone) ? toneLine : Rectangle.Empty;
+        }
 
         // The flag under the pointer, drawn darker, and whether the mouse's
         // button is down on it. The band sets them and draws again.
@@ -350,6 +361,16 @@ namespace OpenGD77Companion
             if (!colourFlag.IsEmpty && Rectangle.Inflate(colourFlag, dx, dy).Contains(p))
             {
                 return FlagColour;
+            }
+            // The two lines are closer than the flags: no more than their gap.
+            int ly = Theme.S(2);
+            if (!offsetLine.IsEmpty && Rectangle.Inflate(offsetLine, dx, ly).Contains(p))
+            {
+                return FlagOffset;
+            }
+            if (!toneLine.IsEmpty && Rectangle.Inflate(toneLine, dx, ly).Contains(p))
+            {
+                return FlagTone;
             }
             return FlagNone;
         }
@@ -477,6 +498,8 @@ namespace OpenGD77Companion
             modeFlag = Rectangle.Empty;
             slotFlag = Rectangle.Empty;
             colourFlag = Rectangle.Empty;
+            offsetLine = Rectangle.Empty;
+            toneLine = Rectangle.Empty;
             Array.Clear(figureBoxes, 0, figureBoxes.Length);
             try
             {
@@ -823,6 +846,7 @@ namespace OpenGD77Companion
             var unit = new Rectangle((int)Math.Ceiling(x + h * 0.12f), row.Bottom - words + Theme.S(1), unitWidth + Theme.S(2), words);
             Theme.Draw(g, "MHz", Theme.Caps, unit, Dark);
             float taken = unit.Right;
+            PaintShiftAndTone(g, row, unit, h);
 
             if (meter == null)
             {
@@ -852,6 +876,92 @@ namespace OpenGD77Companion
             Theme.Smooth(g);
             PaintNumber(g, ink, ghost, number, left, row.Bottom - tall, tall);
             Theme.Draw(g, word, Theme.Caps, new Rectangle(row.Right - wordWidth, row.Bottom - words + Theme.S(1), wordWidth + Theme.S(2), words), Dark);
+        }
+
+        // Between MHz and the reading, in the same small capitals: the
+        // repeater's offset over the tones, OFFSET -0.600 over PL 100.0, as
+        // the channel list gives them; on a channel a line with nothing to
+        // say is left out. With firmware that sets them (on the VFO, and on
+        // a channel, which is saved), both are always there, SIMPLEX and NO
+        // TONE when so, since a click on one sets it (the tone on FM only).
+        // Where the row is too low for two
+        // lines (a short window), they stand on one. Nothing when the
+        // reading's widest would be crowded: the channel list still says them.
+        // The offset and the tone can be set from the glass: on the VFO by
+        // tuning it again, on a channel by writing it (EDITCH, link 10).
+        public static bool ShiftSettable(RadioStatus radio)
+        {
+            return radio != null && radio.KnowsVfoSettings && radio.KnowsRepeater && (radio.IsVfo || radio.KnowsNew);
+        }
+
+        private void PaintShiftAndTone(Graphics g, Rectangle row, Rectangle unit, float h)
+        {
+            bool settable = ShiftSettable(radio);
+            string offset = radio.OffsetText;
+            string tone = !radio.IsFm ? "" : radio.ToneScanning ? "SCAN " + RadioChannel.ToneWords(radio.RxTone, "0") : radio.ToneText;
+            var lines = new System.Collections.Generic.List<string>();
+            var flags = new System.Collections.Generic.List<int>();
+            if (offset.Length > 0 || settable)
+            {
+                lines.Add((offset.Length > 0) ? "OFFSET " + offset : "SIMPLEX");
+                flags.Add(FlagOffset);
+            }
+            if (tone.Length > 0 || (settable && radio.IsFm))
+            {
+                lines.Add((tone.Length > 0) ? tone : "NO TONE");
+                flags.Add(FlagTone);
+            }
+            if (lines.Count == 0)
+            {
+                return;
+            }
+
+            int words = Theme.Caps.Height;
+            int pitch = Theme.S(13);   // the capitals are about 9 of it: a gap of 4 between the lines
+            bool stacked = lines.Count == 1 || h >= Theme.S(24);
+            int space = Theme.Measure("   ", Theme.Caps).Width;
+            int width = 0;
+            foreach (string line in lines)
+            {
+                int w = Theme.Measure(line, Theme.Caps).Width;
+                width = stacked ? Math.Max(width, w) : width + w;
+            }
+            if (!stacked)
+            {
+                width += space;
+            }
+
+            float tall = (float)Math.Round(h * 0.80f);
+            float readingLeft = row.Right - Theme.Measure("dBm", Theme.Caps).Width - tall * 0.14f - NumberWidth("-120", tall);
+            int left = unit.Right + Theme.S(16);
+            if (left + width > readingLeft - Theme.S(12))
+            {
+                return;
+            }
+            int bottom = unit.Y; // the last line on MHz's line
+            int x = left;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                int w = Theme.Measure(lines[i], Theme.Caps).Width;
+                int y = stacked ? bottom - (lines.Count - 1 - i) * pitch : bottom;
+                var r = new Rectangle(stacked ? left : x, y, w + Theme.S(2), words);
+                // To be clicked: under the pointer on a faint block, as a
+                // figure is.
+                if (settable && HotFlag == flags[i])
+                {
+                    Theme.FillRound(g, Color.FromArgb(FlagDown ? 70 : 38, Dark), Rectangle.Inflate(r, Theme.S(3), Theme.S(1)), Theme.S(2f));
+                }
+                if (flags[i] == FlagOffset)
+                {
+                    offsetLine = r;
+                }
+                else
+                {
+                    toneLine = r;
+                }
+                Theme.Draw(g, lines[i], Theme.Caps, r, Dark);
+                x += w + space;
+            }
         }
 
         // Seven-segment figures: which segments each lights. Bit 0 the top

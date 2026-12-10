@@ -221,6 +221,16 @@ namespace OpenGD77Companion.Tests
             Equal("KD7YCX-9>APOG77,WIDE1-1*,WIDE2-1::W7ABC    :hello{A1", h.ToString(), "TNC2 marks it");
             Check(f.HeardVia == null, "heard direct");
 
+            // The digipeater heard: a callsign before the alias it used up, else the alias.
+            Func<string, Ax25Frame> pathed = path => new Ax25Frame(Ax25Address.Parse("APRS"), Ax25Address.Parse("W7ABC-9"),
+                path.Split(',').Select(x => { Ax25Address a = Ax25Address.Parse(x.TrimEnd('*')); return new Ax25Address(a.Call, a.Ssid, x.EndsWith("*")); }).ToList(),
+                Encoding.ASCII.GetBytes("x"));
+            Equal("W7MOT-3", pathed("W7MOT-3*,WIDE2*").HeardVia?.ToString(), "a digipeater's callsign before WIDE2 used up");
+            Equal("W7MOT-3", pathed("N7XYZ-1*,WIDE1*,W7MOT-3*,WIDE2-1").HeardVia?.ToString(), "the last callsign with hops still to go");
+            Equal("WIDE2", pathed("N7XYZ-1*,WIDE1*,WIDE2*").HeardVia?.ToString(), "an alias used up by one that left no callsign");
+            Equal("SHAWBT", pathed("SHAWBT*,WIDE2-1").HeardVia?.ToString(), "a digipeater that goes by a name");
+            Check(pathed("WIDE1-1,WIDE2-1").HeardVia == null, "nothing repeated: direct");
+
             Check(Ax25Frame.Decode(new byte[10]) == null, "too short is not a frame");
             byte[] endless = new byte[7 * 12];
             Check(Ax25Frame.Decode(endless) == null, "no end of the addresses is not a frame");
@@ -248,6 +258,27 @@ namespace OpenGD77Companion.Tests
 
             m = Aprs.ParseMessage(":W7ABC    :acknowledge this");
             Check(m != null && !m.IsAck && m.Text == "acknowledge this", "text that starts with ack is not an acknowledgement");
+
+            m = Aprs.ParseMessage(":W7ABC    :Hi{MM}AA");
+            Check(m != null && m.AckedInPassing == "AA", "the {id}ackid form acknowledges AA in passing");
+            m = Aprs.ParseMessage(":W7ABC    :Hi{MM}");
+            Check(m != null && m.Text == "Hi" && m.Id == "MM" && m.AckedInPassing == "", "{id} with nothing after it acknowledges nothing");
+
+            m = Aprs.ParseMessage(":KD7YCX   :good{44\r");
+            Check(m != null && m.Text == "good" && m.Id == "44", "a carriage return after the id (as KJ7JC-9 sent it, 9 December)");
+            m = Aprs.ParseMessage(":KD7YCX   :good{44\r\n");
+            Check(m != null && m.Text == "good" && m.Id == "44", "a line end after the id");
+            m = Aprs.ParseMessage(":KD7YCX   :good{44  ");
+            Check(m != null && m.Text == "good" && m.Id == "44", "spaces after the id");
+            m = Aprs.ParseMessage(":KD7YCX   :ackA01\r\n");
+            Check(m != null && m.IsAck && m.Id == "A01", "an acknowledgement with a line end");
+
+            Ax25Address via;
+            m = Aprs.ParseThirdPartyMessage("}KJ7JC-9>APDR16,TCPIP,K7GATE*::KD7YCX   :ackA01", out via);
+            Check(m != null && m.IsAck && m.Id == "A01" && via != null && via.ToString() == "KJ7JC-9", "an acknowledgement an igate brought from the internet");
+            m = Aprs.ParseThirdPartyMessage("}KJ7JC-9>APDR16,TCPIP,K7GATE*:!4903.50N/07201.75W-", out via);
+            Check(m == null, "a third-party position is not a message");
+            Check(Aprs.ParseThirdPartyMessage("}nonsense", out via) == null, "a broken third-party packet is not a message");
 
             Check(Aprs.ParseMessage(":short:x") == null, "an addressee that is not nine wide is not a message");
 
@@ -377,6 +408,10 @@ namespace OpenGD77Companion.Tests
                 Equal("446.00625 MHz, VFO A", new HeardOn(446006250, 0, "VFO A").ShortText, "on the VFO");
                 Equal(1, log.Load(1).Count, "only the last when asked for one");
                 Equal(2, File.ReadAllLines(log.FilePath).Length, "a line feed in a packet does not split its line");
+                log.Append(t0.AddSeconds(120), p1.Encode(), p1, new HeardOn(144390000, 3, "APRS", -104));
+                loaded = log.Load(1000);
+                Check(loaded.Count == 3 && loaded[2].On.Dbm == -104, "the signal comes back (from 1.14)");
+                Check(loaded.Count == 3 && loaded[1].On.Dbm == null && loaded[1].On.Number == 3, "a line of 1.12 has no signal, and keeps its channel");
             }
             finally
             {
@@ -523,6 +558,7 @@ namespace OpenGD77Companion.Tests
             public readonly World World = new World();
             public readonly Connection Link;
             public readonly List<KeyValuePair<Ax25Frame, byte[]>> Heard = new List<KeyValuePair<Ax25Frame, byte[]>>();
+            public readonly List<int?> HeardDbm = new List<int?>();   // Link.LastPacketDbm for each of Heard
             public readonly List<KeyValuePair<Ax25Frame, string>> Finished = new List<KeyValuePair<Ax25Frame, string>>();
             public readonly List<string> Statuses = new List<string>();
             public readonly Messenger Messages;
@@ -543,6 +579,7 @@ namespace OpenGD77Companion.Tests
                 Link.Detail += d => details.Add(d);
                 Link.StatusChanged += () => Statuses.Add(Link.StatusLine);
                 Link.PacketReceived += (f, b) => Heard.Add(new KeyValuePair<Ax25Frame, byte[]>(f, b));
+                Link.PacketReceived += (f, b) => HeardDbm.Add(Link.LastPacketDbm);
                 Link.SendFinished += (f, r) => Finished.Add(new KeyValuePair<Ax25Frame, string>(f, r));
                 Link.PacketReceived += (f, b) => Messages.OnPacket(f);
                 Link.SendFinished += (f, r) => Messages.OnSendFinished(f, r);
@@ -613,9 +650,12 @@ namespace OpenGD77Companion.Tests
                 Check(details.Any(d => d.StartsWith("COM3: an OpenGD77 MD-UV380/UV390", StringComparison.Ordinal)), "Details says what COM3 was");
                 Ax25Address myAddress = r.Link.Radio?.Address;
 
-                // A packet on the air reaches the PC.
+                // A packet on the air reaches the PC, with the strength it came in at.
+                r.Sim.Set("rssi=-97");
                 r.Sim.Air("W7ABC-9>APRS,WIDE1-1:!4903.50N/07201.75W-Test 1");
                 Check(r.RunUntil(() => r.Heard.Count == 1, 2000), "a packet heard on the air comes to the PC");
+                Check(r.HeardDbm.Count == 1 && r.HeardDbm[0] == -97, "its signal came with it: " + string.Join(",", r.HeardDbm));
+                Check(r.Link.LastPacketDbm == null, "the signal is the packet's alone");
                 if (r.Heard.Count == 1)
                 {
                     Ax25Frame f = r.Heard[0].Key;

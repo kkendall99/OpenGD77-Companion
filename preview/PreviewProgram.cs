@@ -287,6 +287,19 @@ namespace OpenGD77Companion.Preview
             throw new InvalidOperationException("no New window is open");
         }
 
+        private static MapFilterForm OpenFilterForm()
+        {
+            foreach (Form f in Application.OpenForms)
+            {
+                var m = f as MapFilterForm;
+                if (m != null)
+                {
+                    return m;
+                }
+            }
+            throw new InvalidOperationException("no Filters window is open");
+        }
+
         private static BeaconForm OpenBeaconForm()
         {
             foreach (Form f in Application.OpenForms)
@@ -508,8 +521,9 @@ namespace OpenGD77Companion.Preview
             }
             if (only == "edit")
             {
-                // A double click on a channel of the Channel page: the window filled in from it.
-                radio.LinkVersion = 10;
+                // A double click on a channel of the Channel page: the window filled in from it
+                // (link 11: with the Scan key beside the tones).
+                radio.LinkVersion = 11;
                 After(300, () => radio.State = Pretend.Working);
                 After(5000, () => Page("channelPage"));
                 After(2500, () => form.BeginInvoke((Action)(() => Do("OpenEdit", 2))));
@@ -519,12 +533,61 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "newvfo")
+            {
+                // New with the VFO set for a repeater: the window starts from
+                // its offset and tones as well as its frequency.
+                radio.LinkVersion = 11;
+                After(300, () => radio.State = Pretend.Working);
+                After(5000, () => Page("channelPage"));
+                After(2500, () => { Get<InputBox>("tuneBox").Text = "446.300"; Do("TuneToTyped"); });
+                After(1500, () => Do("AskShiftAndTone", -5000000L, "1230", true));
+                After(1500, () => form.BeginInvoke((Action)(() => Do("OpenNew"))));
+                After(1200, () => Shot("new-from-vfo"));
+                Run();
+                return;
+            }
             if (only == "channel")
             {
                 // The Channel page alone, with its Scan-skip boxes: one ticked from here.
+                radio.LinkVersion = 11;
                 After(300, () => radio.State = Pretend.Working);
                 After(5000, () => Page("channelPage"));
-                After(2500, () => Do("AskMode", "DMR", false));
+                After(2500, () => Do("SwitchToRow", 3));
+                After(2500, () => Shot("channel-tone"));
+                After(100, () => { Get<InputBox>("tuneBox").Text = "447.725"; Do("TuneToTyped"); });
+                After(1500, () => Do("AskShiftAndTone", -5000000L, "1000", true));
+                After(1500, () => Shot("channel-vfo-tone"));
+                // The panel opens as a drop-down, which the pictures do not
+                // take: the same panel in a window of its own where it opens.
+                Form panel = null;
+                Control inside = null;
+                After(100, () =>
+                {
+                    Rectangle line = ((RadioDisplay)typeof(HeaderBar).GetField("display", Hidden).GetValue(Get<HeaderBar>("header"))).LineOf(RadioDisplay.FlagTone);
+                    inside = (Control)Activator.CreateInstance(typeof(ShiftTonePanel), BindingFlags.NonPublic | BindingFlags.Instance, null, new object[] { 447725000L, -5000000L, "1000", true, true, true }, null);
+                    panel = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, BackColor = Theme.LineStrong, Padding = new Padding(1) };
+                    panel.ClientSize = new Size(inside.Width + 2, inside.Height + 2);
+                    panel.Location = Get<HeaderBar>("header").PointToScreen(new Point(line.Left, line.Bottom + Theme.S(4)));
+                    inside.Dock = DockStyle.Fill;
+                    panel.Controls.Add(inside);
+                    panel.Show(form);
+                });
+                After(800, () => Shot("channel-shift-tone"));
+                After(100, () =>
+                {
+                    // Typed wrong: what the panel says.
+                    var boxes = new System.Collections.Generic.List<InputBox>();
+                    foreach (Control c in inside.Controls) { if (c is InputBox) boxes.Add((InputBox)c); }
+                    boxes[0].Text = "+0.6";
+                    boxes[1].Text = "103.2";
+                });
+                After(500, () => Shot("channel-shift-tone-typed"));
+                After(100, () => panel.Close());
+                After(100, () => Do("AskToneScan", false));
+                After(1500, () => Shot("channel-tone-scan"));
+                After(100, () => Do("OnScanAsked", Connection.ScanStop));
+                After(100, () => Do("AskMode", "DMR", false));
                 After(1500, () => Do("AskSlot", 2, false));
                 After(1500, () => Shot("channel-dmr-slot"));
                 Run();
@@ -1152,6 +1215,26 @@ namespace OpenGD77Companion.Preview
             After(600, () => Shot("map-02-card"));
             After(100, () => Do("PickOnMap", "N7CHS-9"));
             After(600, () => Shot("map-02b-tune-card"));
+            // Signal: a station heard direct (K7DEF), one through a digipeater the
+            // map knows (W7ABC-9 through SHAWBT), weak and strong, the filter.
+            After(100, () => radio.Hear(FrameOf(stations[3]), -71));
+            After(900, () => radio.Hear(FrameOf(stations[1]), -104));
+            After(900, () => radio.Hear(FrameOf(stations[6]), -88));
+            After(900, () => radio.Hear(FrameOf(stations[0]), -79));
+            After(1200, () => Do("PickOnMap", "K7DEF"));
+            After(600, () => Shot("map-08-direct-card"));
+            After(100, () => Do("PickOnMap", "W7ABC-9"));
+            After(600, () => Shot("map-09-digi-card"));
+            // The Filters window, under its key; Through a digipeater unticked: the map behind follows.
+            After(100, () => Do("PickOnMap", new object[] { null }));
+            After(100, () => form.BeginInvoke((Action)(() => Do("OpenMapFilters"))));
+            After(1200, () => Shot("map-10-filters"));
+            After(100, () => typeof(TickLabel).GetMethod("Flip", Hidden).Invoke(typeof(MapFilterForm).GetField("digi", Hidden).GetValue(OpenFilterForm()), null));
+            After(1000, () => Shot("map-11-direct-only"));
+            After(100, () => OpenFilterForm().Close());   // Cancel: back as it was
+            After(100, () => Get<MapView>("map").ZoomBy(-2));
+            After(1500, () => Shot("map-12-zoomed-out"));
+            After(100, () => Get<MapView>("map").ZoomBy(2));
             After(100, () => Get<Segmented>("mapLayerChoice").SelectedIndex = 2);
             After(1500, () => Shot("map-03-dark"));
             After(100, () => Get<Segmented>("mapLayerChoice").SelectedIndex = 1);
@@ -1161,12 +1244,13 @@ namespace OpenGD77Companion.Preview
             After(100, () => Get<InputBox>("mapSearch").Text = "W7");
             After(800, () => Shot("map-04b-search"));
             After(100, () => Get<InputBox>("mapSearch").Text = "");
-            After(100, () => typeof(ChoiceButton).GetMethod("Open", Hidden).Invoke(Get<ChoiceButton>("mapKindChoice"), null));
-            After(800, () => Shot("map-06-type-menu"));
             After(100, () =>
             {
-                Get<Settings>("settings").MapKind = "Weather";
-                Get<ChoiceButton>("mapKindChoice").Choose(2);
+                MapFilter f = new MapFilter();
+                f.HideKinds.UnionWith(Aprs.KindOrder);
+                f.HideKinds.Remove("Weather");
+                Get<Settings>("settings").MapFilter = f;
+                Do("ShowMapFilterKey");
                 Do("RefreshMapNow");
             });
             After(1000, () => Shot("map-07-weather"));

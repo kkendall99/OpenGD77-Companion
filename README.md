@@ -9,7 +9,7 @@ A Windows program for APRS with your radio, over the radio's USB cable. The radi
 
 ![The OpenGD77 Companion with a TYT MD-9600: the radio's display across the top, and the Audio page playing back a recording of what the radio heard](docs/screenshots/overview.png)
 
-*Above: the program at work with an MD-9600. The map further down is real too; the other pictures on this page show it with made-up sample stations.*
+*Above: the program at work with an MD-9600. The two maps further down are real too; the other pictures on this page show it with made-up sample stations.*
 
 - [What it does](#what-it-does)
 - [What you need](#what-you-need)
@@ -27,6 +27,8 @@ Across the top of the window is a copy of the radio's display. It shows what the
 ![The radio's display while receiving](docs/screenshots/display-receiving.png)
 
 - **The channel**, with its number as the radio shows it (CH 14), **the frequency**, the mode (FM, FMN or DMR) and the power setting. On DMR also the **colour code** (CC1) and the **time slot** (TS1 or TS2): click either to change it (with Shift held, the colour code counts down).
+- **The offset and the PL tone** (coming in the next version, with the next firmware), between the frequency and the signal reading: OFFSET -0.600 over PL 100.0, or SIMPLEX and NO TONE. **Click either** to set them, on the VFO or on a channel: type the offset (in MHz or kHz, any value, + or -; empty for simplex) and the tone (PL or DCS; empty for none), and press **Set**. On a stored channel, Set saves it in the radio.
+- **Scan for the tone** (in the same place): the radio tries each PL tone in turn while a signal breaks the squelch, and stops on the one the repeater sends. That tone is then the one the radio sends and waits for; on a stored channel it is saved into the channel at once. It needs the repeater on the air: start it while someone is using it.
 - **RX and TX lights**: green while the radio receives, red while it transmits.
 - **The signal meter.** While the radio transmits, it shows the power instead.
 - **Click a figure of the frequency** to count it up, or click with Shift held to count it down. A moment after the last click the radio goes to the new frequency on its VFO (this also stops a scan).
@@ -59,7 +61,17 @@ Every station the radio hears that sends its position, on a map, with its callsi
   - **The receiver**: when the packet is a message or an acknowledgement for another station, that station is edged in red, and a red arrow points from the sender to it, with a dot running along the arrow. If the receiver is off the edge of the map, the arrow still points the way.
   - **The Last heard plate** at the top left says who sent it, what they sent and when. Click it to go to that station.
 - **Center on new**: tick it and the map glides to each station as it is heard. The zoom stays as you set it. While a station's card is open the map stays where it is.
-- **Type**: show only the stations that sent one kind of packet (Position, Weather, Message and so on). The list fills in by itself as new kinds are heard. **Heard**: show only the stations heard in the last minute, 5 or 15 minutes, and so on up to 24 hours, or at any time. Each line in these menus says how many stations it would show, and the bar says how many of them are shown.
+- **Filters** (coming in the next version; until then the bar has **Type** and **Heard**): one key opens a window with every filter together.
+  - **How it was heard**: direct, or through a digipeater. For the stations heard direct, the **Signal**: any, S9 and up, or below -100 dBm (the weak ones at the edge of your range).
+  - **Heard**: in the last minute, and so on up to 24 hours, or at any time. **Distance from you**. **Voice frequency**: only the stations that name a repeater or frequency to talk on.
+  - **Packet type** (position, status, object, weather, message, third party, telemetry, ack, other) and **what the station is** (cars and mobiles, homes, people on foot, aircraft, boats, weather stations, digis and igates, other), as tick boxes, with **All** and **None**.
+  - Beside each choice, how many stations it would leave. The map changes as you tick, behind the window. **Done** keeps it, **Cancel** puts it back as it was, **Clear all** shows every station again. The key lights up and says how many filters are on, and the bar says how many stations are shown ("4 of 151"). When the station heard last is hidden, the Last heard plate says so.
+- **Direct or through a digipeater** (coming in the next version, with the next firmware). A station heard direct has signal bars after its callsign, one to five, and its card says **DIRECT** at the top, on the display's green, with its strongest reading. A station heard only through a digipeater has no bars, and its card says **DIGI** with the digipeater's reading and which digipeater it came through; a dashed line runs from the station to that digipeater and on to you. Zoomed out, stations heard through a digipeater show without their callsigns until you point at one, so that those near you stand out.
+
+![The Map filters window over the map: only stations heard direct, heard in the last 2 hours; 4 of 151 stations shown. The card of W0NWA-11 is open, marked DIRECT, with its signal bars, and its repeater: talk on 441.100 MHz FM, +5 MHz, tone 103.5 Hz](docs/screenshots/map-filters.png)
+
+*Above: the Filters window on a real evening, with a new antenna that hears 151 stations: only the 4 heard direct in the last two hours are left on the map. W0NWA-11's card says DIRECT, and names the repeater it is on, ready for Tune radio. On the radio's display, SIMPLEX and NO TONE: the offset and tone of the APRS channel.*
+
 - A station not heard for 30 minutes turns grey. Your own station is always shown, in the colours of the radio's display.
 
 The map needs the internet: the map pictures come from [OpenStreetMap](https://www.openstreetmap.org/copyright) and [OpenTopoMap](https://opentopomap.org). The program keeps them on the PC, so places you have already looked at show without the internet too. The stations themselves come only from your radio, never from the internet.
@@ -84,7 +96,7 @@ APRS messages to and from other stations, set out like a phone's text messages.
 
 ![The Messages page: a conversation with another station](docs/screenshots/messages.png)
 
-- **New message**, then the station's callsign and the message. Under each message you sent it says whether it was **Delivered**.
+- **New message**, then the station's callsign and the message. Under each message you sent it says whether it was **Delivered**. Coming in the next version: more radios' answers are understood, among them the reply that acknowledges at the same time and an acknowledgement brought in by an igate, so fewer messages are sent again for nothing.
 - A message nobody answers is sent again a few times. **Stop trying** under it stops that.
 - When a message for you comes in, the program plays a sound and its button on the taskbar flashes. Both can be switched off on the Settings page.
 - **Search**: each word typed is looked for in the callsigns and the messages, in any order, and marked in yellow.
@@ -92,7 +104,7 @@ APRS messages to and from other stations, set out like a phone's text messages.
 
 ### Packets
 
-Every packet the radio heard, as it was heard: when, from whom, through which digipeater, what kind and what it said. It has a search box and **Save as CSV** too; the CSV file also has the frequency and channel each packet was heard on.
+Every packet the radio heard, as it was heard: when, from whom, through which digipeater, what kind and what it said. Coming in the next version, with the next firmware: the **Signal** each packet came in at (S6 -104 dBm). It has a search box and **Save as CSV** too; the CSV file also has the frequency and channel each packet was heard on.
 
 ![The Packets page](docs/screenshots/packets.png)
 
@@ -109,6 +121,7 @@ The radio's zones and channels, and the radio set by hand.
 - **Scan-skip**: tick a channel to leave it out of the radio's scan, so it is not heard or recorded while scanning.
 - **New** adds a zone, or a channel: FM, FMN or DMR, its name and zone, the frequency and offset, then the tones (FM) or the colour code, time slot and talk groups (DMR).
 - **Double-click a channel** to change it in the same window. Its power, squelch and other settings stay as they are.
+- Coming in the next version: a **Tone** column in the list; **New** starts from what the radio is on, offset, tones, colour code and time slot included, so a repeater set on the VFO is saved without typing it again; **Scan** in the window finds the channel's PL tone (as on the display); and the offset key knows GMRS repeaters (+5 MHz).
 
 **Talk groups on a DMR channel** (coming in the next version, with the next firmware; until then the window has a talk group box and a TG list choice):
 

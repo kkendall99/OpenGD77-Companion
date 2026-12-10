@@ -39,6 +39,9 @@ namespace OpenGD77Companion
         public bool Old;    // not heard for a while: drawn grey
         public bool Me;     // this station
         public string Frequency;   // the voice frequency it names, "145.310"; null for none
+        public bool Direct;        // heard straight from it (in the Heard filter's time): bars after its callsign
+        public int Bars;           // ... how many lit, 1 to 5; 0 when the radio did not say how strong
+        public string Via;         // the digipeater its last packet came through, when not Direct; null when not known
     }
 
     internal sealed class MapView : Control
@@ -565,8 +568,16 @@ namespace OpenGD77Companion
 
         private int LabelWidth(MapMark m)
         {
-            return TextWidth(m.Call) + ((m.Frequency != null) ? TextWidth(m.Frequency) - Theme.EdgeWidth : 0);
+            return TextWidth(m.Call) + ((m.Frequency != null) ? TextWidth(m.Frequency) - Theme.EdgeWidth : 0)
+                 + (m.Direct ? BarsWidth - Theme.EdgeWidth : 0);
         }
+
+        // The signal bars after a callsign heard direct: five, rising, as on a meter.
+        private static int BarsWidth { get { return Theme.S(28); } }
+
+        // Below this zoom only the stations heard direct have their callsign;
+        // one heard through a digipeater has it when pointed at, picked or just heard.
+        private const int AllNamesZoom = 10;
 
         private void DrawMarks(Graphics g)
         {
@@ -592,6 +603,11 @@ namespace OpenGD77Companion
             var taken = new List<Rectangle>();
             foreach (Placed p in order)
             {
+                MapMark m = p.Mark;
+                if (!m.Me && !m.Direct && zoom < AllNamesZoom && m.Call != selected && m.Call != pointed && !Same(m.Call, latest) && !Same(m.Call, latestTo))
+                {
+                    continue;   // the map is not buried in the names of stations far off
+                }
                 var label = new Rectangle((int)(p.Chip.Right + Theme.S(3)), (int)(p.At.Y - labelHigh / 2f), LabelWidth(p.Mark), labelHigh);
                 if (!taken.Exists(t => t.IntersectsWith(label)))
                 {
@@ -600,6 +616,7 @@ namespace OpenGD77Companion
                 }
             }
             DrawLink(g, chip);
+            DrawPath(g, chip);
             foreach (Placed p in placed)
             {
                 DrawMark(g, p);
@@ -655,6 +672,49 @@ namespace OpenGD77Companion
             }
         }
 
+        // The way the open card's station reached this one, when it came through
+        // a digipeater the map knows: a dashed line from it to the digipeater,
+        // and on to this station, under the stations.
+        private void DrawPath(Graphics g, float chip)
+        {
+            MapMark from = FindMark(selected);
+            MapMark digi = (from != null && !from.Direct) ? FindMark(from.Via) : null;
+            if (digi == null || digi == from)
+            {
+                return;
+            }
+            MapMark me = marks.Find(k => k.Me);
+            var points = new List<PointF> { ScreenOf(from.Latitude, from.Longitude), ScreenOf(digi.Latitude, digi.Longitude) };
+            if (me != null)
+            {
+                points.Add(ScreenOf(me.Latitude, me.Longitude));
+            }
+            Theme.Smooth(g);
+            float off = chip / 2 + Theme.S(5);
+            using (var casing = new Pen(Color.FromArgb(170, Color.White), Theme.S(4.5f)))
+            using (var pen = new Pen(Theme.BlueInk, Theme.S(2f)))
+            using (var head = new AdjustableArrowCap(3.5f, 4f, true))
+            {
+                pen.DashStyle = DashStyle.Dash;
+                pen.CustomEndCap = head;
+                for (int i = 0; i + 1 < points.Count; i++)
+                {
+                    PointF a = points[i], b = points[i + 1];
+                    float dx = b.X - a.X, dy = b.Y - a.Y;
+                    float length = (float)Math.Sqrt(dx * dx + dy * dy);
+                    if (length < off * 2 + Theme.S(8) || Math.Abs(a.X) > 1e6f || Math.Abs(a.Y) > 1e6f || Math.Abs(b.X) > 1e6f || Math.Abs(b.Y) > 1e6f)
+                    {
+                        continue;
+                    }
+                    float ux = dx / length, uy = dy / length;
+                    var p1 = new PointF(a.X + ux * off, a.Y + uy * off);
+                    var p2 = new PointF(b.X - ux * off, b.Y - uy * off);
+                    g.DrawLine(casing, p1, p2);
+                    g.DrawLine(pen, p1, p2);
+                }
+            }
+        }
+
         // Rings spreading from the station just heard, over the others, for
         // the first few seconds: one every half second, each fading as it grows.
         private void DrawRings(Graphics g, float chip)
@@ -690,6 +750,10 @@ namespace OpenGD77Companion
         private long Rank(Placed p)
         {
             long r = p.Index;
+            if (p.Mark.Direct)
+            {
+                r += 1L << 19;   // labelled before those heard through a digipeater
+            }
             if (p.Mark.Me)
             {
                 r += 1L << 20;
@@ -796,15 +860,43 @@ namespace OpenGD77Companion
             {
                 // The frequency after the callsign, as the radio's display would show it.
                 int part = TextWidth(m.Frequency);
-                var tab = new Rectangle(p.Label.Right - part, p.Label.Y, part, p.Label.Height);
-                name = new Rectangle(p.Label.X, p.Label.Y, p.Label.Width - part + Theme.EdgeWidth, p.Label.Height);
+                var tab = new Rectangle(name.Right - part, name.Y, part, name.Height);
+                name = new Rectangle(name.X, name.Y, name.Width - part + Theme.EdgeWidth, name.Height);
                 Theme.FillRound(g, Theme.Lit, tab, Theme.Corner);
                 Theme.StrokeRound(g, Theme.LitDark, tab, Theme.Corner, Theme.EdgeWidth);
                 Theme.DrawCentre(g, m.Frequency, Theme.SmallBold, tab, Theme.LitDark);
             }
+            if (m.Direct && !m.Me)
+            {
+                // Heard straight from it: the signal, as bars on the display's green.
+                var tab = new Rectangle(name.Right - BarsWidth, name.Y, BarsWidth, name.Height);
+                name = new Rectangle(name.X, name.Y, name.Width - BarsWidth + Theme.EdgeWidth, name.Height);
+                Theme.FillRound(g, Theme.Lit, tab, Theme.Corner);
+                Theme.StrokeRound(g, Theme.LitDark, tab, Theme.Corner, Theme.EdgeWidth);
+                DrawBars(g, Rectangle.Inflate(tab, -Theme.S(6), -Theme.S(4)), m.Bars, Theme.LitDark, Theme.Mix(Theme.Lit, Theme.LitDark, 0.2f));
+            }
             Theme.FillRound(g, back, name, Theme.Corner);
             Theme.StrokeRound(g, edge, name, Theme.Corner, edgeWide);
             Theme.DrawCentre(g, m.Call, Theme.SmallBold, name, ink);
+        }
+
+        // Five bars rising left to right in the box, the first `lit` in `on`,
+        // the rest in `off`. Also the map card's.
+        internal static void DrawBars(Graphics g, Rectangle box, int lit, Color on, Color off)
+        {
+            const int count = 5;
+            float gap = Math.Max(1f, Theme.S(1.5f));
+            float wide = (box.Width - gap * (count - 1)) / count;
+            using (var litBrush = new SolidBrush(on))
+            using (var offBrush = new SolidBrush(off))
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    float high = box.Height * (0.36f + 0.16f * i);
+                    var bar = new RectangleF(box.X + i * (wide + gap), box.Bottom - high, wide, high);
+                    g.FillRectangle((i < lit) ? litBrush : offBrush, bar);
+                }
+            }
         }
 
         // A bar a round number of miles or feet long (km or m), bottom left.
@@ -1227,6 +1319,8 @@ namespace OpenGD77Companion
         private string heardOn = "";
         private string voice = "";
         private bool qrzShown;
+        private bool? direct;     // heard straight from it (true) or through a digipeater (false); null: not known
+        private int? dbm;         // the strength to show: the strongest direct, else the digipeater's
 
         public MapCard()
         {
@@ -1262,8 +1356,14 @@ namespace OpenGD77Companion
         // talkOn: the voice frequency it names, as VoiceChannel.Text says it;
         // "" for none, and then no Tune radio key. lookUp: a callsign qrz.com
         // can look up (not an object's name), for the QRZ key.
-        public void Fill(string station, Glyph glyph, Tone glyphTone, string what, string heardAgo, string far, double way, string said, string where, string talkOn, bool lookUp)
+        // heardDirect: true when a packet came straight from it, false when all
+        // came through a digipeater, null when not known; signal: the reading
+        // to show at the right of the strip, null for none.
+        public void Fill(string station, Glyph glyph, Tone glyphTone, string what, string heardAgo, string far, double way, string said, string where, string talkOn, bool lookUp,
+                         bool? heardDirect = null, int? signal = null)
         {
+            direct = heardDirect;
+            dbm = signal;
             voice = talkOn ?? "";
             TuneKey.Visible = voice.Length > 0;
             QrzKey.Visible = lookUp;
@@ -1307,7 +1407,7 @@ namespace OpenGD77Companion
             }
             if (heardOn.Length > 0)
             {
-                y += Theme.Small.Height + Theme.S(4);
+                y += HeardOnHigh + Theme.S(4);
             }
             if (voice.Length > 0)
             {
@@ -1333,6 +1433,12 @@ namespace OpenGD77Companion
             }
         }
 
+        // Where it was heard, and through which digipeater: two lines when it needs them.
+        private int HeardOnHigh
+        {
+            get { return Math.Min(Theme.Small.Height * 2, Theme.MeasureWrapped(heardOn, Theme.Small, Width - Pad * 2)) + Theme.S(2); }
+        }
+
         private int CommentHigh()
         {
             int most = Theme.Body.Height * CommentLines;
@@ -1345,13 +1451,38 @@ namespace OpenGD77Companion
             g.Clear(Theme.Surface);
             int edge = Theme.EdgeWidth;
 
-            // The strip that names it.
-            Theme.Fill(g, Theme.Legend, new Rectangle(0, 0, Width, HeadHigh));
-            Theme.Hairline(g, Theme.LineStrong, 0, HeadHigh - edge, Width);
+            // The strip that names it: on the display's green when it was heard
+            // straight from it. At its right, DIRECT or DIGI and the signal.
+            bool lit = direct == true;
+            Theme.Fill(g, lit ? Theme.Lit : Theme.Legend, new Rectangle(0, 0, Width, HeadHigh));
+            Theme.Hairline(g, lit ? Theme.LitEdge : Theme.LineStrong, 0, HeadHigh - edge, Width);
             float chip = Theme.S(26);
             Icons.DrawChip(g, picture, tone, new RectangleF(Pad, (HeadHigh - chip) / 2f, chip, chip));
             int textX = Pad + (int)chip + Theme.S(8);
-            Theme.Draw(g, call, Theme.BodyBold, new Rectangle(textX, 0, CloseKey.Left - textX - Theme.S(4), HeadHigh), Theme.Text);
+            int right = CloseKey.Left - Theme.S(8);
+            if (direct.HasValue)
+            {
+                string reading = dbm.HasValue ? RadioMeter.SignalText(dbm.Value) : "";
+                if (reading.Length > 0)
+                {
+                    int wide = Theme.Measure(reading, Theme.Small).Width;
+                    Theme.Draw(g, reading, Theme.Small, new Rectangle(right - wide, 0, wide + Theme.S(2), HeadHigh), lit ? Theme.LitDark : Theme.TextSoft);
+                    right -= wide + Theme.S(6);
+                }
+                string word = lit ? "Direct" : "Digi";
+                int tagWide = Theme.TagWidth(word);
+                var tagAt = new Rectangle(right - tagWide, 0, tagWide, HeadHigh);
+                if (lit)
+                {
+                    Theme.Tag(g, word, tagAt, Tone.Lit);
+                }
+                else
+                {
+                    Theme.Tag(g, word, tagAt, Tone.Grey);
+                }
+                right -= tagWide + Theme.S(8);
+            }
+            Theme.Draw(g, call, Theme.BodyBold, new Rectangle(textX, 0, Math.Max(0, right - textX), HeadHigh), lit ? Theme.LitDark : Theme.Text);
 
             int y = HeadHigh + Theme.S(8);
             int lineHigh = Theme.Small.Height + Theme.S(4);
@@ -1380,8 +1511,10 @@ namespace OpenGD77Companion
             }
             if (heardOn.Length > 0)
             {
-                Theme.Draw(g, heardOn, Theme.Small, new Rectangle(Pad, y, Width - Pad * 2, Theme.Small.Height + Theme.S(2)), Theme.TextSoft);
-                y += Theme.Small.Height + Theme.S(4);
+                int high = HeardOnHigh;
+                Theme.Draw(g, heardOn, Theme.Small, new Rectangle(Pad, y, Width - Pad * 2, high), Theme.TextSoft,
+                           TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPadding);
+                y += high + Theme.S(4);
             }
             if (voice.Length > 0)
             {

@@ -35,6 +35,7 @@ namespace OpenGD77Companion.Preview
         public long Rx, Tx;
         public bool Fm = true, Aprs, RxOnly, Skip;
         public bool Narrow;        // 12.5 kHz: FMN on the radio's screen
+        public string TxTone = "0", RxTone = "0";   // as the link says them
     }
 
     internal sealed class PretendRadio : IPortSystem, IRadioPort
@@ -62,6 +63,9 @@ namespace OpenGD77Companion.Preview
         private string modeNow;                                 // FM, FMN or DMR set from the PC on the channel the radio is on; null: the channel's own
         private int squelch = 10;                               // of the channel the radio is on: 1 to 21
         private long vfoHz;                                     // the VFO's frequency while the radio is on it; 0: on a channel
+        private long vfoTx;                                     // where it transmits: vfoHz for simplex
+        private string vfoTxTone = "0", vfoRxTone = "0";
+        private bool toneScan;                                  // the VFO's scan for a tone: vfoRxTone the one tried
 
         public const int Floor = -119;                          // what its meter reads with nobody on the frequency
 
@@ -88,7 +92,7 @@ namespace OpenGD77Companion.Preview
             int n = 0;
             // The repeaters on 70 cm are 12.5 kHz wide, as most are; the rest 25.
             Func<string, double, double, PretendChannel> fm = (name, rx, offset) =>
-                new PretendChannel { Number = ++n, Name = name, Rx = (long)Math.Round(rx * 1e6), Tx = (long)Math.Round((rx + offset) * 1e6), Narrow = rx > 400 && offset != 0 };
+                new PretendChannel { Number = ++n, Name = name, Rx = (long)Math.Round(rx * 1e6), Tx = (long)Math.Round((rx + offset) * 1e6), Narrow = rx > 400 && offset != 0, TxTone = (offset != 0) ? "1000" : "0" };
             Func<string, double, double, PretendChannel> dmr = (name, rx, offset) =>
             {
                 PretendChannel c = fm(name, rx, offset);
@@ -111,6 +115,8 @@ namespace OpenGD77Companion.Preview
                 fm("Mount Ord 70cm N", 444.500, 5), fm("Pinal Peak", 448.475, -5), weather,
             };
             allFm[6].Skip = allFm[11].Skip = true; // Bank 1 2M and Signal Peak: left out of the scan
+            allFm[3].RxTone = "1000";               // Shaw Butte: tone squelch too
+            allFm[7].TxTone = "D023";               // Carefree: DCS
             var phoenixDmr = new List<PretendChannel> { dmr("AZ Statewide", 449.625, -5), dmr("Local 9", 449.625, -5), dmr("TAC 310", 445.300, -5) };
             var mesaDmr = new List<PretendChannel> { dmr("Mesa TG 3104", 440.725, 5), dmr("Mesa Local", 440.725, 5) };
             var gmrs = new List<PretendChannel> { fm("GMRS 15", 462.550, 0), fm("GMRS 20 Rpt", 462.675, 5) };
@@ -344,6 +350,10 @@ namespace OpenGD77Companion.Preview
                    ((LinkVersion >= 8 && !vfo) ? " num=" + (channelsOf[zone].IndexOf(c) + 1).ToString(CultureInfo.InvariantCulture) : "") +
                    ((LinkVersion >= 5 && mode != "DMR") ? " sq=" + squelch.ToString(CultureInfo.InvariantCulture) : "") +
                    ((LinkVersion >= 6) ? " au=" + (sound ? "1" : "0") : "") +
+                   ((LinkVersion >= 11 && (vfo ? vfoTx : c.Tx) != (vfo ? vfoHz : c.Rx)) ? " tx=" + (vfo ? vfoTx : c.Tx).ToString(CultureInfo.InvariantCulture) : "") +
+                   ((LinkVersion >= 11 && mode != "DMR" && (vfo ? vfoRxTone : c.RxTone) != "0") ? " rxtone=" + (vfo ? vfoRxTone : c.RxTone) : "") +
+                   ((LinkVersion >= 11 && mode != "DMR" && (vfo ? vfoTxTone : c.TxTone) != "0") ? " txtone=" + (vfo ? vfoTxTone : c.TxTone) : "") +
+                   ((LinkVersion >= 11 && vfo && toneScan) ? " tscan=1" : "") +
                    " lat=33.448400 lon=-112.074000 name=" + (vfo ? "VFO A" : c.Name);
         }
 
@@ -467,7 +477,7 @@ namespace OpenGD77Companion.Preview
                             " tx=" + c.Tx.ToString(CultureInfo.InvariantCulture) + " mode=" + Mode(c) +
                             " aprs=" + (c.Aprs ? "1" : "0") + " rxonly=" + (c.RxOnly ? "1" : "0") +
                             ((LinkVersion >= 8) ? " skip=" + (c.Skip ? "1" : "0") : "") +
-                            ((LinkVersion >= 10) ? ((Mode(c) == "DMR") ? ((LinkVersion >= 11) ? " cc=1 ts=2 tg=3104 list=1" : " cc=1 ts=2 tg=3100 list=0") : " rxtone=0 txtone=" + ((c.Tx != c.Rx) ? "1000" : "0")) : "") +
+                            ((LinkVersion >= 10) ? ((Mode(c) == "DMR") ? ((LinkVersion >= 11) ? " cc=1 ts=2 tg=3104 list=1" : " cc=1 ts=2 tg=3100 list=0") : " rxtone=" + c.RxTone + " txtone=" + c.TxTone) : "") +
                             " name=" + c.Name);
                     }
                 }
@@ -557,6 +567,19 @@ namespace OpenGD77Companion.Preview
                         int at = text.IndexOf(" mode=", StringComparison.Ordinal);
                         string mode = (at >= 0) ? text.Substring(at + 6).Split(' ')[0] : "FM";
                         vfoHz = hz;
+                        int tx = Field(text, "tx");
+                        vfoTx = (tx > 0) ? tx : hz;
+                        foreach (string part in text.Split(' '))
+                        {
+                            if (part.StartsWith("txtone=", StringComparison.Ordinal))
+                            {
+                                vfoTxTone = part.Substring(7);
+                            }
+                            else if (part.StartsWith("rxtone=", StringComparison.Ordinal))
+                            {
+                                vfoRxTone = part.Substring(7);
+                            }
+                        }
                         modeNow = mode;
                         scan = 0;
                         if (text.Contains(" sq="))
@@ -635,7 +658,22 @@ namespace OpenGD77Companion.Preview
             else if (text.StartsWith("SCAN ", StringComparison.Ordinal) && LinkVersion >= 4)
             {
                 string what = text.Substring(5);
-                if (what == "start")
+                if (what == "tone" && LinkVersion >= 11)
+                {
+                    // The VFO's tone scan, held on its third tone for the pictures.
+                    if (vfoHz == 0)
+                    {
+                        Say("SCAN no not VFO", 100);
+                    }
+                    else
+                    {
+                        toneScan = true;
+                        vfoRxTone = "719";
+                        Say("SCAN ok", 100);
+                        Say(Info(), 110);
+                    }
+                }
+                else if (what == "start")
                 {
                     if (MenuOpen)
                     {
@@ -660,6 +698,12 @@ namespace OpenGD77Companion.Preview
                 else if (what == "stop")
                 {
                     scan = 0;
+                    if (toneScan)
+                    {
+                        toneScan = false;
+                        vfoRxTone = "0";
+                        Say(Info(), 110);
+                    }
                     Say("SCAN ok", 100);
                     SayLights(110);
                 }
@@ -728,7 +772,8 @@ namespace OpenGD77Companion.Preview
             return new Ax25Frame(Ax25Address.Parse(to), Ax25Address.Parse(from), hops, Encoding.UTF8.GetBytes(info));
         }
 
-        public void Hear(Ax25Frame frame)
+        // dbm: the strength it comes in at; left out, one at random.
+        public void Hear(Ax25Frame frame, int? dbm = null)
         {
             lock (gate)
             {
@@ -742,7 +787,7 @@ namespace OpenGD77Companion.Preview
                 // The squelch opened for it: the green light and the meter up
                 // for the three quarters of a second a packet lasts, the
                 // packet decoded at its end.
-                int strength = -98 + hiss.Next(34);
+                int strength = dbm ?? (-98 + hiss.Next(34));
                 squelchOpen = true;
                 signal = strength;
                 SayLights(0);
@@ -750,7 +795,10 @@ namespace OpenGD77Companion.Preview
                 SayLights(250);
                 signal = strength - 1;
                 SayLights(500);
-                later.Add(new KeyValuePair<long, byte[]>(watch.ElapsedMilliseconds + 700, Kiss.Encode(Kiss.CommandData, frame.Encode())));
+                // Its strength first, in the same write, as the firmware of 9 December 2026 sends it.
+                var both = new List<byte>(Kiss.Encode(Kiss.CommandCompanion, Encoding.ASCII.GetBytes("SIG s=" + (strength + 2).ToString(CultureInfo.InvariantCulture))));
+                both.AddRange(Kiss.Encode(Kiss.CommandData, frame.Encode()));
+                later.Add(new KeyValuePair<long, byte[]>(watch.ElapsedMilliseconds + 700, both.ToArray()));
                 squelchOpen = false;
                 signal = Floor;
                 SayLights(760);

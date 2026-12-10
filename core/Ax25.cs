@@ -24,6 +24,25 @@ namespace OpenGD77Companion.Core
         public int Ssid { get; }
         public bool Repeated { get; } // the has-been-repeated bit of a digipeater address
 
+        // A path's alias rather than a station: WIDE2, RELAY, TRACE, TEMP1, GATE,
+        // ECHO. Not a name without a figure: a digipeater may go by one (SHAWBT).
+        public bool IsAlias
+        {
+            get
+            {
+                string c = Call ?? "";
+                foreach (string alias in new[] { "WIDE", "TRACE", "TEMP", "RELAY", "GATE", "ECHO" })
+                {
+                    if (c.StartsWith(alias, StringComparison.Ordinal) &&
+                        (c.Length == alias.Length || (c.Length == alias.Length + 1 && char.IsDigit(c[alias.Length]))))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+
         public override string ToString()
         {
             return (Ssid == 0) ? Call : (Call + "-" + Ssid.ToString(CultureInfo.InvariantCulture));
@@ -130,20 +149,31 @@ namespace OpenGD77Companion.Core
         public string InfoText { get { return Encoding.UTF8.GetString(Info); } }
 
         // The last digipeater that has repeated it: the station actually heard. Null
-        // when it was heard straight from the sender.
+        // when it was heard straight from the sender. A digipeater that puts its
+        // callsign in the path marks it, and on the last hop the used-up alias
+        // after it as well ("W7MOT-3*,WIDE2*"): the callsign is the one heard.
+        // A digipeater that does not leaves only the alias, which is returned.
         public Ax25Address HeardVia
         {
             get
             {
-                Ax25Address via = null;
-                foreach (Ax25Address a in Path)
+                int last = -1;
+                for (int i = 0; i < Path.Count; i++)
                 {
-                    if (a.Repeated)
+                    if (Path[i].Repeated)
                     {
-                        via = a;
+                        last = i;
                     }
                 }
-                return via;
+                if (last < 0)
+                {
+                    return null;
+                }
+                if (last > 0 && Path[last].IsAlias && Path[last - 1].Repeated && !Path[last - 1].IsAlias)
+                {
+                    return Path[last - 1];
+                }
+                return Path[last];
             }
         }
 

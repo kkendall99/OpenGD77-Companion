@@ -99,7 +99,7 @@ namespace OpenGD77Companion
             ForeColor = Theme.Text;
             Icon = Program.WindowIcon() ?? Icon;
             Rectangle screen = Screen.PrimaryScreen.WorkingArea;
-            ClientSize = new Size(Math.Min(S(1180), screen.Width - S(40)), Math.Min(S(760), screen.Height - S(80)));
+            ClientSize = new Size(Math.Min(S(1300), screen.Width - S(40)), Math.Min(S(760), screen.Height - S(80)));
             // Never larger than the screen: a small screen set to large text.
             MinimumSize = new Size(Math.Min(S(780), screen.Width), Math.Min(S(540), screen.Height));
             StartPosition = FormStartPosition.CenterScreen;
@@ -126,6 +126,8 @@ namespace OpenGD77Companion
             header.SlotAsked += OnSlotAsked;
             header.ColourCodeAsked += OnColourCodeAsked;
             header.FigureAsked += OnFigureAsked;
+            header.OffsetAsked += OnOffsetAsked;
+            header.ToneAsked += OnToneAsked;
             header.KeyboardLeaving += GiveKeyboardBack;
             WireTalk();
 
@@ -440,6 +442,7 @@ namespace OpenGD77Companion
             ShowTalk(s, connected);
             ShowPictures(s, connected);
             SettleFigures(s, connected);
+            FollowToneScan(connected ? s.Radio : null);
 
             // Scan pressed while a packet of ours still waits for a clear
             // channel: the radio is asked when the packet has gone, which can
@@ -588,6 +591,11 @@ namespace OpenGD77Companion
 
         private void OnScanFinished(string what, string result)
         {
+            if (what == Connection.ScanTone)
+            {
+                OnToneScanFinished(result);
+                return;
+            }
             bool start = what == Connection.ScanStart;
             if (start)
             {

@@ -2,7 +2,26 @@
 
 Every version needs the TYT MD-9600 to run the [KD7YCX Edition firmware](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX) with the USB link, version 1.2 or later. Where a version of the program uses something newer in the link, an older firmware still works with it, without that part, and the program says what is missing.
 
-## Not yet released: SSTV pictures, talk groups
+## Not yet released: SSTV pictures, talk groups, signal strength
+
+**Signal strength and direct or through a digipeater** (KD7YCX Edition firmware of 9 December 2026 or later for the strength; whether a packet came direct is read from its path, so that part works on every packet already kept):
+
+- Every packet keeps the strength it came in at (the radio's meter while it was on the air), in `heard.log` too. The Packets page has a **Signal** column (S6 -104 dBm), and the CSV file a Signal (dBm) column. For a packet that came through a digipeater, it is the digipeater's signal.
+- The map's station card says at the top right **DIRECT** with the strongest direct reading, its strip on the radio display's green, or **DIGI** with the digipeater's reading; the line under it says which digipeater ("via W7MOT-3").
+- On the map, a station heard direct has signal bars after its callsign, one to five; one heard through a digipeater has none. A station counts as direct when any of its packets in the Heard filter's time came direct.
+- A **Filters** key on the map bar in place of the Type, Heard and Signal choices. It opens one window with every filter together: heard direct (with the signal: any, S9 and up, below -100 dBm) or through a digipeater; how long ago; how far from you; only stations that name a voice frequency; the packet types and the kinds of station (cars, homes, weather stations, digis and igates...) as tick boxes, several at once. Each choice shows how many stations it would leave; the map follows as you tick; Done keeps it, Cancel puts it back. The key lights up and says how many filters are on.
+- Zoomed out (below a city's size), stations heard through a digipeater show without their callsign until pointed at, picked or just heard; those heard direct keep it, and are labelled first.
+- With a station's card open, a dashed line from it to the digipeater it came through and on to this station, when the digipeater is on the map.
+- The digipeater heard is the callsign before a used-up alias (W7MOT-3 in "W7MOT-3*,WIDE2*"); it was shown as WIDE2. This also changes the Through column and the Heard page.
+- On a narrow window the map bar's Center on me and All stations show as pictures alone, then Center on new goes, so that Filters fits.
+
+**Offset and PL tone** (KD7YCX Edition firmware of 9 December 2026 or later):
+
+- The radio's display shows the offset and the tone, between the frequency and the signal reading: OFFSET -0.600 over PL 100.0, or SIMPLEX and NO TONE. The Channel page's list has a **Tone** column. The window opens wider so that they fit.
+- **Click either line to set them**, on the VFO or on a channel: two boxes, the offset (in MHz or kHz, any value, + or -; empty for simplex; the transmit frequency shows as you type) and the tone (PL or DCS; empty for none; 103 is taken as 103.5), a tone squelch tick box, and **Set**. On a stored channel Set saves the channel in the radio.
+- **Scan** finds a repeater's PL tone: the radio tries each tone in turn, only while a signal breaks the squelch, and stops on the one the signal sends. That tone becomes the one sent and waited for; on a stored channel it is saved into the channel at once. The display shows SCAN PL 71.9 while it runs; SCAN on the display stops it. Also in the New and Edit window, for the channel the radio is on.
+- The New and Edit window's offset key knows GMRS repeaters: +5 MHz on 462.550 to 462.725 MHz. It did nothing there.
+- The Audio tab no longer shows how many recordings there are; it says REC while recording.
 
 **Talk groups** for a DMR channel, in the New and Edit window (KD7YCX Edition firmware with link version 11, after v1.5; older firmware keeps the talk group box and the TG list choice): a list of the channel's talk groups, each with its name: click the one the channel transmits on (the radio starts on it whenever it comes to the channel; Left and Right switch to the others). Type a number and a name and press Add (the name fills in by itself for a talk group the radio or the built-in list of common Brandmeister groups knows); the pencil (or a double click) changes a row's number or name in place, and a new name is written to the radio's contact for that talk group, so it shows on every channel that has it; the cross takes one out; **Copy a TG list** starts from one of the radio's lists. Saving looks after the radio's TG lists: the channel's own list is written again, a list with just those talk groups is used, or a new one is made named after the channel; a list that other channels use too asks whether to change it for all of them or only this channel. One talk group alone needs no list. Contacts for new talk groups are made by the radio.
 
@@ -12,6 +31,9 @@ Every version needs the TYT MD-9600 to run the [KD7YCX Edition firmware](https:/
 - **Send a picture**: choose one, and it is cut to the mode's shape, the station's callsign put in its corner (the Callsign tick box), and sent with the PTT at once. Robot 36 (37 seconds) unless another mode is chosen. Stop ends it.
 - Connected packet heard on the channel (Winlink, a BBS) is no longer taken for APRS.
 - **Download a recording as MP3**: a **Download as** choice (WAV or MP3) on the Audio page's bar, after Shortest, sets what the Download keys save (an MP3 is about half the size); it is remembered, and the Save window's "Save as type" can still change it. The MP3 is made by Windows' own encoder; Windows N needs its Media Feature Pack for it.
+- **New starts from what the radio is on**: the offset, the tones, the colour code and the time slot are filled in as well as the frequency, so a VFO set for a repeater is saved without typing them again.
+- A station's tone is read in more of the ways people write it, and taken as the radio's nearest: T104 or "PL 104" (rounded) is 103.5 Hz, T72 is 71.9, and "Tone: 100", PL=100.0, 123.0Hz, a bare 162.2 after the frequency and "DCS 023" are read.
+- **Messages acknowledged in more of the ways radios answer**: a reply that ends with a carriage return or a line feed (as one station's radio does) was shown with its number, "good{44", and never acknowledged, so that station went on sending it; an acknowledgement given in passing in a reply ("{44}A01") now marks ours delivered; and so does one an igate brings from the internet onto the air. A message number written back in small letters still counts.
 
 ## 1.13, 8 December 2026: channels made on the PC, repeaters from the map, beacons
 

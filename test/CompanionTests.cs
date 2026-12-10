@@ -603,6 +603,33 @@ namespace OpenGD77Companion.Tests
             r.Pass(300000);
             Equal(2, r.Sent.Count, "nothing more once delivered");
 
+            // 9 December: the answer came in forms not read before.
+            {
+                var a = new MessengerRig();
+                a.M.Me = Ax25Address.Parse("KD7YCX");
+                ChatMessage first = a.M.Send("KJ7JC-9", "Radio test", out problem);
+                a.Radio("ok");
+                a.Hear("KJ7JC-9", ":KD7YCX   :good{44}A01");
+                Equal(MessageState.Delivered, first.State, "a reply in the {id}ackid form delivers ours");
+                Check(a.Arrived.Count == 1 && a.Arrived[0].Text == "good" && a.Arrived[0].Id == "44", "and is shown, without its id");
+                Equal(":KJ7JC-9  :ack44", a.Sent[a.Sent.Count - 1].Key.InfoText, "and acknowledged");
+
+                ChatMessage second = a.M.Send("KJ7JC-9", "Thank you", out problem);
+                a.Radio("ok");
+                a.Hear("KJ7JC-9", ":KD7YCX   :fine{45\r");
+                Check(a.Arrived.Count == 2 && a.Arrived[1].Text == "fine" && a.Arrived[1].Id == "45", "a reply ending in a carriage return is shown without its id");
+                Equal(":KJ7JC-9  :ack45", a.Sent[a.Sent.Count - 1].Key.InfoText, "and acknowledged by its id");
+                a.Hear("K7GATE-10", "}KJ7JC-9>APDR16,TCPIP,K7GATE-10*::KD7YCX   :ackA02");
+                Equal(MessageState.Delivered, second.State, "an acknowledgement an igate brought from the internet delivers ours");
+
+                ChatMessage third = a.M.Send("KJ7JC-9", "73", out problem);
+                a.Radio("ok");
+                a.Hear("KJ7JC-9", ":KD7YCX   :acka03");
+                Equal(MessageState.Delivered, third.State, "an acknowledgement with the id in small letters");
+                a.Hear("K7GATE-10", "}KD7YCX>APOG77,TCPIP,K7GATE-10*::KJ7JC-9  :hello{A09");
+                Equal(2, a.Arrived.Count, "our own message brought back by an igate is not a message to us");
+            }
+
             // No answer at all: five times, then given up.
             ChatMessage lost = r.M.Send("N0CALL", "anyone?", out problem);
             Equal("A02", lost.Id, "the next identifier");

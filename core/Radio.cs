@@ -149,6 +149,10 @@ namespace OpenGD77Companion.Core
         public int Slot { get; private set; }          // the DMR time slot, 1 or 2; 0 on FM and when the radio does not say
         public int ColourCode { get; private set; } = -1; // the DMR colour code, 0 to 15; -1 on FM and when the radio does not say
         public string ChannelName { get; private set; } = "";
+        public long TxHz { get; private set; }         // the frequency it transmits on when not FrequencyHz (a repeater's offset); 0 when it is, or the radio does not say
+        public string RxTone { get; private set; } = "0"; // on FM, the tones as the link says them ("0" none, "1000", "D023I"); "0" when the radio does not say
+        public string TxTone { get; private set; } = "0";
+        public bool ToneScanning { get; private set; } // the VFO is scanning for a tone: RxTone is the one it is trying (tscan=1)
         public int Squelch { get; private set; }       // 1 (open) to 21 (100%) on FM; 0 on DMR and when the radio does not say
         public int Sound { get; private set; } = -1;   // 1 while the radio sends what it plays to the PC, 0 while it does not; -1 when it does not say
         public bool HasLocation { get; private set; }
@@ -199,6 +203,11 @@ namespace OpenGD77Companion.Core
         // (TGLISTSET): a channel's talk groups set in the New window.
         public bool KnowsTalkGroups { get { return Version >= 11; } }
 
+        // Firmware whose INFO says the frequency it transmits on and the
+        // tones (tx=, txtone=, rxtone=), on a channel and on the VFO: the
+        // Channel page's Offset and Tone, which set the VFO's.
+        public bool KnowsVfoSettings { get { return Version >= 11; } }
+
         public bool SendsSound { get { return Sound == 1; } }
 
         public bool HasSquelch { get { return Squelch > 0; } }
@@ -211,6 +220,16 @@ namespace OpenGD77Companion.Core
         }
 
         public bool IsFm { get { return Mode == "FM"; } }
+
+        // "+0.600", "-5.000", or "" for simplex, as the channel list says it.
+        public string OffsetText { get { return RadioChannel.Offset(FrequencyHz, TxHz); } }
+
+        // How far the frequency it transmits on is from the one it listens
+        // on, in Hz: -600000 for a repeater on 2 m below; 0 for simplex.
+        public long ShiftHz { get { return (TxHz == 0) ? 0 : TxHz - FrequencyHz; } }
+
+        // "PL 100.0", "DCS 023  RX DCS 023", or "" when it has no tone.
+        public string ToneText { get { return RadioChannel.ToneWords(TxTone, RxTone); } }
 
         // The mode as the radio's own screen names it: FM for a channel 25 kHz
         // wide, FMN for one of 12.5, DMR. Firmware that does not say the
@@ -254,6 +273,10 @@ namespace OpenGD77Companion.Core
             s.Good = Number(fields, "good");
             s.Lost = Number(fields, "lost");
             s.ChannelName = name ?? "";
+            s.TxHz = Number(fields, "tx");
+            s.RxTone = fields.ContainsKey("rxtone") ? Field(fields, "rxtone") : "0";
+            s.TxTone = fields.ContainsKey("txtone") ? Field(fields, "txtone") : "0";
+            s.ToneScanning = Field(fields, "tscan") == "1";
             long squelch = Number(fields, "sq");
             s.Squelch = (squelch >= RadioSettings.SquelchMin && squelch <= RadioSettings.SquelchMax) ? (int)squelch : 0;
             long slot = Number(fields, "ts");
@@ -392,6 +415,23 @@ namespace OpenGD77Companion.Core
         {
             int over = OverS9(dbm);
             return "S" + SUnits(dbm).ToString(CultureInfo.InvariantCulture) + ((over > 0) ? "+" + over.ToString(CultureInfo.InvariantCulture) : "");
+        }
+
+        // A packet heard weaker than this is weak, for the Maps page's Signal filter.
+        public const int WeakDbm = -100;
+
+        // "S6 -104 dBm": a packet's strength, as the map and the Packets page say it.
+        public static string SignalText(int dbm)
+        {
+            return SText(dbm) + " " + dbm.ToString(CultureInfo.InvariantCulture) + " dBm";
+        }
+
+        // The bars beside a station heard direct, 1 to 5: S9 and up 5, S7 and
+        // S8 4, S5 and S6 3, S3 and S4 2, below S3 1.
+        public static int Bars(int dbm)
+        {
+            int s = SUnits(dbm);
+            return (dbm >= S9Dbm) ? 5 : (s >= 7) ? 4 : (s >= 5) ? 3 : (s >= 3) ? 2 : 1;
         }
 
         public bool HasPower { get { return PowerMilliwatts > 0; } }
@@ -540,6 +580,109 @@ namespace OpenGD77Companion.Core
         {
             return (hz >= 127000000 && hz <= 178000000) || (hz >= 380000000 && hz <= 564000000);
         }
+
+        // A repeater's offset as people type it, in MHz unless they say kHz:
+        // "+5", "-0.6", "-0.600", "+600k", "600 kHz"; empty, "0" or "simplex"
+        // for none. A figure of 100 or more without its unit is kHz (no
+        // repeater is 100 MHz off). With no sign, the way the US band plan
+        // shifts a repeater on rxHz, up where it says none. False for
+        // anything else.
+        public static bool TryParseShift(string typed, long rxHz, out long shiftHz)
+        {
+            shiftHz = 0;
+            string t = (typed ?? "").Trim().Replace(',', '.').Replace('\u2212', '-');
+            if (t.Length == 0 || t == "0" || t.Equals("simplex", StringComparison.OrdinalIgnoreCase) ||
+                t.Equals("none", StringComparison.OrdinalIgnoreCase) || t.Equals("off", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            int sign = 0;
+            if (t[0] == '+' || t[0] == '-')
+            {
+                sign = (t[0] == '+') ? 1 : -1;
+                t = t.Substring(1).TrimStart();
+            }
+            bool khz = false, mhz = false;
+            string lower = t.ToLowerInvariant();
+            foreach (string unit in new[] { "khz", "k" })
+            {
+                if (!khz && !mhz && lower.EndsWith(unit, StringComparison.Ordinal))
+                {
+                    khz = true;
+                    t = t.Substring(0, t.Length - unit.Length).TrimEnd();
+                }
+            }
+            foreach (string unit in new[] { "mhz", "m" })
+            {
+                if (!khz && !mhz && lower.EndsWith(unit, StringComparison.Ordinal))
+                {
+                    mhz = true;
+                    t = t.Substring(0, t.Length - unit.Length).TrimEnd();
+                }
+            }
+            decimal value;
+            if (t.Length == 0 || !decimal.TryParse(t, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value))
+            {
+                return false;
+            }
+            if (!mhz && (khz || value >= 100))
+            {
+                value /= 1000;
+            }
+            long hz = (long)Math.Round(value * 1000000m);
+            if (hz == 0)
+            {
+                return true;
+            }
+            if (hz > 100000000)
+            {
+                return false;
+            }
+            if (sign == 0)
+            {
+                sign = (VoiceChannel.StandardShift(rxHz) < 0) ? -1 : 1;
+            }
+            shiftHz = sign * hz;
+            return true;
+        }
+
+        // A repeater's usual shift on a band: 600 kHz on 2 m, 5 MHz on 70 cm
+        // and on GMRS.
+        public static long ShiftSize(long hz)
+        {
+            return (hz < 300000000) ? 600000 : 5000000;
+        }
+
+        // The VFO's shift once it is tuned from fromHz to toHz: kept while
+        // the radio stays on the band, so that a repeater's offset goes with
+        // the frequency as it is stepped; simplex on another band, and where
+        // the shift would put the transmitter outside the amateur band the
+        // frequency is in (446.000 with +5.000 would transmit on 451.000).
+        public static long KeptShift(long fromHz, long shiftHz, long toHz)
+        {
+            if (shiftHz == 0 || (fromHz < 300000000) != (toHz < 300000000))
+            {
+                return 0;
+            }
+            long tx = toHz + shiftHz;
+            if (!CanTune(tx))
+            {
+                return 0;
+            }
+            foreach (long[] band in HamBands)
+            {
+                bool rxIn = toHz >= band[0] && toHz <= band[1];
+                bool txIn = tx >= band[0] && tx <= band[1];
+                if (rxIn != txIn)
+                {
+                    return 0;
+                }
+            }
+            return shiftHz;
+        }
+
+        // 2 m and 70 cm as the US has them.
+        private static readonly long[][] HamBands = { new long[] { 144000000, 148000000 }, new long[] { 420000000, 450000000 } };
 
         // "449.545", "446.00625": MHz, as it would be typed.
         public static string FrequencyText(long hz)
@@ -762,17 +905,47 @@ namespace OpenGD77Companion.Core
         }
 
         // "+0.600", "-5.000", or "" for simplex: what a repeater's offset is called on the radio.
-        public string OffsetText
+        public string OffsetText { get { return Offset(RxHz, TxHz); } }
+
+        public static string Offset(long rxHz, long txHz)
         {
-            get
+            if (txHz == rxHz || txHz == 0)
             {
-                if (TxHz == RxHz || TxHz == 0)
-                {
-                    return "";
-                }
-                double mhz = (TxHz - RxHz) / 1000000.0;
-                return ((mhz > 0) ? "+" : "") + mhz.ToString("0.000", CultureInfo.InvariantCulture);
+                return "";
             }
+            double mhz = (txHz - rxHz) / 1000000.0;
+            return ((mhz > 0) ? "+" : "") + mhz.ToString("0.000", CultureInfo.InvariantCulture);
+        }
+
+        // An FM channel's tones as the display and the list give them: the
+        // one sent with the voice to open a repeater, "PL 100.0" or "DCS 023",
+        // then the one this radio waits for before it opens, after RX: "PL
+        // 100.0  RX 88.5"; "PL 100.0 both" when the two are the same. "" for
+        // none.
+        public string ToneText { get { return IsFm ? ToneWords(TxTone, RxTone) : ""; } }
+
+        public static string ToneWords(string txTone, string rxTone)
+        {
+            string tx = OneTone(txTone), rx = OneTone(rxTone);
+            if (tx.Length > 0 && tx == rx)
+            {
+                return tx + " both";
+            }
+            if (rx.Length > 0)
+            {
+                rx = "RX " + (rx.StartsWith("PL ", StringComparison.Ordinal) ? rx.Substring(3) : rx);
+            }
+            return (tx.Length > 0 && rx.Length > 0) ? tx + "  " + rx : tx + rx;
+        }
+
+        private static string OneTone(string tone)
+        {
+            string t = NewChannel.ToneText(tone);
+            if (t.Length == 0)
+            {
+                return "";
+            }
+            return t.StartsWith("D", StringComparison.Ordinal) ? "DCS " + t.Substring(1) : "PL " + t;
         }
 
         // The channel after (up) or before the one numbered number in a

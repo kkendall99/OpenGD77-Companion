@@ -265,6 +265,41 @@ namespace OpenGD77Companion
             }
         }
 
+        // What kind of station it is, for the Filters window (MapFilter.Looks):
+        // by the picture it has on the map, a message for this station or not.
+        public static string LookOf(HeardStation s)
+        {
+            Tone tone;
+            Glyph g = Picture(s.Position, s.LastDecoded != null && s.LastDecoded.Weather != null, out tone);
+            switch (g)
+            {
+                case Glyph.Car: return "Car";
+                case Glyph.Home: return "Home";
+                case Glyph.Person: return "Person";
+                case Glyph.Plane: return "Plane";
+                case Glyph.Boat: return "Boat";
+                case Glyph.Cloud: return "Weather";
+                case Glyph.Tower: return "Tower";
+                default: return "Other";
+            }
+        }
+
+        // The picture of a kind of station (MapFilter.Looks).
+        public static Glyph LookPicture(string look)
+        {
+            switch (look)
+            {
+                case "Car": return Glyph.Car;
+                case "Home": return Glyph.Home;
+                case "Person": return Glyph.Person;
+                case "Plane": return Glyph.Plane;
+                case "Boat": return Glyph.Boat;
+                case "Weather": return Glyph.Cloud;
+                case "Tower": return Glyph.Tower;
+                default: return Glyph.Pin;
+            }
+        }
+
         // The colour of the tag that names a kind of packet.
         public static Tone KindTone(string kind)
         {

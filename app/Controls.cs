@@ -36,6 +36,9 @@ namespace OpenGD77Companion
         public bool Chevron { get; set; }   // a small arrow at the right: it opens a list
         public bool Spread { get; set; }    // the words at the left, the arrow at the right edge: a choice
         public bool Compact { get; set; }   // a small key, for a strip over a list: less room around, a smaller picture
+        public bool Lit { get; set; }       // a light key that is on: drawn dark with its lamp lit, as a chosen Segmented key
+
+        private int LampRoom { get { return (Lit && Kind == ButtonKind.Secondary) ? Theme.S(10) : 0; } }
 
         private int PadX { get { return Compact ? Theme.S(8) : Theme.S(18); } }
         private int IconSide { get { return Compact ? Theme.S(14) : Theme.S(18); } }
@@ -53,7 +56,7 @@ namespace OpenGD77Companion
 
         public int WidthFor()
         {
-            int w = Theme.Measure(Text, Font).Width + PadX * 2;
+            int w = Theme.Measure(Text, Font).Width + PadX * 2 + LampRoom;
             if (Icon != Glyph.None)
             {
                 w += IconSide + Theme.S(Compact ? 6 : 8);
@@ -108,6 +111,11 @@ namespace OpenGD77Companion
                     Theme.Key(g, r, hover ? Theme.MainKeyTopHover : Theme.MainKeyTop, hover ? Theme.MainKeyBottomHover : Theme.MainKeyBottom, Theme.MainKeyEdge, 60);
                 }
             }
+            else if (Kind == ButtonKind.Secondary && Lit)
+            {
+                ink = Theme.OnInk;
+                Theme.Key(g, r, pressed ? Theme.OnKeyEdge : Theme.OnKeyTop, Theme.OnKeyBottom, Theme.OnKeyEdge, 0);
+            }
             else if (Kind == ButtonKind.Secondary)
             {
                 ink = Theme.Text;
@@ -148,12 +156,18 @@ namespace OpenGD77Companion
             int icon = (Icon != Glyph.None) ? IconSide : 0;
             int chevron = Chevron ? Theme.S(Compact ? 12 : 14) : 0;
             int gap = Theme.S(Compact ? 6 : 8);
-            int total = text.Width + ((icon > 0) ? icon + gap : 0) + ((chevron > 0) ? chevron + gap : 0);
+            int lamp = Enabled ? LampRoom : 0;
+            int total = lamp + text.Width + ((icon > 0) ? icon + gap : 0) + ((chevron > 0) ? chevron + gap : 0);
             int edge = Theme.S(Compact ? 10 : 12);
             int room = Width - (Spread ? edge * 2 + Theme.S(8) : Compact ? PadX * 2 : Theme.S(10) * 2);
             int textWidth = text.Width - Math.Max(0, total - room);
             total = Math.Min(total, room);
             int x = Spread ? edge : (Width - total) / 2;
+            if (lamp > 0)
+            {
+                Theme.Lamp(g, x + Theme.S(3f), Height / 2f + drop, Theme.S(3f), true);
+                x += lamp;
+            }
             if (icon > 0)
             {
                 Icons.Draw(g, Icon, new RectangleF(x, (Height - icon) / 2f + drop, icon, icon), ink, 2f);
@@ -351,9 +365,14 @@ namespace OpenGD77Companion
 
         private static int BoxRoom { get { return Theme.S(22); } }
 
+        // A small picture before the words (what a kind of station looks like on the map); None for none.
+        public Glyph Icon { get; set; }
+
+        private int IconRoom { get { return (Icon != Glyph.None) ? Theme.S(16 + 5) : 0; } }
+
         public void FitWidth()
         {
-            Width = BoxRoom + Theme.S(6) + Theme.Measure(Text, Font).Width + Theme.S(2);
+            Width = BoxRoom + Theme.S(6) + IconRoom + Theme.Measure(Text, Font).Width + Theme.S(2);
         }
 
         private void Flip()
@@ -404,6 +423,12 @@ namespace OpenGD77Companion
                 g.SmoothingMode = before;
             }
             int x = BoxRoom + Theme.S(6);
+            if (Icon != Glyph.None)
+            {
+                int side = Theme.S(16);
+                Icons.Draw(g, Icon, new RectangleF(x, (Height - side) / 2f, side, side), Enabled ? Theme.TextSoft : Theme.Disabled, 2f);
+                x += IconRoom;
+            }
             Theme.Draw(g, Text, Font, new Rectangle(x, 0, Math.Max(0, Width - x), Height), Enabled ? Theme.Text : Theme.Disabled);
         }
     }

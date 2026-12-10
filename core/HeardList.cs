@@ -48,32 +48,39 @@ namespace OpenGD77Companion.Core
     }
 
     // Where the radio was when a packet came in: its frequency, and the
-    // channel as its screen names it. Packets kept before version 1.12 do not
-    // have it, and neither do any heard while not connected.
+    // channel as its screen names it; and how strongly it heard it. Packets
+    // kept before version 1.12 do not have the first, those before 1.14 the
+    // second, and neither do any heard while not connected.
     public sealed class HeardOn
     {
         public static readonly HeardOn Unknown = new HeardOn(0, 0, "");
 
-        public HeardOn(long frequencyHz, int number, string channel)
+        public HeardOn(long frequencyHz, int number, string channel, int? dbm = null)
         {
             FrequencyHz = Math.Max(0, frequencyHz);
             Number = (number > 0 && number <= 1024) ? number : 0;
             Channel = (channel ?? "").Trim();
+            Dbm = (dbm.HasValue && dbm.Value >= -200 && dbm.Value <= 50) ? dbm : null;
         }
 
         public long FrequencyHz { get; }
         public int Number { get; }        // as the radio's screen gives it (Ch:); 0 on the VFO, or when the radio does not say
         public string Channel { get; }    // the channel's name, or VFO A / VFO B; "" when the radio does not say
 
+        // The radio's meter while the packet was on the air, its strongest
+        // reading (SIG, from the firmware of 9 December 2026). For a packet
+        // that came through a digipeater, the digipeater's signal. Null: not known.
+        public int? Dbm { get; }
+
         public bool Known { get { return FrequencyHz > 0; } }
 
-        public static HeardOn From(RadioStatus radio)
+        public static HeardOn From(RadioStatus radio, int? dbm = null)
         {
             if (radio == null || radio.FrequencyHz <= 0)
             {
-                return Unknown;
+                return dbm.HasValue ? new HeardOn(0, 0, "", dbm) : Unknown;
             }
-            return new HeardOn(radio.FrequencyHz, radio.IsVfo ? 0 : radio.ChannelShown, radio.ChannelName);
+            return new HeardOn(radio.FrequencyHz, radio.IsVfo ? 0 : radio.ChannelShown, radio.ChannelName, dbm);
         }
 
         // "144.390 MHz"
@@ -147,6 +154,9 @@ namespace OpenGD77Companion.Core
         public HeardOn On { get; }        // where the radio was; never null, HeardOn.Unknown when not known
         public string From { get { return Frame.Source.ToString(); } }
 
+        // Heard straight from the station that sent it, no digipeater between.
+        public bool Direct { get { return Frame.HeardVia == null; } }
+
         // The path as APRS programs print it: WIDE1-1,W7MOT-3*,WIDE2-1
         public string PathText
         {
@@ -164,6 +174,18 @@ namespace OpenGD77Companion.Core
                 return sb.ToString();
             }
         }
+    }
+
+    // How a station was heard over a time (HeardList.Receptions).
+    public sealed class Reception
+    {
+        public bool Direct;          // at least one packet came straight from it
+        public int? BestDirectDbm;   // the strongest of those, when the radio said
+        public PacketRecord Last;    // its newest packet in the time
+
+        // What the card and the marker show: the strongest direct reading;
+        // with none direct, the last packet's, which is the digipeater's.
+        public int? Dbm { get { return Direct ? BestDirectDbm : Last.On.Dbm; } }
     }
 
     public sealed class HeardList
@@ -242,6 +264,37 @@ namespace OpenGD77Companion.Core
             }
             s.Count++;
             return s;
+        }
+
+        // How each station was heard since a time (DateTime.MinValue: in every
+        // packet kept): whether any packet came straight from it, the strongest
+        // of those, and the last packet. One pass, the newest first.
+        public Dictionary<string, Reception> Receptions(DateTime sinceUtc)
+        {
+            var result = new Dictionary<string, Reception>(StringComparer.OrdinalIgnoreCase);
+            for (int i = packets.Count - 1; i >= 0; i--)
+            {
+                PacketRecord p = packets[i];
+                if (p.WhenUtc < sinceUtc)
+                {
+                    break;
+                }
+                Reception r;
+                if (!result.TryGetValue(p.From, out r))
+                {
+                    r = new Reception { Last = p };
+                    result[p.From] = r;
+                }
+                if (p.Direct)
+                {
+                    r.Direct = true;
+                    if (p.On.Dbm.HasValue && (!r.BestDirectDbm.HasValue || p.On.Dbm.Value > r.BestDirectDbm.Value))
+                    {
+                        r.BestDirectDbm = p.On.Dbm;
+                    }
+                }
+            }
+            return result;
         }
 
         // A station's packets, the newest first.
@@ -385,8 +438,9 @@ namespace OpenGD77Companion.Core
         public string FilePath { get { return path; } }
 
         // A line: the time, the bytes, the packet as text, then (from 1.12)
-        // the frequency in Hz, the channel's number and its name. Versions
-        // before 1.12 read only the first two, so they still read the file.
+        // the frequency in Hz, the channel's number and its name, then (from
+        // 1.14) the signal in dBm. Versions before 1.12 read only the first
+        // two, and 1.12 and 1.13 the first six, so they still read the file.
         public void Append(DateTime whenUtc, byte[] frame, Ax25Frame decoded, HeardOn on = null)
         {
             var line = new StringBuilder();
@@ -396,11 +450,15 @@ namespace OpenGD77Companion.Core
                 line.Append(b.ToString("X2", CultureInfo.InvariantCulture));
             }
             line.Append('\t').Append(Printable(decoded.ToString()));
-            if (on != null && on.Known)
+            if (on != null && (on.Known || on.Dbm.HasValue))
             {
                 line.Append('\t').Append(on.FrequencyHz.ToString(CultureInfo.InvariantCulture))
                     .Append('\t').Append(on.Number.ToString(CultureInfo.InvariantCulture))
                     .Append('\t').Append(Printable(on.Channel));
+                if (on.Dbm.HasValue)
+                {
+                    line.Append('\t').Append(on.Dbm.Value.ToString(CultureInfo.InvariantCulture));
+                }
             }
             line.Append("\r\n");
 
@@ -449,18 +507,20 @@ namespace OpenGD77Companion.Core
             return result;
         }
 
-        // The frequency and channel after the packet's text, from 1.12.
+        // The frequency and channel after the packet's text, from 1.12; the
+        // signal after them, from 1.14.
         private static HeardOn ReadOn(string[] parts)
         {
             long hz;
-            int number;
+            int number, dbm = 0;
             if (parts.Length < 6
                 || !long.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out hz)
                 || !int.TryParse(parts[4], NumberStyles.None, CultureInfo.InvariantCulture, out number))
             {
                 return HeardOn.Unknown;
             }
-            return new HeardOn(hz, number, parts[5]);
+            bool strength = parts.Length >= 7 && int.TryParse(parts[6], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out dbm);
+            return new HeardOn(hz, number, parts[5], strength ? (int?)dbm : null);
         }
 
         private void Trim()

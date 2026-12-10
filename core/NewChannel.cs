@@ -152,16 +152,68 @@ namespace OpenGD77Companion.Core
             m = ToneTyped.Match(t);
             if (m.Success)
             {
-                int tenths = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) * 10 +
-                             (m.Groups[2].Success ? int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : 0);
+                int whole = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+                int tenths = whole * 10 + (m.Groups[2].Success ? int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : 0);
                 if (!VoiceChannel.CtcssTenths.Contains(tenths))
                 {
-                    return false;
+                    // Typed without its tenth, as hams often say it ("103"
+                    // for 103.5): the one tone between it and the next whole.
+                    int found = -1;
+                    if (!m.Groups[2].Success)
+                    {
+                        foreach (int candidate in VoiceChannel.CtcssTenths)
+                        {
+                            if (candidate / 10 == whole)
+                            {
+                                found = candidate;
+                            }
+                        }
+                    }
+                    if (found < 0)
+                    {
+                        return false;
+                    }
+                    tenths = found;
                 }
                 tone = tenths.ToString(CultureInfo.InvariantCulture);
                 return true;
             }
             return false;
+        }
+
+        // The PL tones nearest a figure typed that is not one ("103.2"):
+        // "103.5", or "100.0 or 103.5" when it lies between two; null when
+        // nothing like a tone was typed.
+        public static string NearestTones(string typed)
+        {
+            Match m = ToneTyped.Match((typed ?? "").Trim());
+            if (!m.Success)
+            {
+                return null;
+            }
+            int tenths = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) * 10 +
+                         (m.Groups[2].Success ? int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) : 0);
+            int below = -1, above = -1;
+            foreach (int candidate in VoiceChannel.CtcssTenths)
+            {
+                if (candidate <= tenths && (below < 0 || candidate > below))
+                {
+                    below = candidate;
+                }
+                if (candidate >= tenths && (above < 0 || candidate < above))
+                {
+                    above = candidate;
+                }
+            }
+            if (below < 0)
+            {
+                return ToneText(above.ToString(CultureInfo.InvariantCulture));
+            }
+            if (above < 0)
+            {
+                return ToneText(below.ToString(CultureInfo.InvariantCulture));
+            }
+            return ToneText(below.ToString(CultureInfo.InvariantCulture)) + " or " + ToneText(above.ToString(CultureInfo.InvariantCulture));
         }
 
         // A tone as the link says it ("0", "1000", "D023I") as people write
@@ -185,7 +237,8 @@ namespace OpenGD77Companion.Core
             return t;
         }
 
-        // The usual repeater shift of a band: 600 kHz on 2 m, 5 MHz on 70 cm.
+        // The usual repeater shift of a band: 600 kHz on 2 m, 5 MHz on 70 cm
+        // and on the GMRS repeater channels.
         public static long StandardOffsetHz(long rxHz)
         {
             if (rxHz >= 144000000 && rxHz <= 148000000)
@@ -195,6 +248,10 @@ namespace OpenGD77Companion.Core
             if (rxHz >= 420000000 && rxHz <= 450000000)
             {
                 return 5000000;
+            }
+            if (rxHz >= 462550000 && rxHz <= 462725000)
+            {
+                return 5000000; // a GMRS repeater: listens 5 MHz up, on 467.550 to 467.725
             }
             return 0;
         }

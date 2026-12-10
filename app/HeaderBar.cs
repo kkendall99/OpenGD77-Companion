@@ -121,6 +121,11 @@ namespace OpenGD77Companion
         // Shift held.
         public event Action<long, bool> FigureAsked;
 
+        // The offset or the tones beside MHz were clicked: where that line
+        // is in the band, for what opens under it.
+        public event Action<Rectangle> OffsetAsked;
+        public event Action<Rectangle> ToneAsked;
+
         // The keys are leaving the band while one of them has the keyboard:
         // the window says where the keyboard goes instead.
         public event Action KeyboardLeaving;
@@ -606,7 +611,7 @@ namespace OpenGD77Companion
 
         private static string Described(RadioStatus r)
         {
-            return (r == null) ? "" : r.CallWithSsid + "|" + r.ChannelName + "|" + r.FrequencyText + "|" + r.ModeText + "|" + r.Slot + "|" + r.ColourCode + "|" + r.ChannelShown + "|" + (r.KnowsScan ? "s" : "") + (r.IsVfo ? "v" : "");
+            return (r == null) ? "" : r.CallWithSsid + "|" + r.ChannelName + "|" + r.FrequencyText + "|" + r.ModeText + "|" + r.Slot + "|" + r.ColourCode + "|" + r.ChannelShown + "|" + r.OffsetText + "|" + r.ToneText + "|" + (r.ToneScanning ? r.RxTone : "") + "|" + (r.KnowsScan ? "s" : "") + (r.IsVfo ? "v" : "");
         }
 
         // counts: packets in each of the last Minutes minutes, the newest last;
@@ -874,6 +879,7 @@ namespace OpenGD77Companion
             {
                 hoverDisplay = onDisplay;
                 tip.SetToolTip(this, (flag == RadioDisplay.FlagMode) ? ModeTip : (flag == RadioDisplay.FlagPower) ? PowerTip : (flag == RadioDisplay.FlagSlot) ? SlotTip : (flag == RadioDisplay.FlagColour) ? ColourTip
+                                   : (flag == RadioDisplay.FlagOffset) ? OffsetTip : (flag == RadioDisplay.FlagTone) ? ToneTip
                                    : (figure != 0) ? FigureTip : onDisplay ? DisplayTip : null);
                 SetHoverFlag(flag);
             }
@@ -994,6 +1000,28 @@ namespace OpenGD77Companion
             }
         }
 
+        private bool ShiftSettable { get { return RadioDisplay.ShiftSettable(radio); } }
+        private bool OnChannel { get { return radio != null && !radio.IsVfo; } }
+
+        private string OffsetTip
+        {
+            get
+            {
+                return ShiftSettable ? (OnChannel ? "The channel's offset: where the radio transmits, from the frequency it listens on.\nClick to type it, like +5 or -0.6, or simplex. It is saved in the channel."
+                                                  : "The offset: where the radio transmits, from the frequency it listens on.\nClick to type it, like +5 or -0.6, or simplex.")
+                                     : "The channel's offset: where the radio transmits, from the frequency it listens on.\nTo change it, double-click the channel on the Channel page.";
+            }
+        }
+
+        private string ToneTip
+        {
+            get
+            {
+                return ShiftSettable ? "The tone sent with your voice to open a repeater (PL or DCS).\nClick to type it, or to have the radio scan for it." + (OnChannel ? " It is saved in the channel." : "")
+                                     : "The channel's tones. PL: sent with your voice, to open a repeater. RX: waited for before the speaker opens.\nTo change them, double-click the channel on the Channel page.";
+            }
+        }
+
         private const string SlotTip = "Click to change the DMR time slot: TS1 or TS2.\nThe channel stored in the radio is not changed.";
         private const string ColourTip = "The DMR colour code. Click for the next one up, Shift+click down, 0 to 15.\nThe channel stored in the radio is not changed.";
 
@@ -1063,6 +1091,11 @@ namespace OpenGD77Companion
             else if (flag == RadioDisplay.FlagColour)
             {
                 ColourCodeAsked?.Invoke((ModifierKeys & Keys.Shift) != 0);
+            }
+            else if (flag == RadioDisplay.FlagOffset || flag == RadioDisplay.FlagTone)
+            {
+                Action<Rectangle> asked = (flag == RadioDisplay.FlagOffset) ? OffsetAsked : ToneAsked;
+                asked?.Invoke(display.LineOf(flag));
             }
             else
             {

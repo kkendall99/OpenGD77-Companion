@@ -1114,7 +1114,7 @@ namespace OpenGD77Companion
                 return;
             }
             header.SetRecordOn(settings.Record && connected && s.Radio.KnowsSound);
-            string badge = (connected && s.RecordingNow) ? "REC" : recordings.Count.ToString(CultureInfo.InvariantCulture);
+            string badge = (connected && s.RecordingNow) ? "REC" : ""; // no count: only REC while recording
             if (badge != audioBadge)
             {
                 audioBadge = badge;

@@ -89,6 +89,7 @@ namespace OpenGD77Companion.Core
         public const string ScanStop = "stop";
         public const string ScanNuisance = "nuisance";
         public const string ScanContinue = "continue";
+        public const string ScanTone = "tone";         // on the VFO: find the PL tone of a signal heard (the VFO quick menu's Tone scan)
 
         public const int RoundIntervalMs = 2000;
         public const int IdentifyTimeoutMs = 500;
@@ -111,6 +112,8 @@ namespace OpenGD77Companion.Core
         public const string FirmwareForSsid = "KD7YCX Edition v1.5 or later";     // the first that sets the SSID for the PC (link version 9)
         public const string FirmwareForNew = "KD7YCX Edition v1.5 or later";      // the first that adds zones and channels for the PC (link version 10)
         public const string FirmwareForTalkGroups = "KD7YCX Edition v1.6 or later"; // the first that writes TG lists for the PC (link version 11)
+        public const string FirmwareForVfoSettings = "KD7YCX Edition v1.6 or later"; // the first that says its offset and tones (link version 11)
+        public const string FirmwareForToneScan = "KD7YCX Edition v1.6 or later";    // the first that scans for a tone for the PC (SCAN tone)
         public const int TgListAnswerMs = 15000;      // TGLISTSET makes a contact for each new talk group: up to 32 writes of the radio's memory
         public const int PttAnswerMs = 600;           // PTT on or off asked again when not answered this soon
         public const int PttTries = 3;
@@ -200,6 +203,12 @@ namespace OpenGD77Companion.Core
         // when not connected, or when its firmware does not report them.
         public RadioMeter Meter { get; private set; }
         public long PacketsReceived { get; private set; }
+
+        // The strength the radio heard the packet being handed out in dBm, while
+        // PacketReceived runs: the SIG that came just before it (firmware of
+        // 9 December 2026 on). Null when the radio did not say.
+        public int? LastPacketDbm { get; private set; }
+        private int? sigWaiting;   // a SIG not yet matched with its packet
         public long FramesSent { get; private set; }
         public int Waiting { get { return sendQueue.Count + ((sending != null) ? 1 : 0); } }
 
@@ -482,7 +491,17 @@ namespace OpenGD77Companion.Core
         // SetFinished answers, with SetTune and the frequency in Hz.
         public bool Tune(long hz, string mode, int squelch)
         {
-            if (hz <= 0 || hz > int.MaxValue || !RadioSettings.IsMode(mode) || squelch < 0 || squelch > RadioSettings.SquelchMax)
+            return Tune(hz, mode, squelch, 0, null, null);
+        }
+
+        // The same with the VFO's offset and tones, as the Channel page's
+        // Offset and Tone set them: txHz the frequency to transmit on (0 for
+        // the one it receives on); the tones as the link says them ("0" for
+        // none, "1000", "D023"), null to leave the VFO's as they are. Only
+        // firmware whose TUNE takes them (Radio.KnowsRepeater) is sent them.
+        public bool Tune(long hz, string mode, int squelch, long txHz, string txTone, string rxTone)
+        {
+            if (hz <= 0 || hz > int.MaxValue || txHz < 0 || txHz > int.MaxValue || !RadioSettings.IsMode(mode) || squelch < 0 || squelch > RadioSettings.SquelchMax)
             {
                 return false;
             }
@@ -491,6 +510,21 @@ namespace OpenGD77Companion.Core
             if (squelch != 0 && mode != "DMR")
             {
                 text += " sq=" + squelch.ToString(CultureInfo.InvariantCulture);
+            }
+            if (Radio != null && Radio.KnowsRepeater)
+            {
+                if (txHz > 0 && txHz != hz)
+                {
+                    text += " tx=" + txHz.ToString(CultureInfo.InvariantCulture);
+                }
+                if (txTone != null)
+                {
+                    text += " txtone=" + txTone;
+                }
+                if (rxTone != null)
+                {
+                    text += " rxtone=" + rxTone;
+                }
             }
             return Set(SetTune, value, text);
         }
@@ -936,8 +970,12 @@ namespace OpenGD77Companion.Core
         // One frame from a connected radio.
         private void Take(long now, KissFrame f)
         {
+            // A SIG belongs to the frame straight after it, and to no other.
+            int? sig = sigWaiting;
+            sigWaiting = null;
             if (f.IsPacket)
             {
+                sigWaiting = sig;
                 Ax25Frame frame = Ax25Frame.Decode(f.Data);
                 if (frame != null && !frame.IsUi)
                 {
@@ -947,7 +985,9 @@ namespace OpenGD77Companion.Core
                 else if (frame != null)
                 {
                     PacketsReceived++;
+                    LastPacketDbm = sigWaiting;
                     PacketReceived?.Invoke(frame, f.Data);
+                    LastPacketDbm = null;
                 }
                 else
                 {
@@ -1019,6 +1059,15 @@ namespace OpenGD77Companion.Core
                 else if (text.StartsWith("PTT ", StringComparison.Ordinal))
                 {
                     PttAnswer(text);
+                }
+                else if (text.StartsWith("SIG ", StringComparison.Ordinal))
+                {
+                    // The strength of the packet that comes next, in the same write.
+                    // Not written to the Details page: one for every packet.
+                    string word;
+                    Dictionary<string, string> sf = RadioStatus.Fields(text, out word);
+                    long dbm = RadioStatus.Number(sf, "s");
+                    sigWaiting = (sf.ContainsKey("s") && dbm >= -200 && dbm <= 50) ? (int?)dbm : null;
                 }
                 else
                 {

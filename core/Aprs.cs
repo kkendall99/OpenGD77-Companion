@@ -16,6 +16,7 @@ namespace OpenGD77Companion.Core
         public string Id { get; set; }        // "" when the sender asked for no acknowledgement
         public bool IsAck { get; set; }
         public bool IsRej { get; set; }
+        public string AckedInPassing { get; set; } // "" or, in a "{id}ackid" message, the id of ours it acknowledges
     }
 
     public static class Aprs
@@ -24,8 +25,11 @@ namespace OpenGD77Companion.Core
         public const string ToCall = "APOG77"; // what the radio puts in the destination of its own packets
 
         // ":ADDRESSEE:text{id", the addressee padded to nine characters. Also the
-        // newer "{id}ackid" form, where the part after } acknowledges a message of
-        // ours in passing. Null when it is not a message.
+        // newer "{id}ackid" form (the reply-ack of APRS 1.1), where the part after
+        // } acknowledges a message of ours in passing (AckedInPassing). Some radios
+        // end the text with a carriage return or a line feed, or with spaces:
+        // those are not part of the text or the identifier. Null when it is not
+        // a message.
         public static AprsMessage ParseMessage(string info)
         {
             if (info == null || info.Length < 11 || info[0] != ':' || info[10] != ':')
@@ -33,8 +37,8 @@ namespace OpenGD77Companion.Core
                 return null;
             }
 
-            var m = new AprsMessage { Addressee = info.Substring(1, 9).Trim(), Id = "" };
-            string text = info.Substring(11);
+            var m = new AprsMessage { Addressee = info.Substring(1, 9).Trim(), Id = "", AckedInPassing = "" };
+            string text = TrimEnd(info.Substring(11));
 
             if (text.StartsWith("ack", StringComparison.Ordinal) || text.StartsWith("rej", StringComparison.Ordinal))
             {
@@ -59,20 +63,64 @@ namespace OpenGD77Companion.Core
             if (open >= 0)
             {
                 string id = text.Substring(open + 1);
+                string acked = "";
                 int close = id.IndexOf('}');
                 if (close >= 0)
                 {
+                    acked = id.Substring(close + 1).Trim();
                     id = id.Substring(0, close);
                 }
+                id = id.Trim();
                 if (id.Length >= 1 && id.Length <= 5 && IsIdText(id))
                 {
                     m.Id = id;
+                    if (acked.Length >= 1 && acked.Length <= 5 && IsIdText(acked))
+                    {
+                        m.AckedInPassing = acked;
+                    }
                     text = text.Substring(0, open);
                 }
             }
 
             m.Text = text;
             return m;
+        }
+
+        // A message inside a third-party packet, "}W7ABC-9>APDR16,TCPIP,IGATE*::KD7YCX   :ackA01":
+        // one an igate brought from the internet onto the air. The station that
+        // sent it is the one inside (from). Null when info is not a third-party
+        // packet with a message in it.
+        public static AprsMessage ParseThirdPartyMessage(string info, out Ax25Address from)
+        {
+            from = null;
+            for (int level = 0; level < 3 && info != null && info.Length > 0 && info[0] == '}'; level++)
+            {
+                int gt = info.IndexOf('>');
+                int colon = (gt > 1) ? info.IndexOf(':', gt) : -1;
+                if (colon < 0)
+                {
+                    return null;
+                }
+                from = Ax25Address.Parse(info.Substring(1, gt - 1));
+                info = info.Substring(colon + 1);
+            }
+            if (from == null)
+            {
+                return null;
+            }
+            return ParseMessage(info);
+        }
+
+        // The end of a message's text without the line ends, other control
+        // characters and spaces some senders leave there.
+        private static string TrimEnd(string text)
+        {
+            int end = text.Length;
+            while (end > 0 && (text[end - 1] <= ' ' || text[end - 1] == '\u007F'))
+            {
+                end--;
+            }
+            return text.Substring(0, end);
         }
 
         public static string BuildMessage(string addressee, string text, string id)

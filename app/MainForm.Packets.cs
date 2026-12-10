@@ -55,6 +55,7 @@ namespace OpenGD77Companion
             packetList.Add("Time", S(160));
             packetList.Add("From", S(130)).Keep = true;
             packetList.Add("Through", S(120));
+            packetList.Add("Signal", S(118));    // S9+20 -61 dBm
             packetList.Add("Kind", S(146));      // THIRD PARTY, in a small window
             packetList.Add("Where", S(150));
             packetList.Add("Details", S(260), fill: true);
@@ -127,11 +128,15 @@ namespace OpenGD77Companion
                 case 2:
                     return new Cell { Text = p.Via, Soft = true };
                 case 3:
+                    // The radio's meter while it was on the air: the station's own
+                    // signal when direct, the digipeater's otherwise.
+                    return new Cell { Text = p.On.Dbm.HasValue ? RadioMeter.SignalText(p.On.Dbm.Value) : "", Soft = !p.Direct };
+                case 4:
                     {
                         string kind = (p.Decoded != null) ? p.Decoded.Kind : "";
                         return new Cell { Text = kind, Tag = (kind.Length > 0) ? StationLook.KindTone(kind) : Tone.None };
                     }
-                case 4:
+                case 5:
                     {
                         double lat, lon;
                         MyLocation(out lat, out lon);

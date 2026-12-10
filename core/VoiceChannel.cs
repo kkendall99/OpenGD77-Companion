@@ -11,8 +11,10 @@
 // After the frequency, in any order, up to six words are read:
 //   T107  a tone sent (107.2 Hz: the spec drops the tenths); C107 sent and
 //         opened on; D023 a DCS code sent; Toff no tone, and simplex. A small
-//         first letter (t107) means narrow FM. PL103.5 and "PL 103.5" are
-//         read as T.
+//         first letter (t107) means narrow FM. PL103.5, "PL 103.5",
+//         "Tone: 100", 100.0Hz and a bare 162.2 are read as T, "DCS 023" as
+//         D. A tone is the radio's nearest to what is written: T104 and
+//         "PL 104", rounded, are 103.5 Hz.
 //   -060  the shift, in tens of kHz: -600 kHz; +500 is +5 MHz; -000 simplex.
 //         People write -600 for 600 kHz, which as the spec reads it would be
 //         6 MHz, more than 2 m has room for: on 2 m that is read as kHz. -5,
@@ -66,8 +68,10 @@ namespace OpenGD77Companion.Core
 
         private static readonly Regex Figure = new Regex(@"(?<![\d.])((?:14[4-7]|4[2-4]\d)\.\d{2,4})(?!\d)(\s?MHz)?",
                                                          RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        private static readonly Regex ToneWord = new Regex(@"^(PL|[TtCcDd])(\d{2,3})(?:\.(\d))?$", RegexOptions.CultureInvariant);
-        private static readonly Regex ToneFigures = new Regex(@"^(\d{2,3})(?:\.(\d))?$", RegexOptions.CultureInvariant);
+        private static readonly Regex ToneWord = new Regex(@"^(PL|Pl|pl|[TtCcDd])[:=]?(\d{2,3})(?:\.(\d)\d?)?(?:[Hh][Zz])?$", RegexOptions.CultureInvariant);
+        private static readonly Regex ToneFigures = new Regex(@"^(\d{2,3})(?:\.(\d)\d?)?(?:[Hh][Zz])?$", RegexOptions.CultureInvariant);
+        // A tone written with no letter before it: 162.2, 100.0Hz, 100Hz.
+        private static readonly Regex BareTone = new Regex(@"^\d{2,3}(?:\.\d\d?(?:[Hh][Zz])?|[Hh][Zz])$", RegexOptions.CultureInvariant);
         private static readonly Regex ShiftWord = new Regex(@"^([+-])(\d{3})$", RegexOptions.CultureInvariant);
         private static readonly Regex ShiftMHz = new Regex(@"^([+-])(\d{1,2}(?:\.\d{1,3})?)(?:M|MHz)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         private static readonly Regex ShiftKHz = new Regex(@"^([+-])(\d{2,4})(?:k|kHz)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -277,6 +281,7 @@ namespace OpenGD77Companion.Core
             {
                 string w = words[i];
                 string next = (i + 1 < words.Length) ? words[i + 1] : "";
+                string keyword = w.TrimEnd(':', '=');   // "Tone: 100", "PL= 100"
                 if (w.Equals("MHz", StringComparison.OrdinalIgnoreCase) || w.Equals("FM", StringComparison.OrdinalIgnoreCase) ||
                     w.Equals("RPTR", StringComparison.OrdinalIgnoreCase) || w.Equals("RPT", StringComparison.OrdinalIgnoreCase))
                 {
@@ -305,14 +310,29 @@ namespace OpenGD77Companion.Core
                     ReadDmr(w, next);   // "CC 1"
                     i++;
                 }
-                else if ((w.Equals("PL", StringComparison.OrdinalIgnoreCase) || w.Equals("tone", StringComparison.OrdinalIgnoreCase) ||
-                          w.Equals("CTCSS", StringComparison.OrdinalIgnoreCase)) && ToneFigures.IsMatch(next))
+                else if ((keyword.Equals("PL", StringComparison.OrdinalIgnoreCase) || keyword.Equals("tone", StringComparison.OrdinalIgnoreCase) ||
+                          keyword.Equals("CTCSS", StringComparison.OrdinalIgnoreCase)) && ToneFigures.IsMatch(next))
                 {
                     if (!ReadTone(ToneWord.Match("PL" + next)))   // "PL 103.5"
                     {
                         break;
                     }
                     i++;
+                }
+                else if (keyword.Equals("DCS", StringComparison.OrdinalIgnoreCase) && Regex.IsMatch(next, @"^\d{2,3}$"))
+                {
+                    if (!ReadTone(ToneWord.Match("D" + next)))   // "DCS 023"
+                    {
+                        break;
+                    }
+                    i++;
+                }
+                else if (ToneTenths == 0 && Dcs == null && BareTone.IsMatch(w))
+                {
+                    if (!ReadTone(ToneWord.Match("PL" + w)))   // "162.2", "100Hz"
+                    {
+                        break;
+                    }
                 }
                 else if (t.Success)
                 {
@@ -409,9 +429,9 @@ namespace OpenGD77Companion.Core
                 return false;
             }
             char letter = t.Groups[1].Value[0];
-            if (t.Groups[1].Value == "PL")
+            if (t.Groups[1].Value.Length == 2)
             {
-                letter = 'T';
+                letter = 'T';   // PL, pl: a tone sent, wide or narrow not said
             }
             string figures = t.Groups[2].Value;
             if (char.ToUpperInvariant(letter) == 'D')
@@ -427,17 +447,7 @@ namespace OpenGD77Companion.Core
             {
                 int whole = int.Parse(figures, CultureInfo.InvariantCulture);
                 int tenths = t.Groups[3].Success ? int.Parse(t.Groups[3].Value, CultureInfo.InvariantCulture) : -1;
-                // 107 is 107.2: the tone whose whole hertz are those, or with
-                // the tenths given, the one nearest.
-                int found = 0;
-                foreach (int tone in Tones)
-                {
-                    if (tone / 10 == whole && (tenths < 0 || Math.Abs(tone - (whole * 10 + tenths)) <= 1))
-                    {
-                        found = tone;
-                        break;
-                    }
-                }
+                int found = NearestTone(whole, tenths);
                 if (found == 0)
                 {
                     return false;
@@ -447,6 +457,35 @@ namespace OpenGD77Companion.Core
             }
             Narrow = char.IsLower(letter);
             return true;
+        }
+
+        // The radio's tone for one written as whole hertz and tenths (-1 when
+        // none are written), in tenths; 0 when none is near. 107 is 107.2,
+        // as the spec drops the tenths; 104, rounded, is 103.5; 72 is 71.9.
+        // With the tenths written, the nearest within half a hertz.
+        public static int NearestTone(int whole, int tenths)
+        {
+            if (tenths < 0)
+            {
+                foreach (int tone in Tones)
+                {
+                    if (tone / 10 == whole)
+                    {
+                        return tone;
+                    }
+                }
+            }
+            int wanted = whole * 10 + Math.Max(tenths, 0);
+            int reach = (tenths < 0) ? 10 : 5;
+            int found = 0;
+            foreach (int tone in Tones)
+            {
+                if (Math.Abs(tone - wanted) <= reach && (found == 0 || Math.Abs(tone - wanted) < Math.Abs(found - wanted)))
+                {
+                    found = tone;
+                }
+            }
+            return found;
         }
 
         // The US band plan's repeater shift for an output frequency; 0 where

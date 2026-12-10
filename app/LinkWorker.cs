@@ -162,7 +162,7 @@ namespace OpenGD77Companion
             link.PacketReceived += (frame, bytes) =>
             {
                 DateTime when = DateTime.UtcNow;
-                HeardOn on = HeardOn.From(link.Radio); // where the radio is as it comes in, not by the time the window takes it
+                HeardOn on = HeardOn.From(link.Radio, link.LastPacketDbm); // where the radio is as it comes in, not by the time the window takes it
                 Post(() => PacketReceived?.Invoke(frame, bytes, when, on));
             };
             link.SendFinished += (frame, result) => Post(() => SendFinished?.Invoke(frame, result));
@@ -409,11 +409,11 @@ namespace OpenGD77Companion
             });
         }
 
-        public void Tune(long hz, string mode, int squelch)
+        public void Tune(long hz, string mode, int squelch, long txHz = 0, string txTone = null, string rxTone = null)
         {
             commands.Enqueue(() =>
             {
-                if (!link.Tune(hz, mode, squelch))
+                if (!link.Tune(hz, mode, squelch, txHz, txTone, rxTone))
                 {
                     Post(() => SetFinished?.Invoke(Connection.SetTune, hz.ToString(CultureInfo.InvariantCulture), "link lost"));
                 }

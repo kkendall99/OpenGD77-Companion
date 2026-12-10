@@ -378,6 +378,30 @@ namespace OpenGD77Companion.Tests
             Program.Check(v != null && v.Dmr && v.ColourCode == 3 && v.Slot == 2 && v.TxHz == 446075000, "DMR after the frequency, CC 3: " + (v == null ? "none" : v.Text));
             v = VoiceChannel.Find("146.520MHz then 147.320MHz T100", 146520000);
             Program.Check(v != null && v.RxHz == 147320000 && v.TxHz == 147920000 && v.TxTone == "1000", "the one it was heard on passed over: " + (v == null ? "none" : v.Text));
+            v = VoiceChannel.Find("446.300MHz C123 -500 FreedomNet Repeater Organization_5", 144390000);
+            Program.Check(v != null && v.TxHz == 441300000 && v.TxTone == "1230" && v.RxTone == "1230", "C123 -500: " + (v == null ? "none" : v.Text));
+            string[,] tones =
+            {
+                { "147.240MHz T104 +060", "1035" },        // rounded, not cut: 103.5
+                { "147.240MHz T72", "719" },                // 71.9
+                { "147.240MHz PL 104", "1035" },
+                { "147.240MHz Tone: 100", "1000" },
+                { "147.240MHz PL=100.0", "1000" },
+                { "147.240MHz 162.2", "1622" },             // a bare tone
+                { "147.240 + 100.0Hz", "1000" },
+                { "147.240MHz T123.0Hz", "1230" },
+                { "147.240MHz pl 131.8", "1318" },
+                { "147.240MHz DCS 023", "D023" },
+            };
+            for (int i = 0; i < tones.GetLength(0); i++)
+            {
+                v = VoiceChannel.Find(tones[i, 0], 0);
+                Program.Equal(tones[i, 1], v == null ? "none" : v.TxTone, "the tone in \"" + tones[i, 0] + "\"");
+            }
+            v = VoiceChannel.Find("147.240MHz pl 131.8", 0);
+            Program.Check(v != null && v.Mode == "FM", "pl in small letters is not narrow FM");
+            v = VoiceChannel.Find("147.240MHz 100 watts", 0);
+            Program.Check(v != null && v.TxTone == "0", "a bare 100 is not a tone: " + (v == null ? "none" : v.Text));
         }
 
         private static void Distances()

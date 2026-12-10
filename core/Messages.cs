@@ -277,38 +277,34 @@ namespace OpenGD77Companion.Core
             return removed;
         }
 
-        // Every packet the radio hears.
+        // Every packet the radio hears. A message an igate brought from the
+        // internet comes inside a third-party packet, and is the inner sender's.
         public void OnPacket(Ax25Frame frame)
         {
             if (Me == null || frame == null || frame.Source == null)
             {
                 return;
             }
-            AprsMessage msg = Aprs.ParseMessage(frame.InfoText);
-            if (msg == null || !IsMe(msg.Addressee) || frame.Source.SameStation(Me))
+            string info = frame.InfoText;
+            Ax25Address from = frame.Source;
+            AprsMessage msg = (info.Length > 0 && info[0] == '}') ? Aprs.ParseThirdPartyMessage(info, out from) : Aprs.ParseMessage(info);
+            if (msg == null || from == null || !IsMe(msg.Addressee) || from.SameStation(Me))
             {
                 return;
             }
 
-            string peer = frame.Source.ToString().ToUpperInvariant();
+            string peer = from.ToString().ToUpperInvariant();
 
             if (msg.IsAck || msg.IsRej)
             {
-                foreach (ChatMessage m in all)
-                {
-                    if (m.Outgoing && m.Id == msg.Id && string.Equals(m.Peer, peer, StringComparison.OrdinalIgnoreCase) &&
-                        (m.State == MessageState.Sent || m.State == MessageState.Waiting || m.State == MessageState.Failed))
-                    {
-                        m.State = msg.IsAck ? MessageState.Delivered : MessageState.Rejected;
-                        if (m.InFlight != null && withdraw != null)
-                        {
-                            withdraw(m.InFlight); // answered: a copy still waiting its turn need not go
-                        }
-                        m.InFlight = null;
-                        Changed?.Invoke(m);
-                    }
-                }
+                Answered(peer, msg.Id, msg.IsAck);
                 return; // an acknowledgement is never acknowledged
+            }
+
+            // A reply in the "{id}ackid" form acknowledges a message of ours as well.
+            if (msg.AckedInPassing.Length > 0)
+            {
+                Answered(peer, msg.AckedInPassing, true);
             }
 
             // Every copy is acknowledged: the sender may not have heard the last one.
@@ -341,6 +337,26 @@ namespace OpenGD77Companion.Core
             };
             Add(received);
             Arrived?.Invoke(received);
+        }
+
+        // An answer from peer to the message of ours with that id: delivered,
+        // or rejected. The id as the other station wrote it back, capitals or not.
+        private void Answered(string peer, string id, bool delivered)
+        {
+            foreach (ChatMessage m in all)
+            {
+                if (m.Outgoing && string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase) && string.Equals(m.Peer, peer, StringComparison.OrdinalIgnoreCase) &&
+                    (m.State == MessageState.Sent || m.State == MessageState.Waiting || m.State == MessageState.Failed))
+                {
+                    m.State = delivered ? MessageState.Delivered : MessageState.Rejected;
+                    if (m.InFlight != null && withdraw != null)
+                    {
+                        withdraw(m.InFlight); // answered: a copy still waiting its turn need not go
+                    }
+                    m.InFlight = null;
+                    Changed?.Invoke(m);
+                }
+            }
         }
 
         // What the radio said about a frame handed to it: "ok", or why it was not sent.
