@@ -48,7 +48,9 @@ namespace OpenGD77Companion
         public bool SoundFlowing;     // and is arriving now
         public string SoundProblem;   // why it cannot be played here; null when nothing is wrong
         public string ListenRefusal;  // why the radio would not send it; null when it has not refused
-        public bool RecordingNow;     // the squelch is open and a recording is being made
+        public bool RecordingNow;     // the squelch is open and what it hears will be kept: recording is on, or SAVE TRANSMISSION was pressed
+        public bool HeldNow;          // the squelch is open and its sound is taken, kept or not
+        public SaveState Save;        // what the deck's SAVE TRANSMISSION shows
         public string RecordingChannel;
         public long RecordingHz;
         public int RecordingMs;
@@ -103,6 +105,9 @@ namespace OpenGD77Companion
         public event Action<int, int, string> SelectFinished;
         public event Action<string, string> ScanFinished;
         public event Action<string, string, string> SetFinished;
+        public event Action<string, string> SweepFinished;   // Connection.SweepStartWord or SweepStopWord, then "ok" or why not
+        public event Action<string> SweepEnded;              // the radio ended its band scan, and why
+        public event Action<SweepFrame, long> SweepReceived; // readings of the band scan, and when they came (Clock.Now)
         public event Action<Recording> RecordingMade;
         public event Action<string> ClipEnded;
         public event Action<SstvPicture, HeardOn> PictureReceived;
@@ -135,6 +140,8 @@ namespace OpenGD77Companion
             recorder = new SoundRecorder(Path.Combine(Program.DataFolder, RecordingList.FolderName), time);
             recorder.Detail += text => Post(() => Detail?.Invoke(text));
             recorder.Finished += r => Post(() => RecordingMade?.Invoke(r));
+            recorder.Hold = true; // always, so that SAVE TRANSMISSION has something to keep with recording off
+            link.Listen(SoundWanted());
             clip = new ClipPlayer(ClipSoundFor(), time);
             clip.Ended += key => Post(() => ClipEnded?.Invoke(key));
             link.SoundReceived += frame =>
@@ -172,6 +179,13 @@ namespace OpenGD77Companion
             link.SelectFinished += (zone, channel, result) => Post(() => SelectFinished?.Invoke(zone, channel, result));
             link.ScanFinished += (what, result) => Post(() => ScanFinished?.Invoke(what, result));
             link.SetFinished += (what, value, result) => Post(() => SetFinished?.Invoke(what, value, result));
+            link.SweepFinished += (what, result) => Post(() => SweepFinished?.Invoke(what, result));
+            link.SweepEnded += why => Post(() => SweepEnded?.Invoke(why));
+            link.SweepReceived += frame =>
+            {
+                long when = Clock.Now; // as it came, not when the window gets to it: the lines are timed by it
+                Post(() => SweepReceived?.Invoke(frame, when));
+            };
 
             thread = new Thread(Run) { IsBackground = true, Name = "Radio link" };
         }
@@ -328,6 +342,43 @@ namespace OpenGD77Companion
             });
         }
 
+        // The scan for a tone, on the repeater's input when inputHz is not 0.
+        public void ToneScan(long inputHz)
+        {
+            commands.Enqueue(() =>
+            {
+                if (!link.ToneScan(inputHz))
+                {
+                    Post(() => ScanFinished?.Invoke(Connection.ScanTone, "link lost"));
+                }
+            });
+        }
+
+        // The radio's band scan, for the Waterfall page: SweepFinished
+        // answers, on the window's thread, and the readings come by
+        // SweepReceived.
+        public void Sweep(SweepPlan plan)
+        {
+            commands.Enqueue(() =>
+            {
+                if (!link.Sweep(plan))
+                {
+                    Post(() => SweepFinished?.Invoke(Connection.SweepStartWord, "link lost"));
+                }
+            });
+        }
+
+        public void SweepStop()
+        {
+            commands.Enqueue(() =>
+            {
+                if (!link.SweepStop())
+                {
+                    Post(() => SweepFinished?.Invoke(Connection.SweepStopWord, "link lost"));
+                }
+            });
+        }
+
         // The mode, the power and the squelch of the channel the radio is on,
         // and its VFO tuned to a frequency: SetFinished answers, on the
         // window's thread, with Connection.SetMode and so on, what was asked
@@ -431,6 +482,17 @@ namespace OpenGD77Companion
             });
         }
 
+        public void TuneBack(RadioStatus was)
+        {
+            commands.Enqueue(() =>
+            {
+                if (!link.TuneBack(was))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetTune, was.FrequencyHz.ToString(CultureInfo.InvariantCulture), "link lost"));
+                }
+            });
+        }
+
         // Whether the radio's sound is played on this PC: the radio is asked
         // to send it, now or when it is next found, and what comes is played.
         public void Listen(bool on)
@@ -461,9 +523,19 @@ namespace OpenGD77Companion
             });
         }
 
+        // The radio's sound is asked for whenever the radio can send it: the
+        // recorder holds each transmission for SAVE TRANSMISSION.
         private bool SoundWanted()
         {
-            return listenOn || recordOn || picturesOn;
+            return listenOn || recordOn || picturesOn || recorder.Hold;
+        }
+
+        // SAVE TRANSMISSION: the transmission going now kept when it ends,
+        // or the one just heard kept now, whatever the Shortest and Skip
+        // APRS choices.
+        public void SaveTransmission()
+        {
+            commands.Enqueue(() => recorder.Save());
         }
 
         // Whether SSTV pictures are looked for in the radio's sound: the radio
@@ -586,7 +658,9 @@ namespace OpenGD77Companion
                 SoundFlowing = player.Flowing,
                 SoundProblem = player.Problem,
                 ListenRefusal = link.ListenRefusal,
-                RecordingNow = recorder.Going,
+                RecordingNow = recorder.Recorded,
+                HeldNow = recorder.Going,
+                Save = recorder.SaveNow,
                 RecordingChannel = recorder.Channel,
                 RecordingHz = recorder.FrequencyHz,
                 RecordingMs = recorder.Ms,
@@ -696,6 +770,7 @@ namespace OpenGD77Companion
                     talker.Release(); // the radio stops transmitting, and the microphone is let go
                     player.On = false; // the sound output is let go
                     recorder.On = false; // a recording going on is kept
+                    recorder.Hold = false; // and one SAVE TRANSMISSION was pressed for
                     clip.Stop();
                     link.Close();
                 }

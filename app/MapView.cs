@@ -988,9 +988,10 @@ namespace OpenGD77Companion
             }
         }
 
-        // The way the open panel's station reached this one, when it came through
-        // a digipeater the map knows: a dashed line from it to the digipeater,
-        // and on to this station, under the stations.
+        // The digipeater the open panel's station came through, when the map
+        // knows it: a dashed line from the station to the digipeater, under the
+        // stations. It stops there: a line on to this station would read as the
+        // packet being for it (the user, 10 December 2026).
         private void DrawPath(Graphics g, float chip)
         {
             MapMark from = FindMark(selected);
@@ -999,12 +1000,7 @@ namespace OpenGD77Companion
             {
                 return;
             }
-            MapMark me = marks.Find(k => k.Me);
             var points = new List<PointF> { ScreenOf(from.Latitude, from.Longitude), ScreenOf(digi.Latitude, digi.Longitude) };
-            if (me != null)
-            {
-                points.Add(ScreenOf(me.Latitude, me.Longitude));
-            }
             Theme.Smooth(g);
             float off = chip / 2 + Theme.S(5);
             using (var casing = new Pen(Color.FromArgb(170, Color.White), Theme.S(4.5f)))

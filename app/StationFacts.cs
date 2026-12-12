@@ -53,6 +53,7 @@ namespace OpenGD77Companion
             }
 
             var heard = new FactGroup { Name = "Reception" };
+            heard.Add("Type", s.What);   // of its last packet: Position, Weather, Message to ...
             heard.Add("Last heard", s.LastHeardUtc.ToLocalTime().ToString("MMM d, HH:mm:ss", CultureInfo.CurrentCulture));
             heard.Add("Heard on", s.LastOn.Known ? s.LastOn.Text : "Not recorded");
             heard.Add("Path", path);

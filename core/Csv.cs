@@ -87,6 +87,35 @@ namespace OpenGD77Companion.Core
             return sb.ToString();
         }
 
+        // The callsigns of these stations without their SSIDs, upper case,
+        // each once, in the order given: W7ABC-7 and W7ABC-9 are one W7ABC.
+        // Names that are no callsign (an object's, a tactical name) are left out.
+        public static List<string> BareCallsigns(IEnumerable<HeardStation> stations)
+        {
+            var calls = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (HeardStation s in stations)
+            {
+                string bare = Qrz.Callsign(s.Call);
+                if (bare != null && seen.Add(bare))
+                {
+                    calls.Add(bare);
+                }
+            }
+            return calls;
+        }
+
+        public static string Callsigns(IEnumerable<string> calls)
+        {
+            var sb = new StringBuilder();
+            Line(sb, "Callsign");
+            foreach (string c in calls)
+            {
+                Line(sb, Text(c));
+            }
+            return sb.ToString();
+        }
+
         public static string Packets(IEnumerable<PacketRecord> packets, double myLat, double myLon, bool metric)
         {
             var sb = new StringBuilder();

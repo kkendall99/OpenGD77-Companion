@@ -1,10 +1,10 @@
 // OpenGD77 Companion. Copyright (C) 2026 KD7YCX. Under the OpenGD77 licence:
 // see license.txt. No commercial use.
 //
-// The Packets page: every packet kept (the newest HeardList.MaxPackets), the
-// newest at the top, one row each. The list asks for a row only when it is
-// scrolled to, so twenty thousand cost nothing. It is brought up to date only
-// while it is showing.
+// The Packets window, opened by the Packets key on the APRS page: every
+// packet kept (the newest HeardList.MaxPackets), the newest at the top, one
+// row each. The list asks for a row only when it is scrolled to, so twenty
+// thousand cost nothing. It is brought up to date only while it is showing.
 
 using System;
 using System.Collections.Generic;
@@ -26,19 +26,23 @@ namespace OpenGD77Companion
         private Panel BuildPacketsPage()
         {
             packetsPage = NewPage();
+            packetsPage.Padding = new Padding(S(10));
 
-            var top = new Panel { Dock = DockStyle.Top, Height = S(52), BackColor = Theme.Page };
-            packetSearch = new InputBox { Icon = Glyph.Search, Cue = "Search the packets", Width = S(300), EscapeClears = true };
+            // The bar over the list: the search box, how many there are, and Save List.
+            var top = new Panel { Dock = DockStyle.Top, Height = StripHigh + Theme.EdgeWidth, BackColor = Theme.Legend };
+            top.Paint += (s, e) => Theme.Hairline(e.Graphics, Theme.LineStrong, 0, top.Height - Theme.EdgeWidth, top.Width);
+            packetSearch = new InputBox { Icon = Glyph.Search, Cue = "Search the packets", Width = S(240), Height = StripKey, EscapeClears = true };
             packetSearch.Box.TextChanged += (s, e) => RefreshPacketsNow();
             packetCount = Words.Line("", Theme.Small, Theme.TextSoft);
-            var save = new FlatButton { Text = "Save as CSV...", Icon = Glyph.Download };
+            var save = new FlatButton { Text = "Save List", Icon = Glyph.Download, Height = StripKey, Compact = true, AccessibleName = "Save the list as a CSV file" };
             save.FitWidth();
             save.Click += (s, e) => SavePacketsCsv();
             top.Resize += (s, e) =>
             {
-                packetSearch.Location = new System.Drawing.Point(0, 0);
-                save.Location = new System.Drawing.Point(top.Width - save.Width, 0);
-                packetCount.SetBounds(packetSearch.Right + S(16), 0, Math.Max(0, save.Left - packetSearch.Right - S(32)), S(40));
+                int pad = StripPad, y = (StripHigh - StripKey) / 2;
+                save.Location = new System.Drawing.Point(top.Width - pad - save.Width, y);
+                packetSearch.SetBounds(pad, y, Math.Max(S(140), Math.Min(S(240), save.Left - pad - S(16) * 2 - S(110))), StripKey);
+                packetCount.SetBounds(packetSearch.Right + S(16), 0, Math.Max(0, save.Left - packetSearch.Right - S(32)), StripHigh);
             };
             top.Controls.Add(packetSearch);
             top.Controls.Add(packetCount);
@@ -51,6 +55,7 @@ namespace OpenGD77Companion
                 AccessibleName = "Packets",
                 EmptyGlyph = Glyph.Stack,
                 EmptyText = "No packets yet. Every packet the radio hears is listed here, the newest at the top.",
+                RowHeight = S(34),
             };
             packetList.Add("Time", S(160));
             packetList.Add("From", S(130)).Keep = true;
@@ -98,11 +103,10 @@ namespace OpenGD77Companion
             menu.Opening += (s, e) => e.Cancel = SelectedPacket() == null;
             packetList.ContextMenuStrip = menu;
             card.Controls.Add(packetList);
+            card.Controls.Add(top);
+            TabOrder(top, packetList);
 
             packetsPage.Controls.Add(card);
-            packetsPage.Controls.Add(top);
-            TabOrder(top, card);
-            pageFocus[packetsPage] = packetList;
             return packetsPage;
         }
 
@@ -178,7 +182,7 @@ namespace OpenGD77Companion
 
         private void OnPacketAdded()
         {
-            if (currentPage == packetsPage)
+            if (PacketsShowing)
             {
                 RefreshPackets();
             }
@@ -196,9 +200,9 @@ namespace OpenGD77Companion
 
         private void RefreshPacketsNow()
         {
-            if (packetList == null || currentPage != packetsPage)
+            if (packetList == null || !PacketsShowing)
             {
-                return; // done when the page is next shown
+                return; // done when the window is next shown
             }
             packetsStale = false;
             PacketRecord selected = SelectedPacket();

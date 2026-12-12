@@ -9,7 +9,7 @@ A Windows program for APRS with your radio, over the radio's USB cable. The radi
 
 ![The OpenGD77 Companion with a TYT MD-9600: the radio's display across the top, the Maps page around Phoenix with the stations heard on 144.390 MHz, and the panel of W7CGC-9 open at the right](docs/screenshots/overview.png)
 
-*Above: the program at work with an MD-9600, on a real afternoon around Phoenix on 144.390 MHz. W7CGC-9's panel is open: it came through the digipeater W7MOT-3 (the dashed line runs from it to W7MOT-3 and on to this station), and it names a frequency to talk to it on, 446.300 MHz with a 100.0 Hz tone, ready for Tune radio. KC7HES, in red, has just been heard. The pictures of the map further down are real too; the others on this page show the program with made-up sample stations.*
+*Above: the program at work with an MD-9600, on a real afternoon around Phoenix on 144.390 MHz. W7CGC-9's panel is open: it came through the digipeater W7MOT-3 (the dashed line runs from it to W7MOT-3), and it names a frequency to talk to it on, 446.300 MHz with a 100.0 Hz tone, ready for Tune radio. KC7HES, in red, has just been heard. The pictures of the map further down are real too; the others on this page show the program with made-up sample stations.*
 
 - [What it does](#what-it-does)
 - [What you need](#what-you-need)
@@ -28,7 +28,7 @@ Across the top of the window is a copy of the radio's display. It shows what the
 
 - **The channel**, with its number as the radio shows it (CH 14), **the frequency**, the mode (FM, FMN or DMR) and the power setting. On DMR also the **colour code** (CC1) and the **time slot** (TS1 or TS2): click either to change it (with Shift held, the colour code counts down).
 - **The offset and the PL tone**, between the frequency and the signal reading: OFFSET -0.600 over PL 100.0, or SIMPLEX and NO TONE. **Click either** to set them, on the VFO or on a channel: type the offset (in MHz or kHz, any value, + or -; empty for simplex) and the tone (PL or DCS; empty for none), and press **Set**. On a stored channel, Set saves it in the radio.
-- **Scan for the tone** (in the same place): the radio tries each PL tone in turn while a signal breaks the squelch, and stops on the one the repeater sends. That tone is then the one the radio sends and waits for; on a stored channel it is saved into the channel at once. It needs the repeater on the air: start it while someone is using it.
+- **Scan for the tone** (in the same place): the radio tries each PL tone in turn while a signal breaks the squelch, then each DCS code, and stops on the one the repeater sends (the DCS codes need KD7YCX Edition 1.7 or later; 1.6 tries the PL tones only). A DCS code takes about two seconds of signal to be sure of, and all of them about half a minute. A code sent inverted is found by its other name, the two being one on the air (023 inverted is 047): the Channel page says both. That tone is then the one the radio sends and waits for; on a stored channel it is saved into the channel at once. It needs the repeater on the air: start it while someone is using it.
 - **RX and TX lights**: green while the radio receives, red while it transmits.
 - **The signal meter.** While the radio transmits, it shows the power instead.
 - **Click a figure of the frequency** to count it up, or click with Shift held to count it down. A moment after the last click the radio goes to the new frequency on its VFO (this also stops a scan).
@@ -45,9 +45,6 @@ Across the top of the window is a copy of the radio's display. It shows what the
 ### Maps
 
 Every station the radio hears that sends its position, on a map, with its callsign beside it. Tune the radio to your APRS channel and watch the beacons arrive. The picture at the top of this page is the Maps page.
-
-> [!NOTE]
-> **Coming in the next version** (the download is still 1.14): the station's panel (1.14 has a smaller card in its place), going back in time and Play, Propagation, the arrows on moving stations, Center on selected and the Opacity slider.
 
 - **Move around**: drag the map. Zoom with the mouse wheel, the **-** and **+** keys, or a double-click where you want to look closer.
 - **Search**, at the left of the bar: as you type, only the stations whose callsign or words match stay on the map. Enter fits the map to them; Ctrl+F goes to the box.
@@ -73,7 +70,7 @@ Every station the radio hears that sends its position, on a map, with its callsi
   - **Heard**: in the last minute, and so on up to 24 hours, or at any time. **Distance from you**. **Voice frequency**: only the stations that name a repeater or frequency to talk on.
   - **Packet type** (position, status, object, weather, message, third party, telemetry, ack, other) and **what the station is** (cars and mobiles, homes, people on foot, aircraft, boats, weather stations, digis and igates, other), as tick boxes, with **All** and **None**.
   - Beside each choice, how many stations it would leave. The map changes as you tick, behind the window. **Done** keeps it, **Cancel** puts it back as it was, **Clear all** shows every station again. The key lights up and says how many filters are on, and the bar says how many stations are shown ("4 of 151"). When the station heard last is hidden, the Last heard plate says so.
-- **Direct or through a digipeater.** A station heard direct has signal bars after its callsign, one to five, and its panel says **DIRECT** at the top, on the display's green, with its strongest reading. A station heard only through a digipeater has no bars, and its panel says **DIGI** with the digipeater's reading and which digipeater it came through; a dashed line runs from the station to that digipeater and on to you. Zoomed out, stations heard through a digipeater show without their callsigns until you point at one, so that those near you stand out.
+- **Direct or through a digipeater.** A station heard direct has signal bars after its callsign, one to five, and its panel says **DIRECT** at the top, on the display's green, with its strongest reading. A station heard only through a digipeater has no bars, and its panel says **DIGI** with the digipeater's reading and which digipeater it came through; a dashed line runs from the station to that digipeater. Zoomed out, stations heard through a digipeater show without their callsigns until you point at one, so that those near you stand out.
 
 ![The Map filters window: only stations heard direct, heard in the last 2 hours; 4 of 151 stations shown](docs/screenshots/map-filters.png)
 
@@ -92,7 +89,8 @@ Every station the radio hears, newest at the top, with how far away it is and in
 - Click a column's heading to sort by it. Type in the search box to find a station or a word.
 - A message for you is marked in orange.
 - **Double-click a station** to see everything it sent: where it was, how fast it moved, its messages and its weather, and the frequency and channel each packet was heard on. **Send it a message** starts a conversation with it.
-- **Save as CSV** saves the list for Excel.
+- **Packets** is how many packets the radio has heard from each station. **Click a station's Type** to see it on the map.
+- **Save List** saves the list for Excel. **Export Callsigns** saves just the callsigns in the list, without their SSIDs, each once (W7ABC-7 and W7ABC-9 become one W7ABC).
 - **Send Beacon** sends this station's position from the PC, so others see you on their maps: pick a picture (house, car, truck, van, RV, person on foot or boat), add a comment if you like, and choose **How often**: just once, or every 10 to 60 minutes until you press **Stop beaconing**. The line beside the key says whether it went out and whether a digipeater repeated it. It waits, and says why, while the radio is off the APRS frequency, on DMR, scanning, or does not know where it is.
 
 ![A station's window: everything it sent](docs/screenshots/station.png)
@@ -113,9 +111,9 @@ APRS messages to and from other stations, set out like a phone's text messages.
 
 ### Packets
 
-Every packet the radio heard, as it was heard: when, from whom, through which digipeater, what kind and what it said. The **Signal** column is the strength each packet came in at (S6 -104 dBm). It has a search box and **Save as CSV** too; the CSV file also has the frequency and channel each packet was heard on.
+The **Packets** key on the APRS page, beside Send Beacon, opens a window with every packet the radio heard, as it was heard: when, from whom, through which digipeater, what kind and what it said. It can stay open beside the main window. The **Signal** column is the strength each packet came in at (S6 -104 dBm). It has a search box and **Save List** too; the CSV file also has the frequency and channel each packet was heard on.
 
-![The Packets page](docs/screenshots/packets.png)
+![The Packets window](docs/screenshots/packets.png)
 
 ### Channel
 
@@ -130,7 +128,7 @@ The radio's zones and channels, and the radio set by hand.
 - **Scan-skip**: tick a channel to leave it out of the radio's scan, so it is not heard or recorded while scanning.
 - **New** adds a zone, or a channel: FM, FMN or DMR, its name and zone, the frequency and offset, then the tones (FM) or the colour code, time slot and talk groups (DMR).
 - **Double-click a channel** to change it in the same window. Its power, squelch and other settings stay as they are.
-- The list has a **Tone** column. **New** starts from what the radio is on, offset, tones, colour code and time slot included, so a repeater set on the VFO is saved without typing it again; **Scan** in the window finds the channel's PL tone (as on the display); and the offset key knows GMRS repeaters (+5 MHz).
+- The list has a **Tone** column and a **Transmit power** column, and the window sets the power too (KD7YCX Edition 1.7 or later). **New** starts from what the radio is on, offset, tones, colour code and time slot included, so a repeater set on the VFO is saved without typing it again; **Scan** in the window finds the channel's PL tone or DCS code (as on the display), or, with **Scan on the input** ticked, listens on the repeater's input and finds the tone to send it; and the offset key knows GMRS repeaters (+5 MHz).
 
 **Talk groups on a DMR channel:**
 
@@ -162,6 +160,8 @@ Records what the radio hears, every time the squelch opens, and plays it back.
 - **Skip APRS**, in the bar over the list, skips the short bursts of a packet. **Shortest** skips anything shorter than the length it shows. Recordings stay until you delete them.
 - The recordings are ordinary sound files (WAV) that any PC can play. **Open the folder** shows them.
 - **Download as**: WAV or MP3. An MP3 is about half the size. Windows N needs its Media Feature Pack for MP3.
+- **SAVE TRANSMISSION**, in the middle of the deck's display: click it while a station is talking and that transmission is kept in full when it ends, or just after one ends (within a minute) to keep the one just heard. It is kept whatever Shortest and Skip APRS say, and with REC off too.
+- **Join selected**: tick two or more recordings and they are saved as one sound file, oldest first, with half a second between them.
 
 ### SSTV
 
@@ -170,11 +170,23 @@ Slow-scan TV pictures, received and sent on FM.
 - **Receive**: tick it, and every SSTV picture the radio hears is drawn as it comes in, then kept in the Pictures folder with when it came, the mode, the channel and the frequency. Robot 36 and 72, Martin 1 and 2, Scottie 1, 2 and DX, and PD 50, 90, 120 and 180 are recognised by themselves.
 - **Send a picture**: choose one. It is cut to shape, your callsign is put in its corner (untick **Callsign** to leave it off), and the radio sends it at once. **Stop** ends it.
 
+### Waterfall
+
+The radio reads a band one frequency after another, as fast as its receiver allows, and each pass draws a line: spikes for how strong each signal is now, a scale with a tick for each of your saved channels, and under that the last minutes in colour.
+
+- **Pick a range** (2 m, 70 cm, the 70 cm repeaters, marine and weather, GMRS and FRS, around where the radio is, or type one) and press **Start**.
+- **Point at a signal** for its frequency, strength and channel name. **Click it** and the radio goes there, on your saved channel if there is one; **Back** returns it.
+- While it reads the band the radio is on, the radio hears nothing else, and any key on the radio stops it. A beacon or a message still goes out, and the scan carries on after it.
+- **Keep listening** uses the radio's second receiver when the range is on the other band, so the radio goes on hearing its channel.
+- **Wait** is how long the radio stays on each frequency. Shorter is faster; too short and a steady signal reads weaker than it is.
+
+It needs the KD7YCX Edition 1.7 firmware or later.
+
 ### Settings and Details
 
-**Settings**: miles or kilometres (also for the map's scale), the sound when a message arrives, the radio's sound on the PC (the same Listen switch and volume, and **Soften FM sound**), talking on the radio from this PC (the microphone or sound file, and the level), **this station's SSID** (the -7 after the callsign, set in the radio itself), where this station is for distances (a place typed here wins over the radio's), and where the program keeps what it saves.
+**Settings**, all on one page: miles or kilometres (also for the map's scale), the sound when a message arrives, the radio's sound on the PC (the same Listen switch and volume, and **Soften FM sound**), talking on the radio from this PC (the microphone or sound file, and the level; **Start** under the microphone tests it, nothing going on the air), **this station's SSID** (the -7 after the callsign, set in the radio itself), where this station is for distances (a place typed here wins over the radio's), and, on the bar at the top, where the program keeps what it saves.
 
-**Details**: what the program found when it looked for the radio, and what has happened since. **Copy everything** puts it on the clipboard, to paste into an e-mail when asking for help.
+**Details**, a key on that bar, opens a window with what the program found when it looked for the radio, and what has happened since. **Copy everything** puts it on the clipboard, to paste into an e-mail when asking for help.
 
 ## What you need
 
@@ -182,13 +194,13 @@ You need all of these. Without the KD7YCX Edition firmware on the radio, the pro
 
 - A PC with **Windows 10** (version 1903 or later) or **Windows 11**. Nothing else to install.
 - A **TYT MD-9600**. No other radio works with the program yet; more are on the way.
-- **Our firmware on it: the KD7YCX Edition, version 1.6 or later.** Get it from the [firmware's releases](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX/releases). TYT's own firmware and the standard OpenGD77 firmware will not work. Older versions of the KD7YCX Edition work too, with less: 1.5 without talk groups, the offset and tone on the display, the tone scan and the signal strength; 1.4 also without New, editing channels, Tune radio's shift and tone, the colour code and the SSID (and with your own place on the map wrong if the radio has a location set); 1.3 also without PTT, Scan-skip and the time slot; 1.2 also without the sound (Listen and the Audio page).
+- **Our firmware on it: the KD7YCX Edition, version 1.7 or later.** Get it from the [firmware's releases](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX/releases). TYT's own firmware and the standard OpenGD77 firmware will not work. Older versions of the KD7YCX Edition work too, with less: 1.6 without the Waterfall page, DCS codes in the tone scan, the scan on the input and the transmit power; 1.5 without talk groups, the offset and tone on the display, the tone scan and the signal strength; 1.4 also without New, editing channels, Tune radio's shift and tone, the colour code and the SSID (and with your own place on the map wrong if the radio has a location set); 1.3 also without PTT, Scan-skip and the time slot; 1.2 also without the sound (Listen and the Audio page).
 - **The internet**, for the pictures on the Maps page only. Everything else works without it.
 - The radio's **USB cable**, and the **OpenGD77 driver** that the OpenGD77 CPS installs. If you have flashed the firmware from this PC, you already have it.
 
 ## Installing
 
-1. Open the [latest release](https://github.com/kkendall99/OpenGD77-Companion/releases/latest) and click **OpenGD77-Companion-v1.14.zip** (the number may be higher) to download it.
+1. Open the [latest release](https://github.com/kkendall99/OpenGD77-Companion/releases/latest) and click **OpenGD77-Companion-v1.15.zip** (the number may be higher) to download it.
 2. Open the downloaded zip. Inside is one file, **OpenGD77-Companion.exe**. Drag it onto your Desktop.
 3. Double-click it on the Desktop.
 4. The first time, Windows may show a blue box, **"Windows protected your PC"**. That is because the program is new and not from a big company. Click **More info**, then **Run anyway**. Windows asks only once.
@@ -209,7 +221,7 @@ The top of the window says what it found. When the radio is connected it shows t
 
 The radio keeps doing everything it did before: it still decodes, logs and beacons as set up in it. Its own speaker plays as before too; its volume knob does not change the loudness on the PC, so you can turn the radio down and listen from the PC. Sound from the PC is never transmitted.
 
-If the program does not find the radio, the words at the top say why, and the **Details** page lists every port it looked at and what each one answered.
+If the program does not find the radio, the words at the top say why, and the **Details** window (the Details key on the Settings page) lists every port it looked at and what each one answered.
 
 ## Building it yourself
 

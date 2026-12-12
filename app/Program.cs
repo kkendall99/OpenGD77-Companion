@@ -15,15 +15,15 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("OpenGD77 Companion")]
 [assembly: AssemblyProduct("OpenGD77 Companion")]
 [assembly: AssemblyCopyright("Copyright (C) 2026 KD7YCX. OpenGD77 licence, no commercial use.")]
-[assembly: AssemblyVersion("1.14.0.0")]
-[assembly: AssemblyFileVersion("1.14.0.0")]
+[assembly: AssemblyVersion("1.15.0.0")]
+[assembly: AssemblyFileVersion("1.15.0.0")]
 
 namespace OpenGD77Companion
 {
     public static class Program
     {
         public const string Name = "OpenGD77 Companion";
-        public const string Version = "1.14";
+        public const string Version = "1.15";
 
         // Where the program keeps what it hears. The preview (companion/preview)
         // points it somewhere else, so that its pretend stations never mix with real ones.

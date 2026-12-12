@@ -29,6 +29,46 @@ namespace OpenGD77Companion.Preview
 {
     // A sound output that plays to nobody, in real time; or one that will
     // not open, for the picture of that.
+    // A microphone that is not there, for the test on the Settings card: a
+    // steady tone as loud as Loud says, in frames by the clock.
+    internal sealed class PretendMic : ITalkSource
+    {
+        public static volatile float Loud = 0.2f;
+
+        private readonly System.Diagnostics.Stopwatch watch = new System.Diagnostics.Stopwatch();
+        private int given;
+
+        public bool IsFile { get { return false; } }
+        public bool Ended { get { return false; } }
+
+        public bool Start(out string problem)
+        {
+            problem = null;
+            given = 0;
+            watch.Restart();
+            return true;
+        }
+
+        public void Take(List<float[]> frames)
+        {
+            int due = (int)(watch.ElapsedMilliseconds / 20);
+            for (; given < due; given++)
+            {
+                var f = new float[TalkFrame.Samples];
+                for (int i = 0; i < f.Length; i++)
+                {
+                    f[i] = Loud * (float)Math.Sin(2 * Math.PI * 500 * (given * f.Length + i) / 8000.0);
+                }
+                frames.Add(f);
+            }
+        }
+
+        public void Stop()
+        {
+            watch.Stop();
+        }
+    }
+
     internal sealed class PretendSound : ISoundDevice
     {
         private readonly System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
@@ -406,6 +446,12 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "waterfall")
+            {
+                PlayWaterfall();
+                Run();
+                return;
+            }
             if (only == "pictures")
             {
                 PlayPictures();
@@ -448,6 +494,21 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "back")
+            {
+                // Tune radio on a station's panel, the key turned to Back, and Back.
+                After(300, () => radio.State = Pretend.Working);
+                After(5200, () => Page("mapPage"));
+                After(100, () => Do("PickOnMap", "K7DEF"));
+                After(800, () => Shot("back-01-tune-radio"));
+                After(100, () => Do("TuneToStation", "K7DEF"));
+                After(1500, () => Shot("back-02-back"));
+                After(100, () => Do("TuneBack"));
+                After(1500, () => Shot("back-03-gone-back"));
+                After(100, () => form.Close());
+                Run();
+                return;
+            }
             if (only == "propagation")
             {
                 // The Propagation tick box and its ring: the car at now, then
@@ -463,6 +524,24 @@ namespace OpenGD77Companion.Preview
                 After(100, () => Do("StepMap", -1));
                 After(100, () => Do("StepMap", -1));
                 After(900, () => Shot("propagation-02-back-in-time"));
+                After(100, () => form.Close());
+                Run();
+                return;
+            }
+            if (only == "history")
+            {
+                // The History key: the car's panel at now, then its track.
+                After(300, () => radio.State = Pretend.Working);
+                After(5200, () => Page("mapPage"));
+                After(100, () => Do("FitMapToStations"));
+                After(1200, () => Do("PickOnMap", "KF7TRK-9"));
+                After(1200, () => Shot("history-01-off"));
+                After(100, () => Do("ToggleMapHistory"));
+                After(1200, () => Shot("history-02-on"));
+                // How far back, under History: the last 10 minutes, the car's last five places.
+                After(100, () => Do("SetMapHistorySpan", 10));
+                After(1200, () => Shot("history-03-10-minutes"));
+                After(100, () => Do("SetMapHistorySpan", Travel.HistoryAll));
                 After(100, () => form.Close());
                 Run();
                 return;
@@ -549,6 +628,34 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "settings")
+            {
+                // Settings; Details and Packets in their windows; Settings narrow.
+                After(300, () => radio.State = Pretend.Working);
+                for (int i = 0; i < stations.Length; i++)
+                {
+                    int k = i;
+                    After((i == 0) ? 5200 : 150, () => radio.Hear(FrameOf(stations[k])));
+                }
+                After(1000, () => Page("settingsPage"));
+                After(600, () => Shot("settings-01"));
+                After(100, () => Do("OpenDetails"));
+                After(600, () => Shot("settings-02-details"));
+                After(100, () => CloseWindows());
+                After(100, () => Page("heardPage"));
+                After(400, () => Shot("settings-03-aprs-bar"));
+                After(100, () => Do("OpenPackets"));
+                After(600, () => Shot("settings-04-packets"));
+                After(100, () => CloseWindows());
+                After(100, () =>
+                {
+                    Page("settingsPage");
+                    form.Size = form.MinimumSize;
+                });
+                After(600, () => Shot("settings-05-narrow"));
+                Run();
+                return;
+            }
             if (only == "ssid")
             {
                 // The SSID card on the Settings page, set from here to -9.
@@ -558,6 +665,25 @@ namespace OpenGD77Companion.Preview
                 After(400, () => Shot("ssid-settings"));
                 After(100, () => Do("AskSsid", 9));
                 After(1500, () => Shot("ssid-changed"));
+                Run();
+                return;
+            }
+            if (only == "heard")
+            {
+                // The Heard page: Packets, Type, Last, Export Callsigns and
+                // Save List; then a station's Type clicked: the map, its panel open.
+                After(300, () => radio.State = Pretend.Working);
+                for (int i = 0; i < stations.Length; i++)
+                {
+                    int k = i;
+                    After((i == 0) ? 5200 : 250, () => radio.Hear(FrameOf(stations[k])));
+                }
+                After(250, () => radio.Hear(FrameOf(stations[0])));
+                After(250, () => radio.Hear(FrameOf(stations[0])));
+                After(250, () => radio.Hear(FrameOf(stations[2])));
+                After(3000, () => Shot("heard-list"));
+                After(100, () => Do("ShowHeardOnMap", "KJ7XYZ-14"));
+                After(4000, () => Shot("heard-to-map"));
                 Run();
                 return;
             }
@@ -626,8 +752,9 @@ namespace OpenGD77Companion.Preview
                 After(500, () => Shot("tg-edit-added"));
                 After(100, () => typeof(NewForm).GetMethod("Save", Hidden).Invoke(OpenNewForm(), null));
                 After(3000, () => Shot("tg-saved"));
-                After(100, () => Page("detailsPage"));
+                After(100, () => Do("OpenDetails"));
                 After(800, () => Shot("tg-details"));
+                After(100, () => CloseWindows());
                 After(100, () => Page("channelPage"));
                 After(100, () => form.BeginInvoke((Action)(() => Do("OpenNew"))));
                 After(800, () => ((Segmented)typeof(NewForm).GetField("mode", Hidden).GetValue(OpenNewForm())).SelectedIndex = 1);
@@ -677,8 +804,8 @@ namespace OpenGD77Companion.Preview
             if (only == "edit")
             {
                 // A double click on a channel of the Channel page: the window filled in from it
-                // (link 11: with the Scan key beside the tones).
-                radio.LinkVersion = 11;
+                // (link 12: with the Scan key beside the tones, and Scan on the input).
+                radio.LinkVersion = 12;
                 After(300, () => radio.State = Pretend.Working);
                 After(5000, () => Page("channelPage"));
                 After(2500, () => form.BeginInvoke((Action)(() => Do("OpenEdit", 2))));
@@ -827,9 +954,10 @@ namespace OpenGD77Companion.Preview
             After(400, () => Shot("06i-messages-search-nothing"));
             After(100, () => Get<InputBox>("messageSearch").Text = "");
 
-            After(100, () => Page("packetsPage"));
+            After(100, () => Do("OpenPackets"));
             After(200, () => radio.Hear(FrameOf(stations[5])));
             After(500, () => Shot("07-packets"));
+            After(100, () => CloseWindows());
 
             // Channel: the lists come from the radio; then switch.
             After(100, () => Page("channelPage"));
@@ -857,8 +985,9 @@ namespace OpenGD77Companion.Preview
 
             After(100, () => Page("settingsPage"));
             After(400, () => Shot("12-settings"));
-            After(100, () => Page("detailsPage"));
+            After(100, () => Do("OpenDetails"));
             After(400, () => Shot("13-details"));
+            After(100, () => CloseWindows());
 
             // A station's own window.
             After(100, () =>
@@ -1240,8 +1369,9 @@ namespace OpenGD77Companion.Preview
             After(100, () => Page("settingsPage"));
             After(300, () => BringPanelUp("listenSwitch"));
             After(300, () => Shot("69-listen-settings"));
-            After(100, () => Page("detailsPage"));
+            After(100, () => Do("OpenDetails"));
             After(600, () => Shot("70-listen-details"));
+            After(100, () => CloseWindows());
             After(100, () =>
             {
                 Page("heardPage");
@@ -1340,6 +1470,21 @@ namespace OpenGD77Companion.Preview
             After(800, () => Page("settingsPage"));
             After(300, () => BringPanelUp("talkMicChoice"));
             After(600, () => Shot("talk-03-settings"));
+            // The microphone's test: talking, too quiet, and a microphone
+            // that gives no sound at all.
+            After(100, () =>
+            {
+                MicTest.Open = name => new PretendMic();
+                PretendMic.Loud = 0.2f;
+                Do("StartMicTest");
+            });
+            After(1200, () => Shot("talk-test-01-good"));
+            After(100, () => PretendMic.Loud = 0.01f);
+            After(2600, () => Shot("talk-test-02-quiet"));
+            After(100, () => PretendMic.Loud = 0f);
+            After(2600, () => Shot("talk-test-03-no-sound"));
+            After(100, () => Do("StopMicTest"));
+            After(300, () => Shot("talk-test-04-stopped"));
             After(100, () =>
             {
                 radio.State = Pretend.Unplugged;
@@ -1553,11 +1698,81 @@ namespace OpenGD77Companion.Preview
             }
         }
 
+        // The Waterfall page: empty, its first lines, a full picture with the
+        // pointer on a signal, a key pressed on the radio, a wide range, and
+        // a signal clicked (the radio put on it, and Back).
+        private static void PlayWaterfall()
+        {
+            After(300, () =>
+            {
+                radio.LinkVersion = 12;
+                radio.SweepSpeed = 12;   // lines enough for a picture in a few seconds
+                radio.State = Pretend.Working;
+            });
+            After(5000, () => Page("waterPage"));
+            After(1500, () => Shot("waterfall-01-empty"));
+            After(100, () => Get<FlatButton>("waterKey").PerformClick());
+            After(1800, () => Shot("waterfall-02-first-lines"));
+            After(15000, () =>
+            {
+                // On White Tanks 2M, 146.940, a little way down the waterfall.
+                WaterfallView view = Get<WaterfallView>("waterView");
+                int wide = view.Width - Theme.S(54) - Theme.S(14);
+                view.PointAt(new Point(Theme.S(54) + (int)((146.940 - 144.0) / 4.0125 * wide) + 1, view.Height - Theme.S(150)));
+            });
+            After(300, () => Shot("waterfall-03-pointer"));
+            After(100, () => Get<WaterfallView>("waterView").PointAt(new Point(-1, -1)));
+            After(300, () => Shot("waterfall-04-scanning"));
+            After(100, () => radio.EndSweep("key"));
+            After(700, () => Shot("waterfall-05-key-on-radio"));
+            After(100, () =>
+            {
+                Get<ChoiceButton>("waterRange").Choose(2);   // 70 cm repeaters
+                Do("ShowWaterRange");
+                Get<FlatButton>("waterKey").PerformClick();
+            });
+            After(12000, () => Shot("waterfall-06-70cm-repeaters"));
+            After(100, () => Do("OnWaterPicked", 448275000L));   // E Mesa 70cm, a saved channel
+            After(1500, () => Shot("waterfall-07-listening"));
+            After(100, () => Get<FlatButton>("waterBackKey").PerformClick());
+            After(1500, () => Shot("waterfall-08-back"));
+            After(100, () =>
+            {
+                form.ClientSize = new Size(Theme.S(820), form.ClientSize.Height);
+                Get<FlatButton>("waterKey").PerformClick();
+            });
+            After(4000, () => Shot("waterfall-09-narrow"));
+            After(300, () =>
+            {
+                if (!stay)
+                {
+                    form.Close();
+                }
+            });
+        }
+
         private static void PlayAudio()
         {
             After(300, () => radio.State = Pretend.Working);
             After(5000, () => Page("audioPage"));
             After(600, () => Shot("audio-01-empty"));
+            // SAVE TRANSMISSION with recording off: a station talking, Save
+            // pressed, then the transmission ended and saved.
+            After(200, () =>
+            {
+                radio.Talking = true;
+                radio.Signal(-80, true);
+            });
+            After(1600, () => Shot("audio-01b-held"));
+            After(100, () => Do("OnSaveTransmission"));
+            After(400, () => Shot("audio-01c-saving"));
+            After(1, () =>
+            {
+                radio.Talking = false;
+                radio.Signal(PretendRadio.Floor, false);
+            });
+            After(1800, () => Shot("audio-01d-saved"));
+            After(2000, () => { });
             After(100, () => Get<AudioDeck>("deck").RecordKey.PerformClick());
             After(1500, () => Shot("audio-02-armed"));
             for (int i = 0; i < 3; i++)
@@ -1752,6 +1967,18 @@ namespace OpenGD77Companion.Preview
             Shot(name);
         }
 
+        // Every window but the main one closed (Packets and Details are only hidden).
+        private static void CloseWindows()
+        {
+            foreach (Form f in new List<Form>(Enumerate()))
+            {
+                if (f != form)
+                {
+                    f.Close();
+                }
+            }
+        }
+
         private static IEnumerable<Form> Enumerate()
         {
             foreach (Form f in Application.OpenForms)
@@ -1789,7 +2016,10 @@ namespace OpenGD77Companion.Preview
             Rectangle all = form.RectangleToScreen(form.ClientRectangle);
             foreach (Form f in Enumerate())
             {
-                all = Rectangle.Union(all, f.RectangleToScreen(f.ClientRectangle));
+                if (f.Visible)
+                {
+                    all = Rectangle.Union(all, f.RectangleToScreen(f.ClientRectangle));
+                }
             }
             all.Intersect(Screen.PrimaryScreen.Bounds);
             if (all.Width <= 0 || all.Height <= 0)

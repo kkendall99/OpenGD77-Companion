@@ -807,6 +807,7 @@ namespace OpenGD77Companion.Tests
                 MessageConversation(r);
                 SoundConversation(r);
                 TalkConversation(r);
+                SweepConversation(r);
                 MeterConversation(r); // the last: it ends by closing the program's end of the link
 
                 Check(r.Sim.Errors.Count == 0, "no errors inside the simulated radio: " + string.Join("; ", r.Sim.Errors) + "\n" + r.Sim.Stderr);

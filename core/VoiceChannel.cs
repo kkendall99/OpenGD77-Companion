@@ -62,6 +62,52 @@ namespace OpenGD77Companion.Core
         public static IList<int> CtcssTenths { get { return Array.AsReadOnly(Tones); } }
         public static IList<string> DcsCodes { get { return Array.AsReadOnly(Codes); } }
 
+        // The other name of a DCS code. A code is 23 bits sent round and
+        // round: 9 of the code, 3 fixed, 11 check bits (Golay). Sent inverted,
+        // they are the bits of another code sent upright: D023 inverted is
+        // D047, to any receiver. The radio's tone scan finds the bits and
+        // names the upright code, so the words for a code found say the
+        // other name as well. Takes and gives a tone as the link writes it
+        // ("D023" gives "D047I"); "" for a tone that is not a DCS code, or
+        // whose other name is not a code of the radio's list.
+        public static string DcsSameAs(string tone)
+        {
+            Match m = Regex.Match(tone ?? "", "^D([0-7]{3})(I?)$", RegexOptions.CultureInvariant);
+            if (!m.Success)
+            {
+                return "";
+            }
+            uint word = ~DcsWord(Convert.ToUInt32(m.Groups[1].Value, 8)) & 0x7FFFFF;
+            for (int turn = 0; turn < 23; turn++)
+            {
+                uint w = ((word << turn) | (word >> (23 - turn))) & 0x7FFFFF;
+                if (((w >> 9) & 7) == 4 && DcsWord(w & 0x1FF) == w)
+                {
+                    string name = Convert.ToString(w & 0x1FF, 8).PadLeft(3, '0');
+                    if (name != "345" && Array.IndexOf(Codes, name) >= 0) // the list's 345 is 532 by another name
+                    {
+                        return "D" + name + ((m.Groups[2].Length > 0) ? "" : "I");
+                    }
+                }
+            }
+            return "";
+        }
+
+        // The 23 bits of a DCS code: the code, 100, and the check bits.
+        private static uint DcsWord(uint code)
+        {
+            uint data = 0x800 | (code & 0x1FF), check = data;
+            for (int i = 0; i < 12; i++)
+            {
+                if ((check & 1) != 0)
+                {
+                    check ^= 0xC75;
+                }
+                check >>= 1;
+            }
+            return (check << 12) | data;
+        }
+
         // APRS frequencies: a station saying it is on one is saying where its
         // packets go, not where to call it. North America, Europe, Australia, the ISS.
         private static readonly long[] AprsHz = { 144390000, 144800000, 145175000, 145825000 };
@@ -196,6 +242,68 @@ namespace OpenGD77Companion.Core
         public string TabText
         {
             get { return Dmr ? FrequencyText + " DMR" : FrequencyText; }
+        }
+
+        // How well one of the radio's saved channels fits this frequency, for
+        // Tune radio to put the radio on the channel and not its VFO: -1 when
+        // it cannot be used (another receive frequency, FM against DMR, or
+        // receive only); otherwise the more of what the packet names agrees
+        // with the channel, the higher: the transmit frequency most, then the
+        // tone (on DMR the colour code), then the rest.
+        public int Fits(RadioChannel c)
+        {
+            if (c == null || c.RxHz != RxHz || c.IsFm == Dmr || c.RxOnly)
+            {
+                return -1;
+            }
+            int fit = (c.TxHz == TxHz) ? 8 : 0;
+            if (c.HasDetails)
+            {
+                if (Dmr)
+                {
+                    fit += (ColourCode >= 0 && c.ColourCode == ColourCode) ? 4 : 0;
+                    fit += (Slot > 0 && c.Slot == Slot) ? 1 : 0;
+                }
+                else
+                {
+                    fit += (c.TxTone == TxTone) ? 4 : 0;
+                    fit += (c.RxTone == RxTone) ? 2 : 0;
+                }
+            }
+            if (!Dmr && (c.Width == "12.5") == Narrow)
+            {
+                fit += 1;
+            }
+            return fit;
+        }
+
+        // What of a channel that fits differs from what the packet names: its
+        // name ("tone") and in words ("the channel has PL 100.0, the station
+        // names tone 103.5 Hz"); none when the packet named nothing of it (a
+        // band plan shift, no tone given).
+        public List<KeyValuePair<string, string>> Differences(RadioChannel c)
+        {
+            var said = new List<KeyValuePair<string, string>>();
+            if (c == null)
+            {
+                return said;
+            }
+            if (!ShiftAssumed && c.TxHz != TxHz)
+            {
+                string theirs = (c.OffsetText.Length > 0) ? c.OffsetText + " MHz" : "simplex";
+                said.Add(new KeyValuePair<string, string>("offset", "the channel has " + theirs + ", the station names " + ShiftText));
+            }
+            if (c.HasDetails && Dmr && ColourCode >= 0 && c.ColourCode != ColourCode)
+            {
+                said.Add(new KeyValuePair<string, string>("colour code", "the channel has CC" + c.ColourCode.ToString(CultureInfo.InvariantCulture) +
+                                                                         ", the station names CC" + ColourCode.ToString(CultureInfo.InvariantCulture)));
+            }
+            if (c.HasDetails && !Dmr && (ToneTenths > 0 || Dcs != null) && c.TxTone != TxTone)
+            {
+                string theirs = RadioChannel.ToneWords(c.TxTone, "0");
+                said.Add(new KeyValuePair<string, string>("tone", "the channel has " + ((theirs.Length > 0) ? theirs : "no tone") + ", the station names " + ToneText));
+            }
+            return said;
         }
 
         // The first frequency in the text that the radio can be tuned to for

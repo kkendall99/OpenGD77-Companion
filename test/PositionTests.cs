@@ -347,6 +347,14 @@ namespace OpenGD77Companion.Tests
         // frequency spec writes it and as people write it.
         private static void VoiceFrequencies()
         {
+            // A DCS code's other name: inverted, it is another code upright.
+            Program.Equal("D047I", VoiceChannel.DcsSameAs("D023"), "DCS 023 is 047 inverted on the air");
+            Program.Equal("D023", VoiceChannel.DcsSameAs("D047I"), "and 047 inverted is 023");
+            Program.Equal("D244I", VoiceChannel.DcsSameAs("D025"), "DCS 025 is 244 inverted");
+            Program.Equal("D532I", VoiceChannel.DcsSameAs("D343"), "DCS 343 is 532 inverted, not the list's 345");
+            Program.Equal("", VoiceChannel.DcsSameAs("D172I"), "DCS 172 inverted is no code of the list upright");
+            Program.Equal("", VoiceChannel.DcsSameAs("1000"), "a PL tone has no other name");
+
             VoiceChannel v = VoiceChannel.Find("145.310MHz C107 -060 Back in Q_%", 144390000);
             Program.Check(v != null && v.RxHz == 145310000 && v.TxHz == 144710000 && v.TxTone == "1072" && v.RxTone == "1072" && v.Mode == "FM" && !v.ShiftAssumed,
                   "the spec's repeater: " + (v == null ? "none" : v.Text));

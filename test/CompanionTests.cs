@@ -21,6 +21,7 @@ namespace OpenGD77Companion.Tests
         private static void CompanionChecks()
         {
             RadioLineChecks();
+            SweepChecks();
             RadioSettingsChecks();
             MeterLineChecks();
             MeterMotionChecks();
@@ -888,23 +889,22 @@ namespace OpenGD77Companion.Tests
             try
             {
                 Settings fresh = Settings.Load(dir);
-                Check(!fresh.Metric && fresh.HideAfterHours == 0 && fresh.SoundOnMessage && fresh.FlashOnMessage && !fresh.HasMyLocation, "the defaults");
+                Check(!fresh.Metric && fresh.SoundOnMessage && fresh.FlashOnMessage && !fresh.HasMyLocation, "the defaults");
 
                 fresh.Metric = true;
-                fresh.HideAfterHours = 6;
                 fresh.SoundOnMessage = false;
                 fresh.MyLatitude = 33.4484;
                 fresh.MyLongitude = -112.074;
                 fresh.NextMessageNumber = 123;
                 fresh.Save(dir);
                 Settings back = Settings.Load(dir);
-                Check(back.Metric && back.HideAfterHours == 6 && !back.SoundOnMessage && back.FlashOnMessage, "saved and read back");
+                Check(back.Metric && !back.SoundOnMessage && back.FlashOnMessage, "saved and read back");
                 Check(back.HasMyLocation && Math.Abs(back.MyLatitude - 33.4484) < 1e-6 && Math.Abs(back.MyLongitude + 112.074) < 1e-6, "the location");
                 Equal(123, back.NextMessageNumber, "the next message number");
 
                 File.WriteAllText(Path.Combine(dir, Settings.FileName), "garbage\nMetric=1\nHideAfterHours=-3\nMyLatitude=200\n");
                 Settings bad = Settings.Load(dir);
-                Check(bad.Metric && bad.HideAfterHours == 0 && !bad.HasMyLocation, "a damaged file gives what it can, defaults for the rest");
+                Check(bad.Metric && !bad.HasMyLocation, "a damaged file gives what it can, defaults for the rest; a setting no longer kept is passed over");
             }
             finally
             {

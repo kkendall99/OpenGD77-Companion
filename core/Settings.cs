@@ -21,10 +21,6 @@ namespace OpenGD77Companion.Core
         // Kilometres, km/h, °C and hPa instead of miles, mph, °F and mb.
         public bool Metric { get; set; }
 
-        // Stations not heard for this many hours leave the Heard list (not the
-        // file); 0 keeps them all.
-        public int HideAfterHours { get; set; }
-
         // When a message for this station arrives.
         public bool SoundOnMessage { get; set; } = true;
         public bool FlashOnMessage { get; set; } = true;
@@ -78,6 +74,13 @@ namespace OpenGD77Companion.Core
         public int MapLayer { get; set; }
         public int MapOpacity { get; set; } = 100;   // how strongly the map's picture shows under the stations, in percent (MapOpacityLeast to 100)
         public const int MapOpacityLeast = 10;
+        public int WaterRange { get; set; }                       // the Waterfall page's range: a place in its list, the last for the one typed
+        public long WaterFromHz { get; set; } = 144000000;        // the range typed
+        public long WaterToHz { get; set; } = 148000000;
+        public int WaterWaitMs { get; set; } = WaterWaitDefault;  // on each frequency before it is read
+        public const int WaterWaitDefault = 5;
+        public bool WaterListen { get; set; }                     // with the other band's receiver when the range allows, so that the radio goes on hearing its channel
+        public bool WaterPeaks { get; set; } = true;              // the strongest reading of each frequency stays marked
         public double MapLatitude { get; set; } = double.NaN;
         public double MapLongitude { get; set; } = double.NaN;
         public int MapZoom { get; set; }
@@ -85,6 +88,7 @@ namespace OpenGD77Companion.Core
         public bool MapCentreOnSelected { get; set; }   // the map keeps the station whose card is open in its middle, and moves with it (not both on)
         public bool MapPlayLoop { get; set; }           // the station panel's Play starts again from the oldest place after the newest
         public bool MapPropagation { get; set; }        // the station panel's Propagation: a ring round the station, as far as it is reckoned to reach
+        public int MapHistoryMinutes { get; set; } = Travel.HistoryAll;   // the station panel's choice under History: how far back its track goes (Travel.HistoryMinutes)
         public MapFilter MapFilter { get; set; } = new MapFilter();   // which stations the Maps page shows (the Filters window)
 
         public bool HasMapView { get { return !double.IsNaN(MapLatitude) && !double.IsNaN(MapLongitude) && MapZoom > 0; } }
@@ -115,12 +119,6 @@ namespace OpenGD77Companion.Core
                 {
                     case "Metric":
                         s.Metric = value == "1";
-                        break;
-                    case "HideAfterHours":
-                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n))
-                        {
-                            s.HideAfterHours = n;
-                        }
                         break;
                     case "SoundOnMessage":
                         s.SoundOnMessage = value != "0";
@@ -163,6 +161,12 @@ namespace OpenGD77Companion.Core
                         break;
                     case "MapPropagation":
                         s.MapPropagation = value == "1";
+                        break;
+                    case "MapHistoryMinutes":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && Array.IndexOf(Travel.HistoryMinutes, n) >= 0)
+                        {
+                            s.MapHistoryMinutes = n;
+                        }
                         break;
                     case "MapKind":
                         // Before the Filters window (1.13): one kind of packet, as the Type choice.
@@ -276,6 +280,34 @@ namespace OpenGD77Companion.Core
                             s.MapLayer = n;
                         }
                         break;
+                    case "WaterRange":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= 0 && n < 100)
+                        {
+                            s.WaterRange = n;
+                        }
+                        break;
+                    case "WaterFromHz":
+                    case "WaterToHz":
+                        {
+                            long hz;
+                            if (long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out hz) && hz > 0 && hz < int.MaxValue)
+                            {
+                                if (key == "WaterFromHz") { s.WaterFromHz = hz; } else { s.WaterToHz = hz; }
+                            }
+                        }
+                        break;
+                    case "WaterWaitMs":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= SweepPlan.WaitLeastMs && n <= SweepPlan.WaitMostMs)
+                        {
+                            s.WaterWaitMs = n;
+                        }
+                        break;
+                    case "WaterListen":
+                        s.WaterListen = value == "1";
+                        break;
+                    case "WaterPeaks":
+                        s.WaterPeaks = value != "0";
+                        break;
                     case "MapOpacity":
                         if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= MapOpacityLeast && n <= 100)
                         {
@@ -317,7 +349,6 @@ namespace OpenGD77Companion.Core
             {
                 "# OpenGD77 Companion settings. Changed from the program's Settings page.",
                 "Metric=" + (Metric ? "1" : "0"),
-                "HideAfterHours=" + HideAfterHours.ToString(CultureInfo.InvariantCulture),
                 "SoundOnMessage=" + (SoundOnMessage ? "1" : "0"),
                 "FlashOnMessage=" + (FlashOnMessage ? "1" : "0"),
                 "Listen=" + (Listen ? "1" : "0"),
@@ -338,6 +369,12 @@ namespace OpenGD77Companion.Core
                 "MyLongitude=" + (double.IsNaN(MyLongitude) ? "" : MyLongitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "MapLayer=" + MapLayer.ToString(CultureInfo.InvariantCulture),
                 "MapOpacity=" + MapOpacity.ToString(CultureInfo.InvariantCulture),
+                "WaterRange=" + WaterRange.ToString(CultureInfo.InvariantCulture),
+                "WaterFromHz=" + WaterFromHz.ToString(CultureInfo.InvariantCulture),
+                "WaterToHz=" + WaterToHz.ToString(CultureInfo.InvariantCulture),
+                "WaterWaitMs=" + WaterWaitMs.ToString(CultureInfo.InvariantCulture),
+                "WaterListen=" + (WaterListen ? "1" : "0"),
+                "WaterPeaks=" + (WaterPeaks ? "1" : "0"),
                 "MapLatitude=" + (double.IsNaN(MapLatitude) ? "" : MapLatitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "MapLongitude=" + (double.IsNaN(MapLongitude) ? "" : MapLongitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "MapZoom=" + MapZoom.ToString(CultureInfo.InvariantCulture),
@@ -345,6 +382,7 @@ namespace OpenGD77Companion.Core
                 "MapCentreOnSelected=" + (MapCentreOnSelected ? "1" : "0"),
                 "MapPlayLoop=" + (MapPlayLoop ? "1" : "0"),
                 "MapPropagation=" + (MapPropagation ? "1" : "0"),
+                "MapHistoryMinutes=" + MapHistoryMinutes.ToString(CultureInfo.InvariantCulture),
                 "MapAgeMinutes=" + MapFilter.Minutes.ToString(CultureInfo.InvariantCulture),
                 "MapDirect=" + (MapFilter.Direct ? "1" : "0"),
                 "MapDigi=" + (MapFilter.Digi ? "1" : "0"),

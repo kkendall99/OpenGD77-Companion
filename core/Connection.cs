@@ -52,6 +52,7 @@ namespace OpenGD77Companion.Core
             Scan,
             Set,
             Sound,
+            Sweep,
         }
 
         // ZONES, CHANNELS, SELECT, SCAN, or one of MODE, POWER, SQUELCH and
@@ -89,7 +90,7 @@ namespace OpenGD77Companion.Core
         public const string ScanStop = "stop";
         public const string ScanNuisance = "nuisance";
         public const string ScanContinue = "continue";
-        public const string ScanTone = "tone";         // on the VFO: find the PL tone of a signal heard (the VFO quick menu's Tone scan)
+        public const string ScanTone = "tone";         // find the tone of a signal heard (the VFO quick menu's Tone scan): PL, then DCS from link version 12
 
         public const int RoundIntervalMs = 2000;
         public const int IdentifyTimeoutMs = 500;
@@ -98,6 +99,7 @@ namespace OpenGD77Companion.Core
         public const int InfoTimeoutMs = 25000;      // two HELLOs unanswered, and some
         public const int SendAnswerTimeoutMs = 45000; // the radio gives up on a busy channel after 30 seconds
         public const int ControlGapMs = 100;          // between two messages to the radio: it keeps one at a time
+        public const int StraySweepGapMs = 3000;      // between two SWEEP stops for a scan that is nobody's
         public const int AnswerTimeoutMs = 3000;      // for SELECT's answer, or the next line of a list
         public const int RequestTries = 3;
         public const int ListenAskGapMs = 2000;       // before AUDIO is asked again for the same thing
@@ -114,6 +116,7 @@ namespace OpenGD77Companion.Core
         public const string FirmwareForTalkGroups = "KD7YCX Edition v1.6 or later"; // the first that writes TG lists for the PC (link version 11)
         public const string FirmwareForVfoSettings = "KD7YCX Edition v1.6 or later"; // the first that says its offset and tones (link version 11)
         public const string FirmwareForToneScan = "KD7YCX Edition v1.6 or later";    // the first that scans for a tone for the PC (SCAN tone)
+        public const string FirmwareForSweep = "KD7YCX Edition v1.7 or later";       // the first that scans a band for the waterfall (link version 12)
         public const int TgListAnswerMs = 15000;      // TGLISTSET makes a contact for each new talk group: up to 32 writes of the radio's memory
         public const int PttAnswerMs = 600;           // PTT on or off asked again when not answered this soon
         public const int PttTries = 3;
@@ -178,6 +181,8 @@ namespace OpenGD77Companion.Core
         private bool listenAskedFor;      // what the last one asked
         private long lastListenAskAt = long.MinValue / 2;
         private bool strangeSoundSaid;
+        private int sweepId;              // the band scan asked for and not since stopped or ended; 0: none
+        private long lastStraySweepAt = long.MinValue / 2;
         private bool pttWanted;
         private bool pttConfirmed;        // the radio last said PTT ok to PTT on, and has not ended it
         private string pttAsking;         // PTT on or PTT off, sent and not yet answered
@@ -275,6 +280,54 @@ namespace OpenGD77Companion.Core
         // A frame of what the radio is playing: fifty a second while it plays
         // and Listen(true) stands.
         public event Action<SoundFrame> SoundReceived;
+
+        // What became of Sweep() or SweepStop(): SweepStartWord or
+        // SweepStopWord, then "ok" or why not.
+        public event Action<string, string> SweepFinished;
+
+        // The radio has ended the band scan by itself, and why: "key" (a key
+        // or the PTT at the radio), "tx" (it transmitted), "packet" (a packet
+        // of its own or of this PC's went out), "moved" (it was put on
+        // another channel) or "scanning" (a scan of its own began).
+        public event Action<string> SweepEnded;
+
+        // Readings of the band scan: a frame twenty times a second or so.
+        public event Action<SweepFrame> SweepReceived;
+
+        public const string SweepStartWord = "start";
+        public const string SweepStopWord = "stop";
+
+        // Frames of readings since the program started.
+        public long SweepFrames { get; private set; }
+
+        // Starts the radio's band scan for the waterfall, in place of one
+        // going. SweepFinished answers; the readings come by SweepReceived
+        // until SweepStop(), or SweepEnded. False when not connected, or the
+        // radio's firmware has no band scan (Radio.KnowsSweep).
+        public bool Sweep(SweepPlan plan)
+        {
+            if (plan == null || Radio == null || !Radio.KnowsSweep || plan.Id < 1 || plan.Id > 255 || SweepPlan.Problem(plan.LoHz, plan.HiHz) != null ||
+                plan.WaitMs < SweepPlan.WaitLeastMs || plan.WaitMs > SweepPlan.WaitMostMs)
+            {
+                return false;
+            }
+            if (!Ask(new Request { Kind = RequestKind.Sweep, What = SweepStartWord, Channel = plan.Id, Text = plan.RequestText() }))
+            {
+                return false;
+            }
+            sweepId = plan.Id;
+            return true;
+        }
+
+        public bool SweepStop()
+        {
+            if (Radio == null || !Radio.KnowsSweep)
+            {
+                return false;
+            }
+            sweepId = 0;
+            return Ask(new Request { Kind = RequestKind.Sweep, What = SweepStopWord, Text = "SWEEP stop" });
+        }
 
         // Whether the radio is to send what it plays, FM or DMR, to this PC.
         // It may be told before the radio is found, and stands until told
@@ -446,6 +499,18 @@ namespace OpenGD77Companion.Core
             return Ask(new Request { Kind = RequestKind.Scan, What = what, Text = "SCAN " + what });
         }
 
+        // The scan for a tone (ScanTone), on the repeater's input when
+        // inputHz is not 0: SCAN tone in=467725000. Answered as Scan.
+        public bool ToneScan(long inputHz)
+        {
+            if (Radio == null || !Radio.KnowsScan)
+            {
+                return false;
+            }
+            string text = "SCAN " + ScanTone + ((inputHz > 0) ? " in=" + inputHz.ToString(CultureInfo.InvariantCulture) : "");
+            return Ask(new Request { Kind = RequestKind.Scan, What = ScanTone, Text = text });
+        }
+
         // The mode of the channel the radio is on: FM (25 kHz), FMN (12.5) or
         // DMR, as its own keys set it. The channel in the radio's memory is
         // changed, not the codeplug. SetFinished answers, with SetMode and
@@ -555,6 +620,47 @@ namespace OpenGD77Companion.Core
             else
             {
                 text += " txtone=" + v.TxTone + " rxtone=" + v.RxTone;
+            }
+            return Set(SetTune, value, text);
+        }
+
+        // Tunes the VFO back to where it was (was: the radio's INFO from
+        // then, on its VFO): its frequency, mode and squelch; with firmware
+        // that says them (Radio.KnowsVfoSettings) its offset and tones, or on
+        // DMR its colour code and time slot. Older firmware's VFO comes back
+        // simplex, with the tones it has. SetFinished answers as for Tune().
+        public bool TuneBack(RadioStatus was)
+        {
+            if (was == null || Radio == null || was.FrequencyHz <= 0 || was.FrequencyHz > int.MaxValue)
+            {
+                return false;
+            }
+            string mode = RadioSettings.IsMode(was.ModeText) ? was.ModeText : RadioSettings.Modes[0];
+            if (!Radio.KnowsRepeater)
+            {
+                return Tune(was.FrequencyHz, mode, 0);
+            }
+            string value = was.FrequencyHz.ToString(CultureInfo.InvariantCulture);
+            string text = "TUNE freq=" + value + " mode=" + mode;
+            if (mode == "DMR")
+            {
+                text += ((was.ColourCode >= 0) ? " cc=" + was.ColourCode.ToString(CultureInfo.InvariantCulture) : "") +
+                        ((was.Slot > 0) ? " ts=" + was.Slot.ToString(CultureInfo.InvariantCulture) : "");
+            }
+            else
+            {
+                if (was.Squelch >= RadioSettings.SquelchMin && was.Squelch <= RadioSettings.SquelchMax)
+                {
+                    text += " sq=" + was.Squelch.ToString(CultureInfo.InvariantCulture);
+                }
+                if (was.KnowsVfoSettings)
+                {
+                    text += " txtone=" + was.TxTone + " rxtone=" + (was.ToneScanning ? "0" : was.RxTone);
+                }
+            }
+            if (was.KnowsVfoSettings && was.TxHz > 0 && was.TxHz != was.FrequencyHz && was.TxHz <= int.MaxValue)
+            {
+                text += " tx=" + was.TxHz.ToString(CultureInfo.InvariantCulture);
             }
             return Set(SetTune, value, text);
         }
@@ -925,6 +1031,7 @@ namespace OpenGD77Companion.Core
             lastListenAskAt = long.MinValue / 2;
             ListenRefusal = null;
             strangeSoundSaid = false;
+            sweepId = 0;   // the radio ends a scan with the session
             PttReset();
             Say("Connected on " + PortName + ". " + status.Text);
             UpdateRadio(status);
@@ -1008,6 +1115,24 @@ namespace OpenGD77Companion.Core
                     Say("Sound from the radio in a form this program does not know (" + f.Data.Length + " bytes): it is not played.");
                 }
             }
+            else if (f.IsSweep)
+            {
+                SweepFrame readings = SweepFrame.Parse(f.Data);
+                if (readings != null && readings.Id == sweepId)
+                {
+                    SweepFrames++;
+                    SweepReceived?.Invoke(readings);
+                }
+                else if (readings != null && sweepId == 0 && !SweepAsked() && now - lastStraySweepAt >= StraySweepGapMs)
+                {
+                    // A scan nobody here wants: one left going by a copy of
+                    // this program that ended without saying so. The radio
+                    // would stay silent on that band until a key is pressed.
+                    lastStraySweepAt = now;
+                    Say("The radio is scanning a band for a program that is gone: asking it to stop.");
+                    Ask(new Request { Kind = RequestKind.Sweep, What = SweepStopWord, Text = "SWEEP stop" });
+                }
+            }
             else if (f.IsCompanionMessage)
             {
                 string text = f.Text;
@@ -1059,6 +1184,14 @@ namespace OpenGD77Companion.Core
                 else if (text.StartsWith("PTT ", StringComparison.Ordinal))
                 {
                     PttAnswer(text);
+                }
+                else if (text.StartsWith("SWEEP end", StringComparison.Ordinal))
+                {
+                    // Not an answer: the radio's own word that its band scan is over.
+                    string why = text.Substring(9).Trim();
+                    sweepId = 0;
+                    Say("The radio has ended its band scan: " + why + ".");
+                    SweepEnded?.Invoke(why);
                 }
                 else if (text.StartsWith("SIG ", StringComparison.Ordinal))
                 {
@@ -1337,6 +1470,7 @@ namespace OpenGD77Companion.Core
             Request next = requests.First.Value;
             bool startsScan = next.Kind == RequestKind.Scan && next.What == ScanStart;
             bool movesRadio = next.Kind == RequestKind.Select || (next.Kind == RequestKind.Set && (next.What == SetMode || next.What == SetTune));
+            startsScan = startsScan || (next.Kind == RequestKind.Sweep && next.What == SweepStartWord);
             if ((movesRadio || startsScan) && (sending != null || sendQueue.Count > 0))
             {
                 // A packet of ours would go out on the new channel or in the
@@ -1453,6 +1587,21 @@ namespace OpenGD77Companion.Core
                 Say((result == "ok") ? "The radio did as asked: " + r.Text + "." : "The radio refused " + r.Text + ": " + result + ".");
                 SetFinished?.Invoke(r.What, r.Value, result);
             }
+            else if (r.Kind == RequestKind.Sweep && text.StartsWith("SWEEP ", StringComparison.Ordinal))
+            {
+                string result = text.Substring(6);
+                if (result.StartsWith("no ", StringComparison.Ordinal))
+                {
+                    result = result.Substring(3);
+                }
+                asking = null;
+                if (result != "ok" && r.What == SweepStartWord && r.Channel == sweepId)
+                {
+                    sweepId = 0;
+                }
+                Say((result == "ok") ? "The radio did as asked: " + r.Text + "." : "The radio refused " + r.Text + ": " + result + ".");
+                SweepFinished?.Invoke(r.What, result);
+            }
             else if (r.Kind == RequestKind.Sound && text.StartsWith("AUDIO ", StringComparison.Ordinal))
             {
                 string result = text.Substring(6);
@@ -1477,6 +1626,23 @@ namespace OpenGD77Companion.Core
             }
         }
 
+        // A SWEEP request is waiting to go, or for its answer.
+        private bool SweepAsked()
+        {
+            if (asking != null && asking.Kind == RequestKind.Sweep)
+            {
+                return true;
+            }
+            foreach (Request q in requests)
+            {
+                if (q.Kind == RequestKind.Sweep)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private void Fail(Request r, string why)
         {
             switch (r.Kind)
@@ -1495,6 +1661,13 @@ namespace OpenGD77Companion.Core
                     break;
                 case RequestKind.Set:
                     SetFinished?.Invoke(r.What, r.Value, why);
+                    break;
+                case RequestKind.Sweep:
+                    if (r.What == SweepStartWord && r.Channel == sweepId)
+                    {
+                        sweepId = 0;
+                    }
+                    SweepFinished?.Invoke(r.What, why);
                     break;
                 case RequestKind.Sound:
                     // Nobody waits for it: asked again while the radio's INFO

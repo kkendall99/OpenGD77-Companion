@@ -101,7 +101,8 @@ namespace OpenGD77Companion
         private string toneScanTried;                 // the tone it was trying then
         private string tonesBefore = "0 0";           // its send and wait tones at the last look before the scan
         private int toneScanChannel;                  // the channel it was scanning on (RadioChannel.Number), 0 on the VFO
-        private bool toneScanForForm;                 // the Edit window asked for the scan: its answers go there
+        private bool toneScanDcs;                     // the radio's scan tries the DCS codes after the PL tones (link 12)
+        private bool toneScanInput;                   // the scan listens on the repeater's input: it finds the transmit tone only
         private bool channelsStale;                   // a tone was saved in a channel while the Edit window was open: read the lists again when it closes
         private string shiftSavedWords;               // the panel's Set on a channel, written with EDITCH: what to say when the radio has it
         // Changes of channel the radio has not answered yet, by the place asked
@@ -323,7 +324,8 @@ namespace OpenGD77Companion
             skip.Tick = skip.Keep = true;
             skip.Tip = "Tick to leave this channel out of the radio's scan,\nso it is not heard or recorded while scanning. Untick to scan it again.";
             skip.HeadTip = "Ticked channels are left out when the radio scans.\nThe radio keeps this in its channel memory, in every zone the channel is in.";
-            channelList.Add("Transmit", S(150), fill: true);
+            ListColumn power = channelList.Add("Transmit power", S(150), fill: true);
+            power.Tip = "The power this channel transmits at.\nMaster: the power set on the radio itself, with its power keys.\nDouble-click a channel to change it.";
             channelList.CellAt = ChannelCell;
             channelList.CellClicked += (row, column) =>
             {
@@ -483,7 +485,11 @@ namespace OpenGD77Companion
                 case SkipColumn:
                     return new Cell { Ticked = c.Skip };
                 default:
-                    return c.RxOnly ? new Cell { Text = "Receive only", Tag = Tone.Grey } : default(Cell);
+                    if (c.RxOnly)
+                    {
+                        return new Cell { Text = "Receive only", Tag = Tone.Grey };
+                    }
+                    return c.HasPower ? new Cell { Text = c.PowerText, Soft = c.Power == "radio" } : default(Cell);
             }
         }
 
@@ -989,6 +995,14 @@ namespace OpenGD77Companion
 
         private void OnSelectFinished(int zone, int channel, string result)
         {
+            if (WaterSelectFinished(zone, channel, result))
+            {
+                return;   // a click on the Waterfall page, or its Back: said there
+            }
+            if (MapBackFinished(0, zone, channel, result) || MapChannelFinished(zone, channel, result))
+            {
+                return;   // Back or Tune radio on the Maps page: said there
+            }
             string key = WhereKey(zone, channel);
             bool fromBand = false;
             Queue<bool> asked;
@@ -1572,31 +1586,35 @@ namespace OpenGD77Companion
             header.Invalidate();
         }
 
-        // The panel's Scan, or the Edit window's (forForm): the radio
-        // listens for each PL tone in turn and stops on the one a signal it
+        // The panel's Scan, or the Edit window's (ToneScanAfterEdit): the radio
+        // listens for each PL tone in turn, then each DCS code (firmware of
+        // link 12 on), and stops on the one a signal it
         // hears sends, which it then sends and waits for; on a stored channel
         // it writes that tone into the channel. The display shows the tones
         // going by. Null when asked, or why not.
-        private string AskToneScan(bool forForm)
+        private string AskToneScan(bool fromEdit, long inputHz = 0)
         {
             LinkSnapshot now = Fresh();
             if (now == null)
             {
                 return "The radio is not connected.";
             }
-            if (!forForm && !CanSet(now, true, "the tone"))
+            if (!fromEdit && !CanSet(now, true, "the tone"))
             {
                 return null;
             }
-            toneScanForForm = forForm;
             toneScanChannel = now.Radio.IsVfo ? 0 : now.Radio.Channel;
-            AddDetail("Asking the radio to scan for the PL tone on " + (now.Radio.IsVfo ? "" : now.Radio.ChannelName + ", ") + RadioSettings.FrequencyText(now.Radio.FrequencyHz) + " MHz.");
-            worker.Scan(Connection.ScanTone);
+            toneScanDcs = now.Radio.KnowsDcsScan;
+            toneScanInput = inputHz != 0;
+            AddDetail("Asking the radio to scan for the tone on " + (now.Radio.IsVfo ? "" : now.Radio.ChannelName + ", ") +
+                      (toneScanInput ? "its input, " + RadioSettings.FrequencyText(inputHz) : RadioSettings.FrequencyText(now.Radio.FrequencyHz)) + " MHz.");
+            worker.ToneScan(inputHz);
             return null;
         }
 
-        // The Edit window's Scan: the radio must be on the channel edited.
-        private string AskToneScanFor(RadioChannel c)
+        // Why the Edit window's Scan cannot run now, or null: the radio
+        // must be on the channel edited, on FM, and not scanning for a tone.
+        private string ToneScanProblem(RadioChannel c)
         {
             LinkSnapshot now = Fresh();
             if (now == null)
@@ -1613,9 +1631,20 @@ namespace OpenGD77Companion
             }
             if (now.Radio.ToneScanning)
             {
-                return null; // it is scanning already
+                return "The radio is scanning for a tone already. Press STOP on the display to end it first.";
             }
-            return AskToneScan(true);
+            return null;
+        }
+
+        // The Edit window has closed for its Scan: the scan asked for, its
+        // progress and what it finds told on this page.
+        private void ToneScanAfterEdit(RadioChannel c, long inputHz)
+        {
+            string why = ToneScanProblem(c) ?? AskToneScan(true, inputHz);
+            if (why != null)
+            {
+                SayScan(why);
+            }
         }
 
         private void OnToneScanFinished(string result)
@@ -1623,8 +1652,13 @@ namespace OpenGD77Companion
             string words;
             switch (result)
             {
+                case "ok" when toneScanInput:
+                    words = "Listening on the repeater's input for the tone stations send it" + (toneScanDcs ? ": every PL tone, then every DCS code" : "") +
+                            ". The tones move on only while a station is on the air there. It stops on the tone it hears and saves it in the channel as the transmit tone. Press STOP to end it.";
+                    break;
                 case "ok":
-                    words = "Listening for the tone. The radio tries the tones only while a station is on the air: have someone key up the repeater, or wait for a signal. It stops on the tone it hears" +
+                    words = "Listening for the tone" + (toneScanDcs ? ": every PL tone, then every DCS code" : "") +
+                            ". The radio tries the tones only while a station is on the air: have someone key up the repeater, or wait for a signal. It stops on the tone it hears" +
                             ((toneScanChannel != 0) ? " and saves it in the channel" : "") + ". Press SCAN to stop.";
                     break;
                 case "bad request":
@@ -1645,6 +1679,9 @@ namespace OpenGD77Companion
                 case "out of band":
                     words = "The radio cannot use this channel's frequency.";
                     break;
+                case "input out of band":
+                    words = "The radio cannot listen on the input frequency: it is outside the radio's bands.";
+                    break;
                 case "scanning":
                     words = "The radio is scanning. Press SCAN to stop it, then try again.";
                     break;
@@ -1664,16 +1701,6 @@ namespace OpenGD77Companion
                     words = "The radio did not scan for the tone: " + result + ".";
                     break;
             }
-            if (toneScanForForm && newForm != null)
-            {
-                newForm.ToneScanAnswered(result == "ok", words);
-                if (result != "ok")
-                {
-                    toneScanForForm = false;
-                }
-                return;
-            }
-            toneScanForForm = false;
             SayScan(words);
         }
 
@@ -1693,7 +1720,6 @@ namespace OpenGD77Companion
                 {
                     toneScanChannel = radio.Channel; // started at the radio
                 }
-                newForm?.ToneScanTrying(radio.RxTone);
             }
             else if (toneScanWasOn && radio != null)
             {
@@ -1701,32 +1727,36 @@ namespace OpenGD77Companion
                 // steps faster than INFO comes (250 ms), so the tone found may
                 // not be the last one seen tried; stopped first, the tones are
                 // as before it.
-                bool found = radio.RxTone != "0" && radio.RxTone == radio.TxTone &&
-                             ((radio.TxTone + " " + radio.RxTone) != tonesBefore || radio.RxTone == toneScanTried);
+                // On the input, the tone found is the one sent only.
+                bool found = toneScanInput
+                    ? radio.TxTone != "0" && (radio.TxTone != tonesBefore.Split(' ')[0] || radio.TxTone == toneScanTried)
+                    : radio.RxTone != "0" && radio.RxTone == radio.TxTone &&
+                      ((radio.TxTone + " " + radio.RxTone) != tonesBefore || radio.RxTone == toneScanTried);
                 bool channel = toneScanChannel != 0 && !radio.IsVfo && radio.Channel == toneScanChannel;
                 string toneWords = found ? RadioChannel.ToneWords(radio.TxTone, "0") : null;
-                if (newForm != null)
+                string sameAs = found ? VoiceChannel.DcsSameAs(radio.TxTone) : "";
+                if (sameAs.Length > 0)
                 {
-                    newForm.ToneScanEnded(found ? radio.TxTone : null);
+                    // A code found is named upright; a station may call it by its inverted name.
+                    toneWords += " (on the air the same as " + RadioChannel.ToneWords(sameAs, "0") + ")";
                 }
                 if (found && channel)
                 {
                     string name = (radio.ChannelName.Length > 0) ? radio.ChannelName : "the channel";
-                    string words = "Found the tone: " + toneWords + ", saved in " + name + ". The radio sends it with your voice, and its speaker opens only for signals that send it.";
-                    AddDetail("The radio found the tone " + toneWords + " and saved it in " + name + ".");
-                    if (!toneScanForForm)
-                    {
-                        SayScan(words);
-                    }
-                    ReadChannelsAgain(toneScanForForm ? null : words);
+                    string words = toneScanInput
+                        ? "Found the tone on the input: " + toneWords + ", saved in " + name + " as the transmit tone. The radio sends it with your voice; the receive tone is as it was."
+                        : "Found the tone: " + toneWords + ", saved in " + name + ". The radio sends it with your voice, and its speaker opens only for signals that send it.";
+                    AddDetail("The radio found the tone " + toneWords + (toneScanInput ? " on the input" : "") + " and saved it in " + name + ".");
+                    SayScan(words);
+                    ReadChannelsAgain(words);
                 }
-                else if (found && !toneScanForForm)
+                else if (found)
                 {
                     SayScan("Found the tone: " + toneWords + ". The radio now sends it with your voice, and its speaker opens only for signals that send it.");
                 }
                 toneScanTried = null;
                 toneScanChannel = 0;
-                toneScanForForm = false;
+                toneScanInput = false;
             }
             toneScanWasOn = scanning;
         }
@@ -2034,9 +2064,13 @@ namespace OpenGD77Companion
                     long hz;
                     long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out hz);
                     string mhz = RadioSettings.FrequencyText(hz) + " MHz";
-                    if (MapTuneFinished(hz, ok, result))
+                    if (WaterTuneFinished(hz, ok, result))
                     {
-                        break;   // Tune radio on the Maps page: said there
+                        break;   // a click on the Waterfall page, or its Back: said there
+                    }
+                    if (MapTuneFinished(hz, ok, result) || MapBackFinished(hz, 0, 0, result))
+                    {
+                        break;   // Tune radio or Back on the Maps page: said there
                     }
                     if (ok)
                     {
@@ -2438,8 +2472,8 @@ namespace OpenGD77Companion
             {
                 scanner = new NewForm.ToneScanner
                 {
-                    Start = () => AskToneScanFor(c),
-                    Stop = () => { if (worker != null) { worker.Scan(Connection.ScanStop); } },
+                    Check = () => ToneScanProblem(c),
+                    OnInput = radio.KnowsInputScan,
                 };
             }
             using (var form = new NewForm(scale, zones, z.Number, c.RxHz, c.ModeText, null,
@@ -2461,7 +2495,11 @@ namespace OpenGD77Companion
                     if (channelsStale)
                     {
                         channelsStale = false;
-                        ReadChannelsAgain(form.ToneFoundWords);
+                        ReadChannelsAgain(null);
+                    }
+                    if (form.ScanAsked)
+                    {
+                        ToneScanAfterEdit(c, form.ScanInputHz);
                     }
                     return;
                 }
@@ -2477,6 +2515,10 @@ namespace OpenGD77Companion
                     AddDetail("The radio saved the channel " + form.SavedName + (form.SavedName != c.Name ? " (was " + c.Name + ")." : "."));
                     newSaid = form.SavedName + " is saved in the radio.";
                     SayOutcome(newSaid, Tone.Green);
+                    if (form.ScanAsked)
+                    {
+                        ToneScanAfterEdit(c, form.ScanInputHz);
+                    }
                 }
             }
         }

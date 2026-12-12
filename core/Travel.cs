@@ -397,6 +397,31 @@ namespace OpenGD77Companion.Core
             return places;
         }
 
+        // How far back its history goes, the station panel's choice under
+        // History (10 December 2026): from 10 minutes to a week.
+        public static readonly int[] HistoryMinutes = { 10, 30, 60, 120, 180, 240, 360, 720, 1440, 3 * 1440, 7 * 1440 };
+        public static readonly string[] HistoryText =
+        {
+            "Last 10 minutes", "Last 30 minutes", "Last hour", "Last 2 hours", "Last 3 hours", "Last 4 hours", "Last 6 hours",
+            "Last 12 hours", "Last 24 hours", "Last 3 days", "Last week",
+        };
+        public const int HistoryAll = 7 * 1440;
+
+        // Its places (the newest first) that it was at in the last `minutes`:
+        // the newest ones, up to the first it had left before then. A place it
+        // came to earlier and was still at in that time is kept whole. Where it
+        // is now is always kept, however long ago it was heard there.
+        public static List<TravelPlace> Within(List<TravelPlace> places, int minutes, DateTime nowUtc)
+        {
+            DateTime since = nowUtc.AddMinutes(-minutes);
+            int n = 1;
+            while (n < places.Count && places[n].LastUtc >= since)
+            {
+                n++;
+            }
+            return (n >= places.Count) ? places : places.GetRange(0, n);
+        }
+
         // ------------------------------------------------------------------
         // In words.
 

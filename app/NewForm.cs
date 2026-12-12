@@ -35,6 +35,10 @@ namespace OpenGD77Companion
         private const int KindChannel = 0;
         private const int OffsetSimplex = 0, OffsetUp = 1, OffsetDown = 2;
 
+        // The Transmit power choices as the link says them (RadioChannel.Power):
+        // Master, the radio's nine levels, +W-.
+        private static readonly string[] PowerValues = { "radio", "100", "250", "500", "750", "1000", "5000", "10000", "25000", "40000", "+W-" };
+
         private readonly float scale;
         private readonly IList<RadioZone> zones;
         private readonly Func<string, string> sendZone;
@@ -58,8 +62,13 @@ namespace OpenGD77Companion
         private readonly InputBox txTone, rxTone;
         private readonly FlatButton scanKey;  // the radio finds the tone (editing an FM channel the radio is on); null otherwise
         private readonly ToneScanner scanner;
-        private bool toneScanning;            // the Scan key asked, and the scan has not ended
+        private readonly TickLabel inputTick; // Scan listens on the repeater's input, the transmit frequency; null when the radio cannot
+        private long inputHz;                 // that frequency as typed now; 0 on a simplex channel (the tick then hidden)
+        private string openedAs;              // the channel as the window opened with it (its EDITCH), to see whether Scan must save first
         private readonly TextLabel ccLegend, slotLegend, tgLegend, listLegend, dmrNote;
+        private readonly TextLabel powerLegend, powerNote;
+        private readonly ChoiceButton power;
+        private readonly bool knowsPower;     // the radio says and sets a channel's power (link version 12): the Transmit power row
         private readonly ChoiceButton colourCode, tgList;
         private readonly Segmented slot;
         private readonly InputBox talkGroup;
@@ -94,15 +103,22 @@ namespace OpenGD77Companion
 
         // A tone the radio found and saved in the channel while the window
         // was open, in words for the page; null when none.
-        public string ToneFoundWords { get; private set; }
 
-        // How the Scan key works the radio: Start asks it to scan for the
-        // tone (null when asked, or why not), Stop ends the scan.
+        // The Scan key: Check says why the radio cannot scan this channel
+        // for its tone now (null when it can). OnInput: its firmware can
+        // listen on the repeater's input. The scan itself is asked for once
+        // the window has closed (ScanAsked).
         public sealed class ToneScanner
         {
-            public Func<string> Start;
-            public Action Stop;
+            public Func<string> Check;
+            public bool OnInput;
         }
+
+        // Scan was pressed: the window closed (saved first when something
+        // was changed) for the radio to scan for the tone, on the repeater's
+        // input, ScanInputHz, when it is not 0.
+        public bool ScanAsked { get; private set; }
+        public long ScanInputHz { get; private set; }
 
         // zones: the radio's, All Channels last. zonePicked: RadioZone.Number
         // of the zone picked on the page. rxHz and radioMode: what the radio
@@ -120,6 +136,7 @@ namespace OpenGD77Companion
             this.scanner = (editing != null) ? scanner : null;
             writesLists = writer != null;
             this.editing = editing;
+            knowsPower = (editing != null) ? editing.HasPower : (now != null && now.KnowsChannelPower);
             this.scale = scale;
             this.zones = zones;
             this.sendZone = sendZone;
@@ -192,6 +209,11 @@ namespace OpenGD77Companion
             offsetBox.Box.MaxLength = 10;
             offsetBox.Box.AccessibleName = "Offset in MHz";
             freqNote = Words.Line("", Theme.Small, Theme.TextSoft);
+            powerLegend = Words.Legend("Transmit power");
+            power = new ChoiceButton { AccessibleName = "Transmit power" };
+            power.SetChoices(PowerNames(), 0);
+            power.RuleAfter = 0;
+            powerNote = Words.Line("", Theme.Small, Theme.TextSoft);
 
             // FM and FMN: the tones.
             txToneLegend = Words.Legend("Transmit tone");
@@ -205,9 +227,14 @@ namespace OpenGD77Companion
             toneNote = Words.Line(ToneHint, Theme.Small, Theme.TextSoft);
             if (this.scanner != null)
             {
-                scanKey = new FlatButton { Text = "Scan", AccessibleName = "Have the radio find the repeater's PL tone and save it in this channel" };
+                scanKey = new FlatButton { Text = "Scan", AccessibleName = "Close this window and have the radio find the repeater's tone and save it in this channel" };
                 scanKey.FitWidth();
                 scanKey.Click += (s, e) => ScanClicked();
+                if (this.scanner.OnInput)
+                {
+                    inputTick = new TickLabel { Text = "Scan on the input", AccessibleName = "Scan listens on the repeater's input and finds the tone to send it" };
+                    inputTick.FitWidth();
+                }
             }
             widthLegend = Words.Legend("Channel width");
             channelWidth = new Segmented { AccessibleName = "Channel width" };
@@ -268,7 +295,7 @@ namespace OpenGD77Companion
                 zoneNameLegend, zoneNameCount, zoneName, zoneNote,
                 modeLegend, mode, modeNote,
                 nameLegend, nameCount, channelName, inZoneLegend, inZone,
-                rxLegend, rxBox, offsetLegend, offset, offsetBox, freqNote,
+                rxLegend, rxBox, offsetLegend, offset, offsetBox, freqNote, powerLegend, power, powerNote,
                 txToneLegend, txTone, rxToneLegend, rxTone, toneNote, widthLegend, channelWidth,
                 ccLegend, colourCode, slotLegend, slot, tgLegend, talkGroup, listLegend, tgList, dmrNote,
                 tgRows, tgName, addTg, copyList, shareNote, share,
@@ -285,12 +312,16 @@ namespace OpenGD77Companion
             {
                 card.Controls.Add(scanKey);
             }
+            if (inputTick != null)
+            {
+                card.Controls.Add(inputTick);
+            }
             Controls.Add(card);
             Controls.Add(cancel);
             Controls.Add(saveKey);
 
             int tab = 0;
-            foreach (Control c in new Control[] { kind, mode, zoneName, channelName, inZone, rxBox, offset, offsetBox, txTone, rxTone, scanKey, channelWidth, colourCode, slot, copyList, talkGroup, tgName, addTg, share, tgList, saveKey, cancel })
+            foreach (Control c in new Control[] { kind, mode, zoneName, channelName, inZone, rxBox, offset, offsetBox, power, txTone, rxTone, scanKey, channelWidth, colourCode, slot, copyList, talkGroup, tgName, addTg, share, tgList, saveKey, cancel })
             {
                 if (c != null)
                 {
@@ -301,6 +332,7 @@ namespace OpenGD77Companion
             kind.SelectedIndexChanged += (s, e) => Changed();
             mode.SelectedIndexChanged += (s, e) => Changed();
             channelWidth.SelectedIndexChanged += (s, e) => Changed();
+            power.SelectedIndexChanged += (s, e) => Changed();
             offset.SelectedIndexChanged += (s, e) =>
             {
                 long rx;
@@ -386,6 +418,17 @@ namespace OpenGD77Companion
             public Action<int, string> Name;                  // talk group, name
         }
 
+        // "Master", "100 mW" ... "40 W", "+W-".
+        private static string[] PowerNames()
+        {
+            var names = new string[PowerValues.Length];
+            for (int i = 0; i < PowerValues.Length; i++)
+            {
+                names[i] = RadioChannel.PowerWords(PowerValues[i]);
+            }
+            return names;
+        }
+
         // The channel edited, as the radio has it.
         private void FillFrom(RadioChannel c)
         {
@@ -402,6 +445,7 @@ namespace OpenGD77Companion
             rxTone.Text = NewChannel.ToneText(c.RxTone);
             colourCode.SetChoices(Codes(), Math.Max(0, Math.Min(15, c.ColourCode)));
             slot.SelectedIndex = (c.Slot == 2) ? 1 : 0;
+            power.SetChoices(PowerNames(), Math.Max(0, Array.IndexOf(PowerValues, c.Power)));
             if (!writesLists)
             {
                 talkGroup.Text = (c.TalkGroup > 0) ? c.TalkGroup.ToString(CultureInfo.InvariantCulture) : "";
@@ -467,6 +511,12 @@ namespace OpenGD77Companion
         {
             base.OnShown(e);
             channelName.Box.Focus();
+            if (scanner != null && editing != null)
+            {
+                string problem;
+                NewChannel c = Channel(out problem);
+                openedAs = (c != null) ? c.RequestText() : null;
+            }
         }
 
         private bool IsZone { get { return kind.SelectedIndex != KindChannel; } }
@@ -721,6 +771,7 @@ namespace OpenGD77Companion
                 steps.Clear();
                 pending = null;
                 saving = false;
+                ScanAsked = false;
                 Say(Refusal(result, name), Tone.Amber);
                 Changed();
                 return;
@@ -738,6 +789,7 @@ namespace OpenGD77Companion
                 Close();
                 return;
             }
+            ScanAsked = false;
             Say(Refusal(result, name), Tone.Amber);
             Changed();
         }
@@ -753,90 +805,47 @@ namespace OpenGD77Companion
             toneNote.ForeColor = ink;
         }
 
-        // Scan, or Stop while it scans.
+        // Scan: the window closes and the radio scans, which can take a long
+        // time; the Channel page tells how it goes and what it found, and
+        // the display's STOP ends it. What was typed is saved first, if
+        // anything was changed: the tone found is written into the channel
+        // as the radio holds it.
         private void ScanClicked()
         {
-            if (toneScanning)
+            if (saving)
             {
-                SayTone("Stopping the scan...", Theme.TextSoft);
-                scanner.Stop();
                 return;
             }
-            string why = scanner.Start();
+            string why = scanner.Check();
             if (why != null)
             {
                 SayTone(why, Theme.AmberInk);
                 return;
             }
-            toneScanning = true;
-            scanKey.Text = "Stop";
-            scanKey.AccessibleName = "Stop the tone scan";
-            SayTone("Asking the radio to scan for the tone...", Theme.TextSoft);
-        }
-
-        // The radio's answer to Scan: words for the line under the tones.
-        public void ToneScanAnswered(bool ok, string words)
-        {
-            if (!toneScanning)
+            string problem;
+            NewChannel c = Channel(out problem);
+            if (c != null && problem == null)
             {
+                problem = c.Problem();
+            }
+            if (problem != null)
+            {
+                Say(problem, Tone.Amber);
                 return;
             }
-            if (!ok)
+            ScanAsked = true;
+            ScanInputHz = (inputTick != null && inputTick.Checked && Mode != "DMR") ? inputHz : 0;
+            if (c.RequestText() != openedAs)
             {
-                ScanOver();
-                SayTone(words, Theme.AmberInk);
+                Save(); // the scan is asked for once the radio has saved it and the window closed
+                if (!saving)
+                {
+                    ScanAsked = false;
+                }
                 return;
             }
-            SayTone("Listening. The radio tries the tones only while a station is on the air: have someone key up the repeater. It stops on the tone it hears and saves it.", Theme.TextSoft);
-        }
-
-        // The tone the scan is trying now.
-        public void ToneScanTrying(string tone)
-        {
-            if (toneScanning)
-            {
-                SayTone("On " + RadioChannel.ToneWords(tone, "0") + ". The tones move on only while a station is on the air: have someone key up the repeater.", Theme.TextSoft);
-            }
-        }
-
-        // The scan is over: found, the tone it found ("1000"), saved in the
-        // channel by the radio; null when stopped first.
-        public void ToneScanEnded(string found)
-        {
-            if (!toneScanning)
-            {
-                return;
-            }
-            ScanOver();
-            if (found == null)
-            {
-                SayTone("The scan stopped before it heard a tone. The tones are as they were.", Theme.TextSoft);
-                return;
-            }
-            txTone.Text = NewChannel.ToneText(found);
-            rxTone.Text = NewChannel.ToneText(found);
-            string words = RadioChannel.ToneWords(found, "0");
-            ToneFoundWords = "Found the tone " + words + " and saved it in " + editing.Name + ".";
-            SayTone("Found " + words + " and saved it in the channel: sent with your voice, and waited for before the speaker opens.", Theme.GreenInk);
-        }
-
-        private void ScanOver()
-        {
-            toneScanning = false;
-            scanKey.Text = "Scan";
-            scanKey.AccessibleName = "Have the radio find the repeater's PL tone and save it in this channel";
-        }
-
-        // Closed without saving while the radio scans: the scan ends with
-        // it. Save needs nothing: the radio ends the scan before writing.
-        protected override void OnFormClosed(FormClosedEventArgs e)
-        {
-            if (toneScanning && DialogResult != DialogResult.OK)
-            {
-                toneScanning = false;
-                scanner.Stop();
-            }
-            base.OnFormClosed(e);
+            DialogResult = DialogResult.Cancel;
+            Close();
         }
 
         private string Refusal(string result, string name)
@@ -897,11 +906,25 @@ namespace OpenGD77Companion
             nameCount.Text = NewChannel.CleanName(channelName.Text).Length.ToString(CultureInfo.InvariantCulture) + " / 16";
             modeNote.Text = (Mode == "DMR") ? "Digital: a DMR repeater or hotspot." : "Analogue: repeaters, simplex, GMRS.";
             offsetBox.Enabled = offset.SelectedIndex != OffsetSimplex;
+            string pw = PowerValues[Math.Max(0, power.SelectedIndex)];
+            powerNote.Text = (pw == "radio") ? "The power set on the radio, with its power keys."
+                           : (pw == "+W-") ? "The User Power set in the radio's Options."
+                           : "Always this power on this channel.";
 
             long rx, tx;
             string problem;
             Frequencies(out rx, out tx, out problem);
             freqNote.Text = (problem == null) ? "Receives on " + RadioSettings.FrequencyText(rx) + " MHz, transmits on " + RadioSettings.FrequencyText(tx) + " MHz." : "";
+            if (inputTick != null)
+            {
+                // The input is where the channel transmits: a repeater's has one of its own.
+                inputHz = (problem == null && tx != rx) ? tx : 0;
+                if (inputHz != 0)
+                {
+                    inputTick.Text = "Scan on the input, " + RadioSettings.FrequencyText(inputHz) + " MHz";
+                    inputTick.FitWidth();
+                }
+            }
             saveKey.Enabled = !saving;
             if (!saving && noticeShown && notice.Tone == Tone.Grey)
             {
@@ -1062,6 +1085,7 @@ namespace OpenGD77Companion
                 Name = NewChannel.CleanName(channelName.Text),
                 Zone = zones[Math.Max(0, inZone.SelectedIndex)].Number,
                 Mode = Mode,
+                Power = knowsPower ? PowerValues[Math.Max(0, power.SelectedIndex)] : "",
             };
             long rx, tx;
             Frequencies(out rx, out tx, out problem);
@@ -1229,6 +1253,10 @@ namespace OpenGD77Companion
             {
                 c.Visible = !zone;
             }
+            foreach (Control c in new Control[] { powerLegend, power, powerNote })
+            {
+                c.Visible = !zone && knowsPower;
+            }
             foreach (Control c in new Control[] { txToneLegend, txTone, rxToneLegend, rxTone, toneNote, widthLegend, channelWidth })
             {
                 c.Visible = fm;
@@ -1236,6 +1264,10 @@ namespace OpenGD77Companion
             if (scanKey != null)
             {
                 scanKey.Visible = fm;
+            }
+            if (inputTick != null)
+            {
+                inputTick.Visible = fm && inputHz != 0;
             }
             foreach (Control c in new Control[] { ccLegend, colourCode, slotLegend, slot, tgLegend, talkGroup, dmrNote })
             {
@@ -1301,6 +1333,15 @@ namespace OpenGD77Companion
                 freqNote.SetBounds(pad, y, width, freqNote.Height);
                 y += freqNote.Height + S(16);
 
+                if (knowsPower)
+                {
+                    powerLegend.SetBounds(pad, y, half, powerLegend.Height);
+                    y += powerLegend.Height + S(4);
+                    power.SetBounds(pad, y, half, power.Height);
+                    powerNote.SetBounds(right, y, half, power.Height);
+                    y += power.Height + S(16);
+                }
+
                 if (fm)
                 {
                     txToneLegend.SetBounds(pad, y, half, txToneLegend.Height);
@@ -1317,6 +1358,11 @@ namespace OpenGD77Companion
                         rxTone.SetBounds(right, y, half, rxTone.Height);
                     }
                     y += txTone.Height + S(6);
+                    if (inputTick != null && inputHz != 0) // not Visible: false until the window is shown
+                    {
+                        inputTick.Location = new Point(right, y);
+                        y += inputTick.Height + S(2);
+                    }
                     toneNote.SetBounds(pad, y, width, toneNote.Height);
                     y += toneNote.Height + S(16);
                     widthLegend.SetBounds(pad, y, width, widthLegend.Height);

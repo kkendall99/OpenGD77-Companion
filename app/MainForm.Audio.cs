@@ -7,7 +7,8 @@
 // play the recordings, one after another in the order they were made; the
 // knob sets how loud they play. Under it the list of recordings: over it a
 // strip with the channel filter, how many it shows, the recorder's two
-// choices (Skip APRS, Shortest), a key to delete those ticked and a key to
+// choices (Skip APRS, Shortest), Download as, a key to download those ticked
+// joined into one file (oldest first), a key to delete them and a key to
 // open the folder; a narrow window puts the two choices on a second row; in it
 // a tick box, when, the channel, the frequency, the mode and how long, then a
 // key to download a copy and a key to delete it (after asking). The box in
@@ -67,6 +68,7 @@ namespace OpenGD77Companion
         private readonly HashSet<string> ticked = new HashSet<string>(StringComparer.Ordinal);   // the files of the recordings ticked
         private string tickAnchor;           // the last box clicked, where a Shift+click's run starts
         private FlatButton deleteTicked;
+        private FlatButton joinTicked;       // the recordings ticked, saved as one file
 
         private static readonly string[] FixedFilterText = { "All", "DMR", "VHF", "UHF" };   // in the order of RecordingFilterKind
         private Panel filterBar;
@@ -111,6 +113,7 @@ namespace OpenGD77Companion
             deck.PlayKey.Click += (s, e) => OnPlayPressed();
             deck.RecordKey.Click += (s, e) => OnRecordPressed();
             deck.SeekAsked += OnSeekAsked;
+            deck.SaveAsked += OnSaveTransmission;
             deck.Knob.Follow(settings.PlaybackVolume);
             deck.Knob.Turned += v =>
             {
@@ -147,6 +150,10 @@ namespace OpenGD77Companion
             deleteTicked.FitWidth();
             deleteTicked.Click += (s, e) => DeleteTickedRecordings();
             tips.SetToolTip(deleteTicked, "Delete every recording ticked in the list below.\nTick the box in the heading to tick them all.");
+            joinTicked = new FlatButton { Text = "Join selected", Icon = Glyph.Download, Enabled = false, Height = StripKey, Compact = true };
+            joinTicked.FitWidth();
+            joinTicked.Click += (s, e) => JoinTickedRecordings();
+            tips.SetToolTip(joinTicked, "Download the recordings ticked below as one sound file, oldest first,\nwith half a second between them (WAV or MP3: Download as).");
             skipPackets = new TickLabel { Text = "Skip APRS", Checked = settings.RecordSkipPackets };
             skipPackets.FitWidth();
             skipPackets.CheckedChanged += (s, e) =>
@@ -207,6 +214,7 @@ namespace OpenGD77Companion
             filterBar.Controls.Add(downloadAsLabel);
             filterBar.Controls.Add(downloadAsChoice);
             filterBar.Controls.Add(openFolder);
+            filterBar.Controls.Add(joinTicked);
             filterBar.Controls.Add(deleteTicked);
 
             Card card = FillCard();
@@ -219,7 +227,7 @@ namespace OpenGD77Companion
             };
             ListColumn tick = recordingsView.Add("", S(40));
             tick.Keep = tick.Tick = true;
-            tick.Tip = "Tick to select it, then Delete selected above.\nShift+click ticks every one from the last box clicked.";
+            tick.Tip = "Tick to select it, then Join selected or Delete selected above.\nShift+click ticks every one from the last box clicked.";
             tick.HeadTip = "Select all: tick every recording in the list";
             recordingsView.HeadingTick = () => (ticked.Count == 0) ? CheckState.Unchecked
                                              : (ticked.Count >= recordingRows.Count) ? CheckState.Checked : CheckState.Indeterminate;
@@ -300,10 +308,13 @@ namespace OpenGD77Companion
             Menus.Add(menu, "Download a copy...", () => DownloadRecording(SelectedRecording()));
             Menus.Add(menu, "Show the file in its folder", () => OpenRecordingsFolder(SelectedRecording()));
             Menus.Add(menu, "Delete it", () => DeleteRecording(SelectedRecording()));
+            ToolStripItem joinAll = Menus.Add(menu, "Join the selected into one file...", JoinTickedRecordings);
             ToolStripItem deleteAll = Menus.Add(menu, "Delete the selected", DeleteTickedRecordings);
             menu.Opening += (s, e) =>
             {
                 e.Cancel = SelectedRecording() == null;
+                joinAll.Visible = ticked.Count > 1;
+                joinAll.Text = "Join the " + Count(ticked.Count, "selected recording", "selected recordings") + " into one file...";
                 deleteAll.Visible = ticked.Count > 0;
                 deleteAll.Text = "Delete the " + Count(ticked.Count, "selected recording", "selected recordings");
             };
@@ -571,7 +582,7 @@ namespace OpenGD77Companion
             int pad = StripPad, high = StripKey, gap = S(16);
             int choices = skipPackets.Width + gap + shortestLabel.Width + S(6) + shortestChoice.Width +
                           gap + downloadAsLabel.Width + S(6) + downloadAsChoice.Width;
-            int keys = deleteTicked.Width + S(6) + openFolder.Width;
+            int keys = joinTicked.Width + S(6) + deleteTicked.Width + S(6) + openFolder.Width;
             int left = filterLabel.Width + S(8) + recordingFilter.Width + S(6) + showAllKey.Width;
             // One row while there is room for all of it and a short count;
             // in a narrow window the two choices go on a second row.
@@ -589,17 +600,18 @@ namespace OpenGD77Companion
             showAllKey.Location = new Point(recordingFilter.Right + S(6), y);
             openFolder.Location = new Point(filterBar.Width - pad - openFolder.Width, y);
             deleteTicked.Location = new Point(openFolder.Left - S(6) - deleteTicked.Width, y);
+            joinTicked.Location = new Point(deleteTicked.Left - S(6) - joinTicked.Width, y);
             int x, choicesY;
             if (twoRows)
             {
                 filterRule = -1;
                 x = pad;
                 choicesY = StripHigh + y;
-                recordingCount.SetBounds(showAllKey.Right + S(12), y, Math.Max(0, deleteTicked.Left - showAllKey.Right - S(24)), high);
+                recordingCount.SetBounds(showAllKey.Right + S(12), y, Math.Max(0, joinTicked.Left - showAllKey.Right - S(24)), high);
             }
             else
             {
-                filterRule = deleteTicked.Left - gap;
+                filterRule = joinTicked.Left - gap;
                 x = filterRule - gap - choices;
                 choicesY = y;
                 recordingCount.SetBounds(showAllKey.Right + S(12), y, Math.Max(0, x - showAllKey.Right - S(12) - gap), high);
@@ -760,7 +772,7 @@ namespace OpenGD77Companion
         }
 
         // How many there are and how many are ticked, over the list, and the
-        // key that deletes them.
+        // keys that join and delete them. Joining takes two or more.
         private void ShowTicked()
         {
             int all = recordings.Count;
@@ -772,14 +784,17 @@ namespace OpenGD77Companion
                 text += ", " + ticked.Count.ToString(CultureInfo.InvariantCulture) + " selected";
             }
             recordingCount.Text = text;
-            string key = (ticked.Count > 0) ? "Delete " + ticked.Count.ToString(CultureInfo.InvariantCulture) + " selected" : "Delete selected";
-            if (deleteTicked.Text != key)
+            string many = (ticked.Count > 0) ? ticked.Count.ToString(CultureInfo.InvariantCulture) + " selected" : "selected";
+            if (deleteTicked.Text != "Delete " + many)
             {
-                deleteTicked.Text = key;
+                deleteTicked.Text = "Delete " + many;
                 deleteTicked.FitWidth();
+                joinTicked.Text = "Join " + many;
+                joinTicked.FitWidth();
                 PlaceFilterBar();
             }
             deleteTicked.Enabled = ticked.Count > 0;
+            joinTicked.Enabled = ticked.Count > 1;
         }
 
         private void DeleteTickedRecordings()
@@ -854,7 +869,44 @@ namespace OpenGD77Companion
             {
                 return;
             }
-            string from = recordings.PathOf(r);
+            SaveSoundCopy(new List<Recording> { r }, "Download a copy of the recording", System.IO.Path.GetFileNameWithoutExtension(r.File),
+                          "A copy of the recording");
+        }
+
+        // The recordings ticked, oldest first, as one sound file: half a
+        // second of silence between each two. Saved as Download saves one.
+        private const int JoinGapMs = 500;
+        private const int JoinLongestHours = 6;
+
+        private void JoinTickedRecordings()
+        {
+            List<Recording> list = recordingRows.FindAll(r => ticked.Contains(r.File));
+            if (list.Count < 2)
+            {
+                return;
+            }
+            list.Sort((a, b) => a.StartUtc.CompareTo(b.StartUtc));
+            long ms = 0;
+            foreach (Recording r in list)
+            {
+                ms += r.Ms + JoinGapMs;
+            }
+            if (ms > JoinLongestHours * 3600000L)
+            {
+                MessageBox.Show(this, "Together they are more than " + JoinLongestHours.ToString(CultureInfo.InvariantCulture) +
+                                " hours long, too long for one file. Select fewer.", "Too long to join", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            string name = System.IO.Path.GetFileNameWithoutExtension(list[0].File) + " (" + list.Count.ToString(CultureInfo.InvariantCulture) + " joined)";
+            SaveSoundCopy(list, "Download the " + list.Count.ToString(CultureInfo.InvariantCulture) + " selected recordings as one file", name,
+                          "The " + list.Count.ToString(CultureInfo.InvariantCulture) + " selected recordings joined and");
+        }
+
+        // The recordings, one or several joined, saved where the person picks
+        // as WAV or MP3 (Download as, or the type picked in the dialog). One
+        // as WAV is its file copied as it is.
+        private void SaveSoundCopy(List<Recording> list, string title, string name, string said)
+        {
             string start = downloadFolder;
             if (start == null || !System.IO.Directory.Exists(start))
             {
@@ -866,10 +918,10 @@ namespace OpenGD77Companion
             }
             using (var dialog = new SaveFileDialog
             {
-                Title = "Download a copy of the recording",
+                Title = title,
                 Filter = "WAV sound file (*.wav)|*.wav|MP3 sound file, smaller (*.mp3)|*.mp3",
                 FilterIndex = settings.DownloadMp3 ? 2 : 1,
-                FileName = System.IO.Path.GetFileNameWithoutExtension(r.File),
+                FileName = name,
                 AddExtension = true,
                 DefaultExt = settings.DownloadMp3 ? "mp3" : "wav",
                 InitialDirectory = start,
@@ -883,39 +935,61 @@ namespace OpenGD77Companion
                 // The type picked, unless the name typed says otherwise.
                 string ending = System.IO.Path.GetExtension(dialog.FileName).ToLowerInvariant();
                 bool mp3 = (ending == ".mp3") || (ending != ".wav" && dialog.FilterIndex == 2);
+                string to = System.IO.Path.GetFullPath(dialog.FileName);
+                bool onItself = list.Exists(r => string.Equals(System.IO.Path.GetFullPath(recordings.PathOf(r)), to, StringComparison.OrdinalIgnoreCase));
+                Cursor = Cursors.WaitCursor;
                 try
                 {
-                    if (mp3)
+                    if (list.Count == 1 && !mp3)
                     {
-                        string problem;
-                        short[] samples = Wav.Read(from, out problem);
-                        if (samples == null)
+                        if (!onItself)
                         {
-                            throw new System.IO.IOException(problem);
-                        }
-                        Cursor = Cursors.WaitCursor;
-                        try
-                        {
-                            problem = Mp3File.Write(dialog.FileName, samples);
-                        }
-                        finally
-                        {
-                            Cursor = Cursors.Default;
-                        }
-                        if (problem != null)
-                        {
-                            throw new System.IO.IOException(problem);
+                            System.IO.File.Copy(recordings.PathOf(list[0]), dialog.FileName, true);
                         }
                     }
-                    else if (!string.Equals(System.IO.Path.GetFullPath(dialog.FileName), System.IO.Path.GetFullPath(from), StringComparison.OrdinalIgnoreCase))
+                    else
                     {
-                        System.IO.File.Copy(from, dialog.FileName, true);
+                        if (onItself)
+                        {
+                            throw new System.IO.IOException("that is one of the recordings. Pick another name or folder");
+                        }
+                        var parts = new List<short[]>();
+                        foreach (Recording r in list)
+                        {
+                            string problem;
+                            short[] samples = Wav.Read(recordings.PathOf(r), out problem);
+                            if (samples == null)
+                            {
+                                throw new System.IO.IOException((list.Count == 1) ? problem
+                                    : "the recording from " + WhenText(r.StartUtc).Trim() + " could not be read (" + problem + ")");
+                            }
+                            parts.Add(samples);
+                        }
+                        short[] sound = (parts.Count == 1) ? parts[0] : Wav.Join(parts, JoinGapMs);
+                        if (mp3)
+                        {
+                            string problem = Mp3File.Write(dialog.FileName, sound);
+                            if (problem != null)
+                            {
+                                throw new System.IO.IOException(problem);
+                            }
+                        }
+                        else
+                        {
+                            System.IO.File.Delete(dialog.FileName);   // replacing it was agreed to in the dialog
+                            Wav.Write(dialog.FileName, sound, sound.Length);
+                        }
                     }
                 }
                 catch (Exception e)
                 {
+                    Cursor = Cursors.Default;
                     MessageBox.Show(this, "It could not be saved: " + e.Message, "Not saved", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
+                }
+                finally
+                {
+                    Cursor = Cursors.Default;
                 }
                 if (settings.DownloadMp3 != mp3)             // a type picked in the dialog: the bar follows it
                 {
@@ -924,7 +998,7 @@ namespace OpenGD77Companion
                     SaveSettings();
                 }
                 downloadFolder = System.IO.Path.GetDirectoryName(dialog.FileName);
-                AddDetail("A copy of the recording saved as " + dialog.FileName + ".");
+                AddDetail(said + " saved as " + dialog.FileName + ".");
                 SayScan("Saved: " + dialog.FileName);
             }
         }
@@ -1091,6 +1165,15 @@ namespace OpenGD77Companion
             RefreshRecordingsNow();
         }
 
+        // SAVE TRANSMISSION on the deck: the transmission going now, or the
+        // one just heard, kept whatever Shortest and Skip APRS say, with
+        // recording off as well.
+        private void OnSaveTransmission()
+        {
+            worker?.SaveTransmission();
+            AddDetail("SAVE TRANSMISSION: the transmission is kept, whatever Shortest and Skip APRS say.");
+        }
+
         // The recorder told the three settings it works by.
         private void TellRecorder()
         {
@@ -1156,6 +1239,7 @@ namespace OpenGD77Companion
                 RecordOn = settings.Record && canRecord,
                 Recording = connected && s.RecordingNow,
                 Playing = s != null && s.ClipPlaying,
+                Save = connected ? s.Save : SaveState.None,
                 Blink = (Clock.Now / 500) % 2 == 1,
             };
             Recording clip = FindRecording((s != null) ? s.ClipKey : null);
@@ -1168,7 +1252,7 @@ namespace OpenGD77Companion
                 v.PositionMs = s.ClipPositionMs;
                 v.LengthMs = (s.ClipLengthMs > 0) ? s.ClipLengthMs : clip.Ms;
             }
-            else if (v.Recording)
+            else if (connected && s.HeldNow)
             {
                 v.Live = true;
                 v.Name = s.RecordingChannel;

@@ -15,7 +15,11 @@
 // held up on the way, and stays one recording. Three things here, none of
 // which knows about Windows:
 //
-//   SoundRecorder  frames to recordings, on the link's thread. Each is shaped
+//   SoundRecorder  frames to recordings, on the link's thread. While Hold is
+//                  on it takes the frames with recording off too, so that the
+//                  deck's SAVE TRANSMISSION can keep the one going now, or the
+//                  one just heard, whatever the Shortest and Skip APRS
+//                  choices would have done with it. Each is shaped
 //                  as the Listen key plays it (SoundShaper: the tone squelch's
 //                  hum taken off, the loudness levelled), at full volume, and
 //                  written as a plain WAV file: 8000 samples a second, 16
@@ -174,6 +178,32 @@ namespace OpenGD77Companion.Core
             return output;
         }
 
+        // Several recordings as one: each after the one before, with gapMs of
+        // silence between them, so that one station is not heard running
+        // into the next.
+        public static short[] Join(IList<short[]> parts, int gapMs)
+        {
+            int gap = SoundFrame.Rate * Math.Max(0, gapMs) / 1000;
+            long length = 0;
+            foreach (short[] p in parts)
+            {
+                length += p.Length;
+            }
+            length += (long)gap * Math.Max(0, parts.Count - 1);
+            var joined = new short[length];
+            long at = 0;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                if (i > 0)
+                {
+                    at += gap;
+                }
+                Array.Copy(parts[i], 0, joined, at, parts[i].Length);
+                at += parts[i].Length;
+            }
+            return joined;
+        }
+
         // The samples of a file Write made. Null, and problem says why, for
         // anything else: another rate, two channels, 8 bits.
         public static short[] Read(string path, out string problem)
@@ -230,6 +260,10 @@ namespace OpenGD77Companion.Core
 
     // ----------------------------------------------------------------------
 
+    // The deck's SAVE TRANSMISSION: nothing to save, a transmission to
+    // save, the one going will be kept when it ends, or one was just saved.
+    public enum SaveState { None, Ready, Saving, Saved }
+
     public sealed class SoundRecorder
     {
         public const int EndAfterMs = 1500;        // no sound for this long and none after: the recording is ended and kept
@@ -240,6 +274,8 @@ namespace OpenGD77Companion.Core
         public const int PacketMostMs = 3000;      // no longer than this, with a packet decoded in it: it was the packet
         public const int RelabelMs = 1000;         // the radio moves channel this soon after a recording began: it is the new channel's
         public const int MostLostFrames = 25;      // frames the radio or the cable lost, filled with silence up to this many
+        public const int HeldForMs = 60000;        // a transmission heard and not kept can still be saved this long after it ended
+        public const int SavedShownMs = 3000;      // SAVED stays on the deck this long
 
         // The level meter on the Audio page's deck, while a recording is made:
         // how loud the sound is as it comes from the radio, before it is
@@ -271,6 +307,12 @@ namespace OpenGD77Companion.Core
         private Recording after;       // what came after it, should it be a recording of its own
         private double meterDb = MeterFloorDb, peakDb = MeterFloorDb;
         private long meterAt, peakAt;
+        private bool hold;
+        private bool saveAsked;        // the one going is kept when it ends, however short
+        private Recording heard;       // the last one heard, not kept: Save can still keep it
+        private short[] heardSamples;
+        private long heardEndedAt;
+        private long savedAt = -1000000000000L; // long ago
 
         public SoundRecorder(string folder, IClock clock)
         {
@@ -296,6 +338,26 @@ namespace OpenGD77Companion.Core
             }
         }
 
+        // Frames are taken with recording off as well, so that Save has
+        // something to keep. Off with recording off: what is going is let
+        // go, unless Save was pressed for it.
+        public bool Hold
+        {
+            get { return hold; }
+            set
+            {
+                if (hold && !value && !on)
+                {
+                    if (saveAsked)
+                    {
+                        Finish();
+                    }
+                    Forget();
+                }
+                hold = value;
+            }
+        }
+
         // A short recording with an APRS packet decoded in it is not kept.
         public bool SkipPackets { get; set; } = true;
 
@@ -309,8 +371,48 @@ namespace OpenGD77Companion.Core
             set { shaper.Soften = value; }
         }
 
-        // A recording is being made now: the squelch is open.
+        // The squelch is open and its sound is being taken: recorded, or
+        // held for Save.
         public bool Going { get { return going; } }
+
+        // What is going now will be kept: recording is on, or Save was pressed.
+        public bool Recorded { get { return going && (on || saveAsked); } }
+
+        // What the deck's SAVE TRANSMISSION shows.
+        public SaveState SaveNow
+        {
+            get
+            {
+                long now = clock.NowMs;
+                if (going)
+                {
+                    return saveAsked ? SaveState.Saving : SaveState.Ready;
+                }
+                if (now - savedAt < SavedShownMs)
+                {
+                    return SaveState.Saved;
+                }
+                return (heard != null && now - heardEndedAt < HeldForMs) ? SaveState.Ready : SaveState.None;
+            }
+        }
+
+        // SAVE TRANSMISSION pressed: the transmission going now is kept when
+        // it ends, however short and whatever is in it; with none going, the
+        // last one heard, if it was not kept and ended less than HeldForMs ago.
+        public void Save()
+        {
+            if (going)
+            {
+                saveAsked = true;
+                return;
+            }
+            if (heard != null && clock.NowMs - heardEndedAt < HeldForMs)
+            {
+                Write(heard, heardSamples, heardSamples.Length, true);
+            }
+            heard = null;
+            heardSamples = null;
+        }
 
         public int Ms { get { return (int)((long)count * 1000 / SoundFrame.Rate); } }
 
@@ -360,7 +462,7 @@ namespace OpenGD77Companion.Core
         // A frame from the radio, and where the radio is.
         public void Take(SoundFrame frame, RadioStatus radio)
         {
-            if (!on || frame == null)
+            if (!(on || hold) || frame == null)
             {
                 return;
             }
@@ -522,36 +624,70 @@ namespace OpenGD77Companion.Core
             Append(tail, rest);
         }
 
-        // The recording is ended: its file is written, if it is long enough.
+        // The recording is ended: its file is written if recording is on and
+        // it is long enough, or Save was pressed. Otherwise it is held, for
+        // Save, until the next one ends.
         private void Keep()
         {
             going = false;
+            bool asked = saveAsked;
+            saveAsked = false;
             int ms = Ms;
-            if (ms < Math.Max(ShortestMs, ShortestKeptMs) || (packet && SkipPackets && ms <= PacketMostMs))
+            if (ms < ShortestMs)
             {
-                return;
+                return; // the squelch only clicked open
             }
             current.Ms = ms;
+            heard = null;
+            heardSamples = null;
+            if (asked || (on && ms >= ShortestKeptMs && !(packet && SkipPackets && ms <= PacketMostMs)))
+            {
+                Write(current, samples, count, asked);
+            }
+            else
+            {
+                heard = current;
+                heardSamples = new short[count];
+                Array.Copy(samples, heardSamples, count);
+                heardEndedAt = clock.NowMs;
+            }
+            current = null;
+            if (samples.Length > SoundFrame.Rate * 120)
+            {
+                samples = new short[SoundFrame.Rate * 30]; // a long one is not held on to
+            }
+        }
+
+        // What was going is let go, kept nowhere.
+        private void Forget()
+        {
+            going = gap = saveAsked = false;
+            current = after = null;
+            heard = null;
+            heardSamples = null;
+            shaper.Paused();
+        }
+
+        private void Write(Recording r, short[] sound, int n, bool asked)
+        {
             try
             {
                 Directory.CreateDirectory(folder);
-                string name = FileName(current);
-                Wav.Write(Path.Combine(folder, name), samples, count);
-                current.File = name;
-                RecordingList.Append(folder, current); // here, not by the window: one ended as the program closes is kept too
+                string name = FileName(r);
+                Wav.Write(Path.Combine(folder, name), sound, n);
+                r.File = name;
+                RecordingList.Append(folder, r); // here, not by the window: one ended as the program closes is kept too
             }
             catch (Exception e)
             {
                 Detail?.Invoke("A recording could not be saved in " + folder + ": " + e.Message);
                 return;
             }
-            Recording done = current;
-            current = null;
-            if (samples.Length > SoundFrame.Rate * 120)
+            if (asked)
             {
-                samples = new short[SoundFrame.Rate * 30]; // a long one is not held on to
+                savedAt = clock.NowMs;
             }
-            Finished?.Invoke(done);
+            Finished?.Invoke(r);
         }
 
         // "2026-12-06 18-42-07 APRS.wav": the time on this PC, then the channel,

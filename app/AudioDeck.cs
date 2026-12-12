@@ -22,6 +22,14 @@
 // recording is being made the same bars are its level meter: how loud the
 // sound coming from the radio is, a dB a bar up to the loudest a sample can be,
 // the last six bars standing taller, and a mark left for a second at the peak.
+//
+// In the middle of the glass, SAVE TRANSMISSION, drawn as the band's display
+// draws a flag that is clicked: lit while there is a transmission to save
+// (one going now, or one heard in the last minute that was not kept), faint
+// when there is none. A click keeps it whatever the Shortest and Skip APRS
+// choices, with recording off as well: SAVING while it goes on, then SAVED.
+// The glass shows a transmission going on while recording is off too, its
+// length and level; REC by the bars and the REC lamp only when it is kept.
 
 using System;
 using System.Drawing;
@@ -50,10 +58,11 @@ namespace OpenGD77Companion
         public bool Blink;          // REC on the glass, on its off turn
         public double LevelDb = SoundRecorder.MeterFloorDb;   // the meter, while Live
         public double PeakDb = SoundRecorder.MeterFloorDb;
+        public SaveState Save;      // SAVE TRANSMISSION
 
         public string Signature()
         {
-            return string.Join("|", RecordOn, Recording, Playing, Paused, Loaded, Live, Name, When, Hz, Mode, PositionMs / 100, LengthMs / 100, Note, Blink,
+            return string.Join("|", RecordOn, Recording, Playing, Paused, Loaded, Live, Name, When, Hz, Mode, PositionMs / 100, LengthMs / 100, Note, Blink, Save,
                                Live ? AudioDeck.MeterBars(LevelDb) : 0, Live ? AudioDeck.MeterBars(PeakDb) : 0);
         }
     }
@@ -82,12 +91,18 @@ namespace OpenGD77Companion
 
         private DeckView view = new DeckView();
         private string signature = "";
-        private Rectangle plate, glass, barsBox;
+        private Rectangle plate, glass, barsBox, saveBox;
         private bool dragging;
         private float dragAt = -1f;
+        private bool saveHot, saveDown;
+
+        public const string SaveWords = "SAVE TRANSMISSION";
 
         // Where in the recording, 0 to 1, a click or drag on the bars asked for.
         public event Action<double> SeekAsked;
+
+        // SAVE TRANSMISSION clicked while it was lit.
+        public event Action SaveAsked;
 
         public AudioDeck()
         {
@@ -182,6 +197,7 @@ namespace OpenGD77Companion
             RadioDisplay.PaintLamp(g, cx, middle + stepY / 2f, r, view.Playing, Theme.Green, Color.FromArgb(0x4E, 0x6E, 0x5C), "PLAY", Theme.TextMuted, Theme.Text, Theme.TextSoft);
 
             barsBox = Rectangle.Empty;
+            saveBox = Rectangle.Empty;
             if (glass.Width < Theme.S(120))
             {
                 return;
@@ -201,7 +217,12 @@ namespace OpenGD77Companion
             using (var ghost = new SolidBrush(Color.FromArgb(20, RadioDisplay.SilverInk)))
             {
                 PaintTopRow(g, ink, new Rectangle(inner.X, inner.Y, inner.Width, nameHeight), pitch);
-                PaintFigures(g, ink, ghost, new Rectangle(inner.X, inner.Y + nameHeight + Theme.S(4), inner.Width, figuresHeight));
+                var figures = new Rectangle(inner.X, inner.Y + nameHeight + Theme.S(4), inner.Width, figuresHeight);
+                int saveWidth = Theme.Measure(SaveWords, Theme.Caps).Width + Theme.S(14) * 2;
+                int saveHeight = Math.Min(figures.Height, Theme.Caps.Height + Theme.S(8));
+                saveBox = new Rectangle(glass.X + (glass.Width - saveWidth) / 2, figures.Y + (figures.Height - saveHeight) / 2, saveWidth, saveHeight);
+                PaintFigures(g, ink, ghost, figures);
+                PaintSave(g, ghost);
                 PaintBars(g, ink, ghost, new Rectangle(inner.X, inner.Bottom - barsHeight, inner.Width, barsHeight));
             }
         }
@@ -249,6 +270,18 @@ namespace OpenGD77Companion
                 x = RadioDisplay.PaintNumber(g, ink, ghost, Recording.LengthText(view.LengthMs), x + h * 0.14f + small * 0.55f, row.Bottom - small, small);
             }
 
+            // SAVE TRANSMISSION keeps clear of the figures: moved right of
+            // them in a narrow glass, left out when there is no room at all.
+            int clear = (int)Math.Ceiling(x) + Theme.S(16);
+            if (saveBox.X < clear)
+            {
+                saveBox.X = clear;
+                if (saveBox.Right > row.Right)
+                {
+                    saveBox = Rectangle.Empty;
+                }
+            }
+
             if (!known || view.Hz <= 0)
             {
                 return;
@@ -260,7 +293,7 @@ namespace OpenGD77Companion
             string mhz = Recording.FrequencyText(view.Hz);
             float freqWidth = RadioDisplay.NumberWidth(mhz, small);
             float left = row.Right - modeWidth - unitWidth - Theme.S(5) - freqWidth;
-            if (left < x + Theme.S(16))
+            if (left < x + Theme.S(16) || (!saveBox.IsEmpty && left < saveBox.Right + Theme.S(16)))
             {
                 return; // no room beside the time: the list says it
             }
@@ -271,6 +304,66 @@ namespace OpenGD77Companion
             {
                 Theme.Draw(g, mode, Theme.Caps, new Rectangle(row.Right - modeWidth + Theme.S(10), row.Bottom - words + Theme.S(1), modeWidth, words), RadioDisplay.SilverInk);
             }
+        }
+
+        // SAVE TRANSMISSION: lit when there is something to save, under the
+        // pointer in the full dark and a pixel larger all round, pressed a
+        // pixel lower; faint when there is nothing.
+        private void PaintSave(Graphics g, Brush ghost)
+        {
+            if (saveBox.IsEmpty)
+            {
+                return;
+            }
+            SaveState state = view.Save;
+            bool hot = state == SaveState.Ready && saveHot;
+            Rectangle shape = hot ? Rectangle.Inflate(saveBox, 1, 1) : saveBox;
+            if (hot && saveDown)
+            {
+                shape.Offset(0, 1);
+            }
+            Theme.Smooth(g);
+            using (GraphicsPath path = Theme.RoundPath(shape, Theme.S(3f)))
+            {
+                if (state == SaveState.None)
+                {
+                    g.FillPath(ghost, path);
+                }
+                else
+                {
+                    using (var fill = new SolidBrush(hot ? RadioDisplay.SilverInk : Color.FromArgb(238, RadioDisplay.SilverInk)))
+                    {
+                        g.FillPath(fill, path);
+                    }
+                }
+            }
+            switch (state)
+            {
+                case SaveState.None:
+                    Theme.DrawCentre(g, SaveWords, Theme.Caps, shape, Color.FromArgb(70, RadioDisplay.SilverInk));
+                    break;
+                case SaveState.Ready:
+                    Theme.DrawCentre(g, SaveWords, Theme.Caps, shape, RadioDisplay.SilverLit);
+                    break;
+                case SaveState.Saving:
+                    {
+                        // A dot and SAVING, as the REC flag has them.
+                        float d = Theme.S(7f);
+                        int word = Theme.Measure("SAVING", Theme.Caps).Width;
+                        float x = shape.X + (shape.Width - (d + Theme.S(5) + word)) / 2f;
+                        Theme.FillCircle(g, RadioDisplay.SilverLit, x + d / 2f, shape.Y + shape.Height / 2f, d / 2f);
+                        Theme.Draw(g, "SAVING", Theme.Caps, new Rectangle((int)Math.Round(x + d + Theme.S(5)), shape.Y, word + Theme.S(2), shape.Height), RadioDisplay.SilverLit);
+                    }
+                    break;
+                case SaveState.Saved:
+                    Theme.DrawCentre(g, "SAVED", Theme.Caps, shape, RadioDisplay.SilverLit);
+                    break;
+            }
+        }
+
+        private bool OverSave(Point p)
+        {
+            return view.Save == SaveState.Ready && !saveBox.IsEmpty && Rectangle.Inflate(saveBox, 1, 1).Contains(p);
         }
 
         // PLAY, PAUSE or REC and a row of bars: lit as far as it has played,
@@ -287,7 +380,7 @@ namespace OpenGD77Companion
                 return;
             }
             int labelWidth = Theme.Measure("PAUSE", Theme.Caps).Width;
-            string label = volume ? "VOL" : view.Live ? (view.Blink ? "" : "REC") : view.Playing ? "PLAY" : view.Paused ? "PAUSE" : "";
+            string label = volume ? "VOL" : view.Live ? ((view.Blink || !view.Recording) ? "" : "REC") : view.Playing ? "PLAY" : view.Paused ? "PAUSE" : "";
             Theme.Draw(g, label, Theme.Caps, new Rectangle(row.X, wordTop, labelWidth + Theme.S(2), words), RadioDisplay.SilverInk);
 
             float left = row.X + labelWidth + Theme.S(8);
@@ -357,8 +450,14 @@ namespace OpenGD77Companion
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            bool hot = !dragging && OverSave(e.Location);
+            if (hot != saveHot)
+            {
+                saveHot = hot;
+                Invalidate(glass);
+            }
             bool over = view.Loaded && barsBox.Contains(e.Location);
-            Cursor = (over || dragging) ? Cursors.Hand : Cursors.Default;
+            Cursor = (over || dragging || hot || saveDown) ? Cursors.Hand : Cursors.Default;
             if (dragging)
             {
                 dragAt = FractionAt(e.X);
@@ -369,6 +468,13 @@ namespace OpenGD77Companion
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && OverSave(e.Location))
+            {
+                saveDown = true;
+                Capture = true;
+                Invalidate(glass);
+                return;
+            }
             if (e.Button == MouseButtons.Left && view.Loaded && barsBox.Contains(e.Location))
             {
                 dragging = true;
@@ -381,6 +487,17 @@ namespace OpenGD77Companion
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (saveDown && e.Button == MouseButtons.Left)
+            {
+                saveDown = false;
+                Capture = false;
+                if (OverSave(e.Location))
+                {
+                    SaveAsked?.Invoke();
+                }
+                Invalidate(glass);
+                return;
+            }
             if (dragging && e.Button == MouseButtons.Left)
             {
                 dragging = false;
@@ -392,9 +509,24 @@ namespace OpenGD77Companion
             }
         }
 
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (saveHot)
+            {
+                saveHot = false;
+                Invalidate(glass);
+            }
+        }
+
         protected override void OnMouseCaptureChanged(EventArgs e)
         {
             base.OnMouseCaptureChanged(e);
+            if (saveDown && !Capture)
+            {
+                saveDown = false;
+                Invalidate(glass);
+            }
             if (dragging && !Capture)
             {
                 dragging = false;

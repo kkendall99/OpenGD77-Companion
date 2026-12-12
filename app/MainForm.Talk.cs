@@ -9,6 +9,13 @@
 // and the radio stops at its end, or when PTT is let go. The level is the
 // loudest the sound may be on the air.
 //
+// The Test line listens to the microphone chosen without asking the radio for
+// anything (MicTest.cs), and shows how loud it is: a bar, a line at the
+// loudest of the last two seconds, a mark from where it is loud enough to be
+// brought up to the level, and a word for it. It ends when its key is pressed
+// again, when PTT is pressed, when the page is left, and by itself after
+// three minutes, so that the microphone is not held for ever.
+//
 // The file is read when it is chosen (and when the program starts), on a
 // thread of its own, and kept ready: PTT starts it at once. The sound itself
 // goes to the radio from the link's thread (LinkWorker.TalkPress).
@@ -30,8 +37,27 @@ namespace OpenGD77Companion
         private List<string> talkMicNames = new List<string>();   // the choices' names, in order: WindowsDefault first
         private TextLabel talkFileText;
         private FlatButton talkFileClear;
+        private bool talkFileClearShown = true;   // (Visible reads false while the page is hidden)
         private Slider talkLevelSlider;
         private TextLabel talkLevelText;
+
+        // The microphone's test.
+        private const int TalkTestTicksMost = 25 * 180;     // three minutes of the window's 25 a second
+        private const float TalkTestFall = 0.8f;            // the bar falls this many dB a tick: 20 dB a second
+        private const float TalkTestNothing = 0.0001f;      // quieter than this for two seconds (-80 dB) is no sound at all
+        private const float TalkTestCut = 0.95f;            // this loud is the microphone cut off at its loudest
+        private FlatButton talkTestKey;
+        private LevelMeter talkTestMeter;
+        private TextLabel talkTestText;
+        private int talkTestRoom;                           // how wide the words beside the bar may be
+        private MicTest talkTest;                           // listening now; null when not
+        private string talkTestOf;                          // the microphone it listens to, as shown
+        private int talkTestTicks;                          // since it began
+        private int talkTestHeardTicks;                     // since the microphone gave its first sound
+        private readonly float[] talkTestLast = new float[50];   // the loudest of each of the last 50 ticks: two seconds
+        private float talkTestShown = LevelMeter.Least;     // the bar, in dB
+        private float talkTestMost;                         // the loudest of the whole test
+        private string talkTestWord = "";                   // the word shown, the short one
 
         // The sound file, read and made ready (TalkFile.Prepare); for the
         // path talkSamplesFor. Null while it is read, or when it cannot be.
@@ -57,13 +83,11 @@ namespace OpenGD77Companion
         // ------------------------------------------------------------------
         // The Settings card
 
-        private Card BuildTalkCard(int left, int first, int foot)
+        private SettingGroup BuildTalkGroup()
         {
-            Card card = SettingsCard("Talking on the radio from this PC");
+            SettingGroup group = SettingsGroup("Talking on the radio from this PC");
 
-            TextLabel micLabel = Words.Line("Microphone", Theme.Body, Theme.Text);
-            micLabel.Width = Theme.Measure(micLabel.Text, Theme.Body).Width + S(8);
-            talkMicChoice = new ChoiceButton { AccessibleName = "Microphone for PTT" };
+            talkMicChoice = new ChoiceButton { AccessibleName = "Microphone for PTT", Compact = true };
             FillMicChoices();
             talkMicChoice.SelectedIndexChanged += (s, e) =>
             {
@@ -72,22 +96,49 @@ namespace OpenGD77Companion
                 {
                     settings.TalkMicrophone = talkMicNames[i];
                     SaveSettings();
+                    if (talkTest != null)
+                    {
+                        // The test goes on, with the microphone just chosen.
+                        StopMicTest();
+                        StartMicTest();
+                    }
                 }
             };
 
-            TextLabel fileLabel = Words.Line("Sound file", Theme.Body, Theme.Text);
-            fileLabel.Width = Theme.Measure(fileLabel.Text, Theme.Body).Width + S(8);
-            talkFileText = Words.Wrapping("", Theme.Body, Theme.TextSoft, S(400));
-            var choose = new FlatButton { Text = "Choose a file", Icon = Glyph.Folder };
+            // As wide as the wider of its two faces: Stop with its lamp lit, Start with its arrow.
+            talkTestKey = new FlatButton { Text = "Stop", Lit = true, Height = StripKey, Compact = true, AccessibleName = "Start or stop the microphone's test: nothing goes on the air" };
+            int stopWide = talkTestKey.WidthFor();
+            talkTestKey.Text = "Start";
+            talkTestKey.Lit = false;
+            talkTestKey.Icon = Glyph.Play;
+            talkTestKey.Width = Math.Max(stopWide, talkTestKey.WidthFor());
+            talkTestKey.Click += (s, e) =>
+            {
+                if (talkTest != null)
+                {
+                    StopMicTest();
+                }
+                else
+                {
+                    StartMicTest();
+                }
+            };
+            talkTestMeter = new LevelMeter { Height = StripKey, AccessibleName = "How loud the microphone is" };
+            talkTestMeter.Enough = LevelMeter.Db(TalkLevel.HeardEnough(settings.TalkLevel / 100f));
+            talkTestText = Words.Line("", Theme.BodyBold, Theme.Text);
+            settingsTips.SetToolTip(talkTestKey, "Listens to the microphone and shows how loud it is.\nNothing goes on the air.");
+            settingsTips.SetToolTip(talkTestMeter, "How loud the microphone is. The line is the loudest of the last two seconds.\n" +
+                                                   "From the mark over the bar up, it is loud enough to be brought up to the level set below.");
+
+            talkFileText = Words.Line("", Theme.Body, Theme.TextSoft);
+            var choose = new FlatButton { Text = "Choose a file", Icon = Glyph.Folder, Height = StripKey, Compact = true };
             choose.FitWidth();
             choose.Click += (s, e) => ChooseTalkFile();
-            talkFileClear = new FlatButton { Text = "Clear", Kind = ButtonKind.Quiet };
+            talkFileClear = new FlatButton { Text = "Clear", Height = StripKey, Compact = true, AccessibleName = "Clear the sound file: PTT sends the microphone" };
             talkFileClear.FitWidth();
             talkFileClear.Click += (s, e) => SetTalkFile("");
 
-            TextLabel levelLabel = Words.Line("Level", Theme.Body, Theme.Text);
-            levelLabel.Width = Math.Max(micLabel.Width, fileLabel.Width);
-            talkLevelSlider = new Slider { AccessibleName = "Level on the air" };
+            talkLevelSlider = new Slider { AccessibleName = "Level on the air", Height = StripKey };
             talkLevelSlider.SetRange(Settings.TalkLevelLeast, Settings.TalkLevelMost);
             talkLevelSlider.Follow(settings.TalkLevel);
             talkLevelText = Words.Line(LevelWord(settings.TalkLevel), Theme.BodyBold, Theme.Text);
@@ -98,63 +149,67 @@ namespace OpenGD77Companion
                 talkLevelText.Text = LevelWord(settings.TalkLevel);
                 SaveSettings();
                 worker?.SetTalkLevel(settings.TalkLevel);
+                talkTestMeter.Enough = LevelMeter.Db(TalkLevel.HeardEnough(settings.TalkLevel / 100f));
             };
-            micLabel.Width = fileLabel.Width = levelLabel.Width;
+            settingsTips.SetToolTip(talkLevelSlider, "The loudest the sound may be on the air.\nTurn it down if stations say the sound is loud or harsh.");
 
-            TextLabel note = Note("Hold PTT, at the far right of the radio's panel, to talk: the radio transmits what the microphone hears until it is let go. " +
-                                  "With a sound file chosen, PTT plays the file instead, from its start, and the radio stops at its end. " +
-                                  "FM channels only. A key pressed on the radio ends it at once, and so does the channel's time-out timer. " +
-                                  "Turn the level down if stations say the sound is loud or harsh. It needs firmware " + Connection.FirmwareForPtt + " on the radio.");
-
-            card.Controls.Add(micLabel);
-            card.Controls.Add(talkMicChoice);
-            card.Controls.Add(fileLabel);
-            card.Controls.Add(talkFileText);
-            card.Controls.Add(choose);
-            card.Controls.Add(talkFileClear);
-            card.Controls.Add(levelLabel);
-            card.Controls.Add(talkLevelSlider);
-            card.Controls.Add(talkLevelText);
-            card.Controls.Add(note);
-            talkFileText.SizeChanged += (s, e) => settingsArea.Relayout();
+            AddSettings(talkMicChoice, talkTestKey, talkTestMeter, talkTestText, talkFileText, choose, talkFileClear, talkLevelSlider, talkLevelText);
             ShowTalkFile();
 
-            settingsLayouts[card] = width =>
+            group.Lines.Add(NamedLine("Microphone", (x, y, right) =>
             {
-                int x = left + levelLabel.Width + S(8);
-                micLabel.SetBounds(left, first, micLabel.Width, S(40));
-                talkMicChoice.Location = new Point(x, first);
-                talkMicChoice.Width = Math.Max(S(160), Math.Min(S(340), width - x - left));
-
-                int y = talkMicChoice.Bottom + S(12);
-                fileLabel.SetBounds(left, y, fileLabel.Width, S(40));
-                talkFileText.Widest = Math.Max(S(120), width - x - left);
-                talkFileText.Location = new Point(x, y + (S(40) - Theme.Measure("Ag", Theme.Body).Height) / 2);
-                y = Math.Max(y + S(40), talkFileText.Bottom) + S(8);
-                choose.Location = new Point(x, y);
-                talkFileClear.Location = new Point(choose.Right + S(6), y);
-
-                y = choose.Bottom + S(12);
-                levelLabel.SetBounds(left, y, levelLabel.Width, S(40));
-                int track = Math.Max(S(120), Math.Min(S(260), width - x - left - S(10) - talkLevelText.Width));
-                talkLevelSlider.SetBounds(x, y, track, S(40));
-                talkLevelText.SetBounds(talkLevelSlider.Right + S(10), y, talkLevelText.Width, S(40));
-
-                note.Widest = width - left * 2;
-                note.Location = new Point(left, talkLevelSlider.Bottom + S(10));
-                return note.Bottom + foot;
-            };
+                talkMicChoice.Width = Math.Max(S(160), Math.Min(Math.Max(talkMicChoice.Width, S(240)), right - x));
+                Middle(talkMicChoice, x, y);
+            }));
+            // The key, the bar, and a word for what the bar shows: a sentence
+            // where there is room for one.
+            group.Lines.Add(NamedLine("Test", (x, y, right) =>
+            {
+                // The bar ends where the Level fader's slot ends, two lines
+                // down, and the words start where its figure does.
+                Middle(talkTestKey, x, y);
+                int from = talkTestKey.Right + S(8);
+                int fader = Math.Max(S(120), Math.Min(S(260), right - x - S(10) - talkLevelText.Width));
+                talkTestMeter.Width = Math.Max(S(80), x + fader - S(8) - from);
+                Middle(talkTestMeter, from, y);
+                int words = Math.Max(talkTestMeter.Right + S(10), x + fader + S(10));
+                talkTestRoom = Math.Max(0, right - words);
+                talkTestText.SetBounds(words, y, talkTestRoom, SettingWords);
+                SayMicTest(talkTestWord);
+            }));
+            // The file's name, then the keys at the right; the name is cut short
+            // when it does not fit, and shown whole when pointed at.
+            group.Lines.Add(NamedLine("Sound file", (x, y, right) =>
+            {
+                Middle(talkFileClear, right - talkFileClear.Width, y);
+                int keys = talkFileClearShown ? talkFileClear.Left - S(6) : right;
+                Middle(choose, keys - choose.Width, y);
+                talkFileText.SetBounds(x, y, Math.Max(0, choose.Left - S(12) - x), SettingWords);
+            }));
+            group.Lines.Add(NamedLine("Level", (x, y, right) =>
+            {
+                talkLevelSlider.Width = Math.Max(S(120), Math.Min(S(260), right - x - S(10) - talkLevelText.Width));
+                Middle(talkLevelSlider, x, y);
+                talkLevelText.SetBounds(talkLevelSlider.Right + S(10), y, talkLevelText.Width, SettingWords);
+            }));
+            group.Lines.Add(NoteLine("Hold PTT, at the far right of the radio's panel, to talk, or to play the sound file. FM channels only; " +
+                                     "a key pressed on the radio ends it. It needs firmware " + Connection.FirmwareForPtt + ". " +
+                                     "Test shows how loud the microphone is, and puts nothing on the air."));
 
             // A microphone plugged in since: the list is read again each time
-            // the page is shown.
+            // the page is shown. The test ends when the page is left.
             settingsPage.VisibleChanged += (s, e) =>
             {
                 if (settingsPage.Visible)
                 {
                     FillMicChoices();
                 }
+                else
+                {
+                    StopMicTest();
+                }
             };
-            return card;
+            return group;
         }
 
         private static string LevelWord(int percent)
@@ -204,6 +259,149 @@ namespace OpenGD77Companion
                 }
             }
             return true;
+        }
+
+        // ------------------------------------------------------------------
+        // The microphone's test
+
+        private void StartMicTest()
+        {
+            if (talkTest != null)
+            {
+                return;
+            }
+            string name = settings.TalkMicrophone ?? MicIn.WindowsDefault;
+            talkTestOf = (name == MicIn.WindowsDefault) ? "the microphone Windows uses" : name;
+            talkTestTicks = 0;
+            talkTestHeardTicks = 0;
+            talkTestMost = 0f;
+            talkTestShown = LevelMeter.Least;
+            Array.Clear(talkTestLast, 0, talkTestLast.Length);
+            talkTest = new MicTest(name);
+            talkTest.Start();
+            talkTestKey.Text = "Stop";
+            talkTestKey.Icon = Glyph.None;
+            talkTestKey.Lit = true;
+            talkTestKey.Invalidate();
+            talkTestMeter.Set(LevelMeter.Least, LevelMeter.Least);
+            talkTestMeter.Live = true;
+            SayMicTest("");
+        }
+
+        private void StopMicTest()
+        {
+            if (talkTest == null)
+            {
+                return;
+            }
+            talkTest.Stop();
+            talkTest = null;
+            if (talkTestHeardTicks > 0)
+            {
+                AddDetail("Microphone test, " + talkTestOf + ": " + ((talkTestMost < TalkTestNothing) ? "no sound came from it."
+                    : "at its loudest " + Math.Round(20.0 * Math.Log10(talkTestMost)).ToString("0", CultureInfo.InvariantCulture) + " dB (0 dB is the loudest there can be)."));
+            }
+            talkTestKey.Text = "Start";
+            talkTestKey.Icon = Glyph.Play;
+            talkTestKey.Lit = false;
+            talkTestKey.Invalidate();
+            talkTestMeter.Live = false;
+            talkTestMeter.Set(LevelMeter.Least, LevelMeter.Least);
+            SayMicTest("");
+        }
+
+        // Twenty-five times a second while it listens: the bar, the line at
+        // the loudest of the last two seconds, and the word for it.
+        private void ShowMicTest()
+        {
+            if (talkTest == null)
+            {
+                return;
+            }
+            float peak;
+            int frames = talkTest.Take(out peak);
+            string problem = talkTest.Problem;
+            if (problem != null || talkTest.Ended)
+            {
+                string of = talkTestOf;
+                StopMicTest();
+                if (problem != null)
+                {
+                    SayScan(problem);
+                    AddDetail("Microphone test, " + of + ": " + problem);
+                }
+                return;
+            }
+            if (++talkTestTicks > TalkTestTicksMost)
+            {
+                StopMicTest();
+                return;
+            }
+            if (frames == 0 && talkTestHeardTicks == 0)
+            {
+                // Windows is still opening it.
+                SayMicTest((talkTestTicks > 12) ? "Opening" : "");
+                return;
+            }
+            talkTestHeardTicks++;
+            talkTestLast[talkTestTicks % talkTestLast.Length] = peak;
+            talkTestMost = Math.Max(talkTestMost, peak);
+            float most = 0f;
+            foreach (float p in talkTestLast)
+            {
+                most = Math.Max(most, p);
+            }
+            talkTestShown = Math.Max(LevelMeter.Db(peak), talkTestShown - TalkTestFall);
+            talkTestMeter.Set(talkTestShown, LevelMeter.Db(most));
+
+            SayMicTest((most >= TalkTestCut) ? "Too loud"
+                     : (most >= TalkLevel.HeardEnough(settings.TalkLevel / 100f)) ? "Good"
+                     : (most >= TalkTestNothing) ? "Quiet"
+                     : (talkTestHeardTicks >= 25) ? "No sound"    // a second of it, before that is said
+                     : "");
+        }
+
+        // The word beside the bar; said in a sentence where there is room.
+        private void SayMicTest(string word)
+        {
+            talkTestWord = word;
+            string whole = word, tip = null;
+            Color color = Theme.Text;
+            switch (word)
+            {
+                case "Opening":
+                    whole = "Opening the microphone\u2026";
+                    word = "Opening\u2026";
+                    color = Theme.TextSoft;
+                    break;
+                case "No sound":
+                    whole = "No sound from this microphone";
+                    color = Theme.AmberInk;
+                    tip = "Windows gives no sound at all from this microphone.\nIt may be muted or turned down in Windows' Sound settings.\n" +
+                          "A \"Stereo Mix\" is silent while nothing plays through its own sound card.";
+                    break;
+                case "Quiet":
+                    whole = "Quiet: talk, or turn it up in Windows";
+                    color = Theme.TextSoft;
+                    tip = "Talk: the line should pass the mark over the bar.\nIf it does not, come closer, or turn the microphone up in Windows' Sound settings.";
+                    break;
+                case "Good":
+                    color = Theme.GreenInk;
+                    tip = "Loud enough: on the air it is brought up to the level set below.";
+                    break;
+                case "Too loud":
+                    whole = "Too loud: turn it down in Windows";
+                    color = Theme.AmberInk;
+                    tip = "The microphone's sound is cut off at its loudest, and will sound harsh.\nTurn the microphone down in Windows' Sound settings.";
+                    break;
+            }
+            string text = (Theme.Measure(whole, Theme.BodyBold).Width + S(4) <= talkTestRoom) ? whole : word;
+            if (talkTestText.Text != text)
+            {
+                talkTestText.Text = text;
+                talkTestText.ForeColor = color;
+                settingsTips.SetToolTip(talkTestText, tip);
+            }
         }
 
         private void ChooseTalkFile()
@@ -311,7 +509,7 @@ namespace OpenGD77Companion
             Color color = Theme.TextSoft;
             if (string.IsNullOrEmpty(path))
             {
-                text = "None: PTT sends the microphone.";
+                text = "None: PTT sends the microphone";
             }
             else if (talkFileReading)
             {
@@ -319,17 +517,24 @@ namespace OpenGD77Companion
             }
             else if (talkSamples != null)
             {
-                text = Path.GetFileName(path) + ", " + Seconds(talkSamples.Length) + ". PTT plays it in place of the microphone.";
+                text = Path.GetFileName(path) + ", " + Seconds(talkSamples.Length) + ": PTT plays it in place of the microphone";
                 color = Theme.Text;
             }
             else
             {
-                text = Path.GetFileName(path) + " cannot be played: " + (talkFileProblem ?? "it could not be read") + ".";
+                text = Path.GetFileName(path) + " cannot be played: " + (talkFileProblem ?? "it could not be read");
                 color = Theme.AmberInk;
             }
             talkFileText.Text = text;
             talkFileText.ForeColor = color;
-            talkFileClear.Visible = !string.IsNullOrEmpty(path);
+            settingsTips.SetToolTip(talkFileText, string.IsNullOrEmpty(path) ? null : path + "\n" + text);
+            bool clear = !string.IsNullOrEmpty(path);
+            if (talkFileClearShown != clear)
+            {
+                talkFileClearShown = clear;
+                talkFileClear.Visible = clear;
+                settingsArea.Relayout();
+            }
         }
 
         // ------------------------------------------------------------------
@@ -337,6 +542,7 @@ namespace OpenGD77Companion
 
         private void OnPttPressed()
         {
+            StopMicTest();   // the microphone goes on the air now
             talkPressedHere = false;
             LinkSnapshot s = (worker != null) ? worker.Snapshot() : null;
             if (s == null || s.State != LinkPhase.Connected || s.Radio == null)
@@ -384,6 +590,7 @@ namespace OpenGD77Companion
         // press did not go out, or ended early, is said once.
         private void ShowTalk(LinkSnapshot s, bool connected)
         {
+            ShowMicTest();
             bool can = connected && s.Radio.KnowsPtt;
             string from = !string.IsNullOrEmpty(settings.TalkFile) ? "the sound file " + Path.GetFileName(settings.TalkFile)
                         : string.IsNullOrEmpty(settings.TalkMicrophone) ? "the microphone Windows uses"

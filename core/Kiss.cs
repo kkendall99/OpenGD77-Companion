@@ -22,6 +22,7 @@ namespace OpenGD77Companion.Core
         public const byte CommandCompanion = 0x06; // HELLO, INFO, TX: the companion's own messages
         public const byte CommandSound = 0x07;     // from the radio only: a frame of what it is playing (Sound.cs)
         public const byte CommandTalk = 0x08;      // to the radio only: a frame of this PC's sound, for its transmitter (Talk.cs)
+        public const byte CommandSweep = 0x09;     // from the radio only: readings of its band scan, for the waterfall (Sweep.cs)
 
         public static byte[] Encode(byte command, byte[] data)
         {
@@ -56,6 +57,7 @@ namespace OpenGD77Companion.Core
         public bool IsPacket { get { return (Command & 0x0F) == Kiss.CommandData; } }
         public bool IsCompanionMessage { get { return (Command & 0x0F) == Kiss.CommandCompanion; } }
         public bool IsSound { get { return (Command & 0x0F) == Kiss.CommandSound; } }
+        public bool IsSweep { get { return (Command & 0x0F) == Kiss.CommandSweep; } }
         public string Text { get { return Encoding.ASCII.GetString(Data); } }
     }
 

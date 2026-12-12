@@ -14,15 +14,23 @@
 // at the left and the figure beside it in one column all the way down. When
 // all that is taller than the map, the wheel and the slim scroll bar move it.
 //
-// Between the keys and the body, fixed too, the time row: what it sent last
-// and when it was heard (the live edge, place 0), with an arrow up and an
+// Between the keys and the body, fixed too, the time row: the History key
+// at its left (10 December 2026, in place of the kind of packet it sent
+// last, which said little: lit, the map shows this station alone with the
+// line of where it has been, as Play does; lit too while back in time or
+// playing, and pressed then it goes back to now), when it was heard (the
+// live edge, place 0), with an arrow up and an
 // arrow down at its right when it has been in more than one place
 // (Travel.Places), and left of them the place shown ("Pos 3 of 22", 0 being
 // now). Down steps back one place, up one forward; the wheel over
 // the row does the same. Back in time the row says, in bold, when it was at
 // the place shown and how long ago that is; the distance and movement
 // lines say the same of that place (which way and how fast it came, how long
-// it stood there), and the Position group is of that place too. Under it, the play row: Play (one place a second, forward
+// it stood there), and the Position group is of that place too. While
+// History is lit, a row under it with one choice under the History key
+// (HistorySpan, 10 December 2026): how far back the track goes, from the last
+// 10 minutes to the last week (Travel.Within); the arrows, Play, the count
+// and the track keep to it. Under that, the play row: Play (one place a second, forward
 // to now; from the oldest when at now), the Loop tick box (again from the
 // oldest after now; the arrows go round too), the Propagation tick box (a
 // ring on the map round the station, as far as it is reckoned to reach:
@@ -58,7 +66,6 @@ namespace OpenGD77Companion
         public string Call = "";
         public Glyph Picture = Glyph.Pin;
         public Tone Tone = Tone.Blue;
-        public string Kind = "";
         public string Ago = "";                 // "heard 4 min ago"; back in time, when it was at the place shown
         public string Far = "";                 // "3.1 mi SW of you"; "" while this station's place is not known
         public double Bearing = double.NaN;
@@ -74,9 +81,10 @@ namespace OpenGD77Companion
         public int PacketCount;                 // all kept, of which Packets are the newest
 
         // Its places (Travel.Places) and where in them the panel is.
-        public int Places;                      // how many; under 2: no arrows and no play row
+        public bool HasHistory;                 // in more than one place in all that is kept: the arrows and the play row
+        public int Places;                      // how many in the time chosen under History; under 2 the arrows and Play are dim
         public int Back;                        // how many places back from now the panel shows: 0, the live edge
-        public bool Past;                       // back in time or playing: the map shows this station alone
+        public bool Past;                       // back in time, playing or History: the map shows this station alone, with its track
         public bool Playing;
         public bool Loop;
         public string Count = "";               // "Pos 5 of 10"
@@ -97,6 +105,8 @@ namespace OpenGD77Companion
         public readonly FlatButton QrzKey;
         public readonly FlatButton TuneKey;
         public readonly FlatButton CloseKey;
+        public readonly FlatButton HistoryKey;
+        public readonly ChoiceButton HistorySpan;   // under History while it is lit: how far back
         public readonly FlatButton EarlierKey;
         public readonly FlatButton LaterKey;
         public readonly FlatButton LiveKey;
@@ -148,6 +158,10 @@ namespace OpenGD77Companion
             QrzKey.FitWidth();
             TuneKey = new FlatButton { Text = "Tune radio", Icon = Glyph.Radio, Compact = true, Height = key, Visible = false };
             TuneKey.FitWidth();
+            HistoryKey = new FlatButton { Text = "History", Compact = true, Height = key, Visible = false, Lit = true, AccessibleName = "Its track on the map" };
+            HistoryKey.FitWidth();   // as wide as when lit: it does not change size
+            HistoryKey.Lit = false;
+            HistorySpan = new ChoiceButton { Compact = true, Visible = false, AccessibleName = "How far back its track goes" };
             EarlierKey = new FlatButton { Icon = Glyph.ChevronDown, Compact = true, Width = key, Height = key, Visible = false, AccessibleName = "Earlier position" };
             LaterKey = new FlatButton { Icon = Glyph.ChevronUp, Compact = true, Width = key, Height = key, Visible = false, AccessibleName = "Later position" };
             LiveKey = new FlatButton { Text = "Live", Compact = true, Height = key, Visible = false, AccessibleName = "Back to its position now" };
@@ -161,6 +175,8 @@ namespace OpenGD77Companion
             ReachTick = new TickLabel { Text = "Propagation", Height = key, Visible = false };
             ReachTick.FitWidth();
             Controls.Add(CloseKey);
+            Controls.Add(HistoryKey);
+            Controls.Add(HistorySpan);
             Controls.Add(EarlierKey);
             Controls.Add(LaterKey);
             Controls.Add(LiveKey);
@@ -176,13 +192,15 @@ namespace OpenGD77Companion
             DetailsKey.TabIndex = 1;
             QrzKey.TabIndex = 2;
             TuneKey.TabIndex = 3;
-            CloseKey.TabIndex = 10;
-            LaterKey.TabIndex = 4;
-            EarlierKey.TabIndex = 5;
-            PlayKey.TabIndex = 6;
-            LoopTick.TabIndex = 7;
-            ReachTick.TabIndex = 8;
-            LiveKey.TabIndex = 9;
+            CloseKey.TabIndex = 12;
+            HistoryKey.TabIndex = 4;
+            LaterKey.TabIndex = 5;
+            EarlierKey.TabIndex = 6;
+            HistorySpan.TabIndex = 7;
+            PlayKey.TabIndex = 8;
+            LoopTick.TabIndex = 9;
+            ReachTick.TabIndex = 10;
+            LiveKey.TabIndex = 11;
             bar.Visible = false;
             bar.ValueChanged += (s, e) => Invalidate();
             slide.Tick += (s, e) => Slide();
@@ -198,9 +216,10 @@ namespace OpenGD77Companion
         private int KeysHigh { get { return Theme.S(44); } }
         private int TimeTop { get { return HeadHigh + KeysHigh; } }
         private int TimeHigh { get { return Theme.S(40); } }
-        private bool Steps { get { return info.Places >= 2; } }   // more than one place: the arrows and the play row
+        private bool Steps { get { return info.HasHistory; } }   // more than one place: the arrows and the play row
+        private int SpanHigh { get { return (Steps && info.Past) ? Theme.S(40) : 0; } }   // History lit: the row of how far back
         private int PlayHigh { get { return Steps ? Theme.S(40) : 0; } }
-        private int BodyTop { get { return TimeTop + TimeHigh + PlayHigh; } }
+        private int BodyTop { get { return TimeTop + TimeHigh + SpanHigh + PlayHigh; } }
 
         // ------------------------------------------------------------------
         // Sliding in and out, at the right edge of the map.
@@ -289,14 +308,21 @@ namespace OpenGD77Companion
             info = station ?? new MapPanelInfo();
             TuneKey.Visible = info.Voice.Length > 0;
             QrzKey.Visible = info.LookUp;
-            foreach (Control c in new Control[] { EarlierKey, LaterKey, LiveKey, PlayKey, LoopTick })
+            foreach (Control c in new Control[] { HistoryKey, EarlierKey, LaterKey, LiveKey, PlayKey, LoopTick })
             {
                 c.Visible = Steps;
             }
+            HistorySpan.Visible = Steps && info.Past;
             bool round = info.Loop && info.Places >= 2;   // Loop: the arrows go round
             EarlierKey.Enabled = round || info.Back < info.Places - 1;
             LaterKey.Enabled = round || info.Back > 0;
+            PlayKey.Enabled = info.Playing || info.Places >= 2;
             LiveKey.Enabled = info.Past;
+            if (HistoryKey.Lit != info.Past)
+            {
+                HistoryKey.Lit = info.Past;
+                HistoryKey.Invalidate();
+            }
             PlayKey.Text = info.Playing ? "Pause" : "Play";
             PlayKey.Icon = info.Playing ? Glyph.Pause : Glyph.Play;
             PlayKey.Invalidate();
@@ -316,6 +342,24 @@ namespace OpenGD77Companion
             }
             Lay();
             Invalidate();
+        }
+
+        // Tune radio, or Back once the radio has been tuned to this station:
+        // Back puts it where it was before.
+        public bool TuneIsBack { get; private set; }
+
+        public void ShowTuneBack(bool back)
+        {
+            if (TuneIsBack == back)
+            {
+                return;
+            }
+            TuneIsBack = back;
+            TuneKey.Text = back ? "Back" : "Tune radio";
+            TuneKey.Icon = back ? Glyph.Back : Glyph.Radio;
+            TuneKey.FitWidth();
+            TuneKey.Invalidate();
+            Lay();
         }
 
         protected override void OnResize(EventArgs e)
@@ -340,13 +384,16 @@ namespace OpenGD77Companion
             }
             CloseKey.Location = new Point(Width - Theme.S(10) - CloseKey.Width, (HeadHigh - CloseKey.Height) / 2);
 
-            // The time row: the arrows at its right. The play row: Play, Loop
+            // The time row: History at its left, the arrows at its right. While
+            // History is lit, how far back under it. The play row: Play, Loop
             // and Propagation at the left, Live at the right, under the arrows.
             int right = Width - Pad;
             y = TimeTop + (TimeHigh - EarlierKey.Height) / 2;
+            HistoryKey.Location = new Point(Pad, y);
             EarlierKey.Location = new Point(right - EarlierKey.Width, y);
             LaterKey.Location = new Point(EarlierKey.Left - Theme.S(4) - LaterKey.Width, y);
-            y = TimeTop + TimeHigh + (PlayHigh - Theme.EdgeWidth - PlayKey.Height) / 2;
+            HistorySpan.Location = new Point(Pad, TimeTop + TimeHigh + (Theme.S(40) - HistorySpan.Height) / 2);
+            y = TimeTop + TimeHigh + SpanHigh + (PlayHigh - Theme.EdgeWidth - PlayKey.Height) / 2;
             PlayKey.Location = new Point(Pad, y);
             LoopTick.Location = new Point(PlayKey.Right + Theme.S(12), y);
             ReachTick.Location = new Point(LoopTick.Right + Theme.S(12), y);
@@ -511,9 +558,9 @@ namespace OpenGD77Companion
             Theme.Draw(g, info.Call, Theme.Heading, new Rectangle(textX, 0, Math.Max(0, right - textX), HeadHigh), lit ? Theme.LitDark : Theme.Text);
         }
 
-        // The time row: what it sent and when, at the live edge; back in time,
-        // in bold, when it was at the place shown and how long ago that is.
-        // Before the arrows, the place shown.
+        // The time row: after the History key, when it was heard, at the live
+        // edge; back in time, in bold, when it was at the place shown and how
+        // long ago that is. Before the arrows, the place shown.
         private void PaintTime(Graphics g)
         {
             int edge = Theme.EdgeWidth;
@@ -528,9 +575,9 @@ namespace OpenGD77Companion
             }
             int tagHigh = Theme.LegendHeight + Theme.S(6);
             var line = new Rectangle(x, row.Y + (row.Height - tagHigh) / 2, Math.Max(0, right - x), tagHigh);
-            if (info.Back == 0 && info.Kind.Length > 0)
+            if (Steps)
             {
-                x += Theme.Tag(g, info.Kind, line, StationLook.KindTone(info.Kind)) + Theme.S(8);
+                x = HistoryKey.Right + Theme.S(10);
             }
             // The whole of when, or in fewer words, as there is room.
             Font font = info.Past ? Theme.SmallBold : Theme.Small;

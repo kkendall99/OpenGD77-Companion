@@ -15,9 +15,9 @@ namespace OpenGD77Companion
     {
         None,
         // The pages.
-        Tower, Chat, Stack, Radio, Sliders, Pulse, Speaker, Map, Picture,
+        Tower, Chat, Stack, Radio, Sliders, Pulse, Speaker, Map, Picture, Bars,
         // Things to press.
-        Search, Download, Plus, Minus, Send, Refresh, Check, Warning, Folder, Copy, ChevronDown, ChevronUp, Close, Trash, Play, Pause, Loop, Pencil, Filter,
+        Search, Download, Plus, Minus, Send, Refresh, Check, Warning, Folder, Copy, ChevronDown, ChevronUp, Close, Trash, Play, Pause, Loop, Pencil, Filter, Back,
         // What a station is.
         Car, Home, Cloud, Person, Plane, Pin, Wave, Envelope, Boat,
     }
@@ -204,6 +204,15 @@ namespace OpenGD77Companion
                     Lines(g, pen, 2.5f, 12.5f, 7, 12.5f, 9.8f, 5.5f, 14, 19, 16.8f, 12.5f, 21.5f, 12.5f);
                     break;
 
+                case Glyph.Bars:
+                    // A band at a glance: signals of different strengths on a base line.
+                    Lines(g, pen, 3, 20, 21, 20);
+                    Lines(g, pen, 6, 16.2f, 6, 13.5f);
+                    Lines(g, pen, 10, 16.2f, 10, 5);
+                    Lines(g, pen, 14, 16.2f, 14, 10.5f);
+                    Lines(g, pen, 18, 16.2f, 18, 8);
+                    break;
+
                 case Glyph.Speaker:
                     Closed(g, pen, 3.5f, 9, 7.5f, 9, 12.5f, 4.5f, 12.5f, 19.5f, 7.5f, 15, 3.5f, 15);
                     Arc(g, pen, 12.5f, 12, 4.2f, -45, 90);
@@ -234,6 +243,14 @@ namespace OpenGD77Companion
                     // Round and round: an arrow chasing its own tail.
                     Arc(g, pen, 12, 12, 7.5f, 20, 290);
                     Lines(g, pen, 17.4f, 2.6f, 17.4f, 7.4f, 12.6f, 7.4f);
+                    break;
+
+                case Glyph.Back:
+                    // Back the way it came: an arrow to the left that turns round.
+                    Lines(g, pen, 8.6f, 4.6f, 4, 9.2f, 8.6f, 13.8f);
+                    Lines(g, pen, 4, 9.2f, 14.5f, 9.2f);
+                    Arc(g, pen, 14.5f, 14.2f, 5, -90, 180);
+                    Lines(g, pen, 14.5f, 19.2f, 9, 19.2f);
                     break;
 
                 case Glyph.Search:

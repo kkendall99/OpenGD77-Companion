@@ -30,6 +30,16 @@
 // the oldest to now). While back in time or playing, the map shows that station alone (and
 // this one), at the place stepped to, with its track and a plate that
 // lists the place; Live, Escape or closing the panel go back to now.
+// History, a key at the left of the panel's time row (10 December 2026, in
+// place of the kind of packet it sent last): on, the map shows the station
+// alone with its track at now too, as Play does, and stays so until it is
+// pressed again (or Live, Escape, another station); it is lit whenever the
+// track is shown, so pressed while back in time or playing it goes to now.
+// While it is lit, a choice under it (10 December 2026, the user's design):
+// how far back the history goes, the last 10 minutes to the last week
+// (Travel.HistoryMinutes, kept in settings.ini). The track, the arrows, Play
+// and the count keep to the places it was at in that time (Travel.Within);
+// where it is now is always kept. The rows and Propagation go by every place kept.
 // The step holds to its place by time, so a new position coming in does not
 // move it. Other stations are not shown where they were then: the filters
 // (how long ago, direct or through a digipeater, signal) would all need
@@ -50,6 +60,23 @@
 // A station that names a voice frequency in its packets (a repeater, or
 // where it listens) shows it beside its callsign; its panel's Tune radio key
 // puts it in the radio's VFO, with the repeater's shift and tone.
+// Back (10 December 2026, the user: "if I reach out to a station and say
+// hi, I can just click the back button to go back to whatever the radio was
+// doing"): once the radio is on a station's frequency, that station's Tune
+// radio key reads Back and puts the radio where it was before the first
+// Tune radio: its channel, and its scan of the zone again when one was
+// going; or its VFO's frequency, mode, squelch, offset and tones. Tuning a
+// second station meanwhile keeps the first place to go back to. When the
+// radio is moved off the tuned frequency some other way (its knob, the
+// Channel page), there is nothing to go back to and the key is Tune radio again.
+// A saved channel first (10 December 2026, the user: so that recordings are
+// not spread across the VFO and a channel): when one of the radio's channels
+// (All Channels, as read when the radio is found) is on the station's
+// frequency in its mode and can transmit, Tune radio switches the radio to it,
+// in the zone it is on when that zone has it, else in All Channels. Of several,
+// the one whose offset and tone agree with the packet. The channel's own
+// offset and tone are used; where the packet names others, the bar says so.
+// With none, the VFO as before.
 
 using System;
 using System.Collections.Generic;
@@ -96,8 +123,18 @@ namespace OpenGD77Companion
         private long mapSayingAt;
         private bool mapSayingGood;      // said in green: done; otherwise amber
         private VoiceChannel mapTuning;  // asked of the radio by Tune radio, not answered yet
+        private RadioChannel mapTuningChannel;   // the saved channel Tune radio asked the radio for, not answered yet
+        private int mapTuningZone;       // and the zone asked with it
+        private string mapTuningCall;    // and the station's callsign
+        private int mapTunedChannel;     // the saved channel Tune radio put it on; 0: its VFO
+        private RadioStatus mapBefore;   // the radio before the first Tune radio, for Back; null: nothing to go back to
+        private bool mapBeforeScanning;  // and its scan was going
+        private long mapTunedHz;         // where Tune radio put it; 0 until the radio has said yes
+        private bool mapTunedSeen;       // the radio has been seen there since: leaving it ends Back
+        private bool mapGoingBack;       // Back asked, not answered
         private DateTime mapStepUtc = DateTime.MinValue;   // back in time: the place shown, by its first position's time; MinValue: now
         private bool mapPlaying;         // Play: a place a second
+        private bool mapHistory;         // History: the picked station alone with its track, at now too
         private Timer mapPlay;
 
         private Panel BuildMapPage()
@@ -254,9 +291,18 @@ namespace OpenGD77Companion
             tips.SetToolTip(mapPanel.DetailsKey, "Open the station's window: every packet kept from it, and Save as CSV");
             mapPanel.QrzKey.Click += (s, e) => OpenQrz(mapPicked);
             tips.SetToolTip(mapPanel.QrzKey, "Look this callsign up on qrz.com, in the browser");
-            mapPanel.TuneKey.Click += (s, e) => TuneToStation(mapPicked);
-            tips.SetToolTip(mapPanel.TuneKey, "Put the frequency this station names into the radio's VFO, with the repeater's shift and tone.\n" +
-                                             "The radio leaves the APRS frequency: packets are not heard until it goes back.");
+            mapPanel.TuneKey.Click += (s, e) =>
+            {
+                if (mapPanel.TuneIsBack)
+                {
+                    TuneBack();
+                }
+                else
+                {
+                    TuneToStation(mapPicked);
+                }
+            };
+            tips.SetToolTip(mapPanel.TuneKey, TuneKeyTip(false));
             mapPanel.CloseKey.Click += (s, e) => PickOnMap(null);
             tips.SetToolTip(mapPanel.CloseKey, "Close (Escape)");
             mapPanel.EarlierKey.Click += (s, e) => StepMap(-1);
@@ -269,6 +315,14 @@ namespace OpenGD77Companion
                 StopMapPlay();
                 ShowMapPlace(MapPlaces(), back);
             };
+            mapPanel.HistoryKey.Click += (s, e) => ToggleMapHistory();
+            tips.SetToolTip(mapPanel.HistoryKey, "Show where this station has been: a line on the map, with this station alone.\n" +
+                                                 "Press again to bring the other stations back (Escape)");
+            int spanAt = Array.IndexOf(Travel.HistoryMinutes, settings.MapHistoryMinutes);
+            mapPanel.HistorySpan.SetChoices(Travel.HistoryText, (spanAt >= 0) ? spanAt : Travel.HistoryMinutes.Length - 1);
+            mapPanel.HistorySpan.SelectedIndexChanged += (s, e) => SetMapHistorySpan(Travel.HistoryMinutes[Math.Max(0, mapPanel.HistorySpan.SelectedIndex)]);
+            tips.SetToolTip(mapPanel.HistorySpan, "How far back its line on the map goes: only the positions it was at in this time.\n" +
+                                                  "Play and the arrows keep to them too.");
             mapPanel.LiveKey.Click += (s, e) => MapToLive();
             tips.SetToolTip(mapPanel.LiveKey, "Back to where it is now: the other stations come back (Escape)");
             mapPanel.PlayKey.Click += (s, e) => PlayMap();
@@ -619,23 +673,161 @@ namespace OpenGD77Companion
                 SayOnMapBar("Tuning the radio from this program needs newer firmware on the radio: " + Connection.FirmwareForRepeater + ".");
                 return;
             }
+            if (mapGoingBack)
+            {
+                return;   // Back is on its way
+            }
+            if (mapBefore == null)
+            {
+                mapBefore = now.Radio;   // where Back goes
+                mapBeforeScanning = now.Meter != null && now.Meter.Scanning;
+            }
+            if (mapTuning != null || mapTuningChannel != null)
+            {
+                return;   // the radio has not answered the last one
+            }
+            int zone;
+            RadioChannel saved = SavedChannelFor(v, now.Radio, out zone);
+            bool scanning = now.Meter != null && now.Meter.Scanning;
+            if (saved != null && !now.Radio.IsVfo && now.Radio.Channel == saved.Number && !scanning)
+            {
+                SayOnMapBar("The radio is already on " + saved.Name + ", " + v.FrequencyText + " MHz.", true);
+                return;
+            }
+            if (mapBefore == null)
+            {
+                mapBefore = now.Radio;   // where Back goes
+                mapBeforeScanning = scanning;
+            }
+            if (saved != null)
+            {
+                mapTuningChannel = saved;
+                mapTuningZone = zone;
+                mapTuningCall = s.Call;
+                mapTuning = v;   // kept for a VFO tune, should the channel be gone
+                AddDetail("Asking the radio to switch to its channel " + saved.Name + " (zone " + zone.ToString(CultureInfo.InvariantCulture) +
+                          ", channel " + saved.Number.ToString(CultureInfo.InvariantCulture) + "), on " + s.Call + "'s " + v.FrequencyText + " MHz.");
+                SayOnMapBar("Switching the radio to " + saved.Name + "...", true);
+                worker.Select(zone, saved.Number);
+                return;
+            }
+            TuneVfoToStation(s.Call, v, now.Radio);
+        }
+
+        private void TuneVfoToStation(string call, VoiceChannel v, RadioStatus radio)
+        {
             mapTuning = v;
-            AddDetail("Asking the radio to tune its VFO to " + s.Call + "'s " + v.Text +
-                      (now.Radio.KnowsRepeater ? "." : ": the frequency alone, as its firmware cannot set a shift or a tone."));
+            AddDetail("Asking the radio to tune its VFO to " + call + "'s " + v.Text +
+                      (radio.KnowsRepeater ? "." : ": the frequency alone, as its firmware cannot set a shift or a tone."));
             SayOnMapBar("Tuning the radio to " + v.FrequencyText + " MHz...", true);
             worker.TuneTo(v);
+        }
+
+        // The radio's saved channel for a station's frequency (VoiceChannel.Fits),
+        // and the zone to ask for it in: the one the radio is on when that
+        // has it, else All Channels. Null when none fits, or the radio's
+        // channels have not been read yet.
+        private RadioChannel SavedChannelFor(VoiceChannel v, RadioStatus radio, out int zone)
+        {
+            zone = AllChannelsZone();
+            List<RadioChannel> all, here = null;
+            if (zone == int.MinValue || !channelsOf.TryGetValue(zone, out all))
+            {
+                return null;
+            }
+            if (!radio.IsVfo)
+            {
+                channelsOf.TryGetValue(radio.Zone, out here);
+            }
+            RadioChannel best = null;
+            int bestFit = -1;
+            bool bestHere = false;
+            foreach (RadioChannel c in all)
+            {
+                int fit = v.Fits(c);
+                bool inHere = here != null && here.Exists(x => x.Number == c.Number);
+                if (fit > bestFit || (fit == bestFit && fit >= 0 && inHere && !bestHere))
+                {
+                    best = c;
+                    bestFit = fit;
+                    bestHere = inHere;
+                }
+            }
+            if (best != null && bestHere)
+            {
+                zone = radio.Zone;
+            }
+            return best;
+        }
+
+        // The radio's answer to Tune radio's switch to a saved channel. True
+        // when it was for it. A channel gone from the radio since its list was
+        // read: the lists are read again and the VFO is tuned instead.
+        private bool MapChannelFinished(int zone, int channel, string result)
+        {
+            RadioChannel c = mapTuningChannel;
+            VoiceChannel v = mapTuning;
+            if (c == null || zone != mapTuningZone || channel != c.Number)
+            {
+                return false;
+            }
+            mapTuningChannel = null;
+            mapTuning = null;
+            AddDetail("Switch to " + c.Name + ": " + result + ".");
+            LinkSnapshot now = Fresh();
+            if (result == "ok")
+            {
+                mapTunedHz = v.RxHz;
+                mapTunedChannel = c.Number;
+                mapTunedSeen = false;
+                UpdateTuneBack();
+                var differs = v.Differences(c);
+                var what = new List<string>();
+                foreach (KeyValuePair<string, string> d in differs)
+                {
+                    AddDetail(c.Name + " is used as it is saved: its " + d.Key + " differs from the packet's (" + d.Value + ").");
+                    what.Add(d.Key);
+                }
+                SayOnMapBar("The radio is on its channel " + c.Name + ", " + v.FrequencyText + " MHz" +
+                            ((what.Count > 0) ? ". The station names another " + string.Join(" and ", what) + ": see Details." : "."), true);
+                return true;
+            }
+            if ((result == "no such zone" || result == "no such channel") && now != null)
+            {
+                ForgetChannels();
+                EnsureChannels();
+                TuneVfoToStation(mapTuningCall, v, now.Radio);
+                return true;
+            }
+            if (mapTunedHz == 0)
+            {
+                mapBefore = null;   // it never left: nothing to go back to
+            }
+            SayOnMapBar(WhyNot(result, "The radio is not connected, so it could not be switched.", "The radio did not switch: "));
+            return true;
         }
 
         // The radio's answer to Tune radio. True when it was for it.
         private bool MapTuneFinished(long hz, bool ok, string result)
         {
             VoiceChannel v = mapTuning;
-            if (v == null || v.RxHz != hz)
+            if (v == null || v.RxHz != hz || mapTuningChannel != null)
             {
                 return false;
             }
             mapTuning = null;
             LinkSnapshot now = Fresh();
+            if (ok)
+            {
+                mapTunedHz = v.RxHz;
+                mapTunedChannel = 0;
+                mapTunedSeen = false;
+                UpdateTuneBack();
+            }
+            else if (mapTunedHz == 0)
+            {
+                mapBefore = null;   // it never left: nothing to go back to
+            }
             if (!ok)
             {
                 SayOnMapBar(WhyNot(result, "The radio is not connected, so it could not be tuned.", "The radio did not tune: "));
@@ -650,6 +842,125 @@ namespace OpenGD77Companion
                 SayOnMapBar("The radio is on " + v.Text + ", on its VFO.", true);
             }
             return true;
+        }
+
+        private static string TuneKeyTip(bool back)
+        {
+            return back ? "Put the radio back where it was before Tune radio: its channel (and its scan, if one was going), or its VFO as it was"
+                        : "Put the radio on your saved channel for the frequency this station names; with none saved,\n" +
+                          "put the frequency into the radio's VFO, with the repeater's shift and tone.\n" +
+                          "The radio leaves the APRS frequency: packets are not heard until it goes back. Back then returns it.";
+        }
+
+        // Back on a station's panel: the radio where it was before Tune radio.
+        private void TuneBack()
+        {
+            RadioStatus was = mapBefore;
+            if (was == null || mapGoingBack || mapTuning != null || mapTuningChannel != null)
+            {
+                return;
+            }
+            LinkSnapshot now = Fresh();
+            if (now == null || worker == null)
+            {
+                SayOnMapBar("The radio is not connected.");
+                return;
+            }
+            mapGoingBack = true;
+            if (was.IsVfo)
+            {
+                AddDetail("Asking the radio to go back to its VFO as it was: " + was.FrequencyText + " " + was.ModeText +
+                          ((was.OffsetText.Length > 0) ? ", " + was.OffsetText + " MHz" : "") + ((was.ToneText.Length > 0) ? ", " + was.ToneText : "") + ".");
+                SayOnMapBar("Taking the radio back to " + was.FrequencyText + "...", true);
+                worker.TuneBack(was);
+            }
+            else
+            {
+                AddDetail("Asking the radio to go back to " + was.WhereText + " (zone " + was.Zone.ToString(CultureInfo.InvariantCulture) +
+                          ", channel " + was.Channel.ToString(CultureInfo.InvariantCulture) + ")" + (mapBeforeScanning ? ", and to scan again." : "."));
+                SayOnMapBar("Taking the radio back to " + was.WhereText + "...", true);
+                worker.Select(was.Zone, was.Channel);
+            }
+        }
+
+        // The radio's answer to Back's TUNE (hz) or SELECT (zone and
+        // channel). True when it was for it.
+        private bool MapBackFinished(long hz, int zone, int channel, string result)
+        {
+            RadioStatus was = mapBefore;
+            if (!mapGoingBack || was == null || (was.IsVfo ? hz != was.FrequencyHz : (hz != 0 || zone != was.Zone || channel != was.Channel)))
+            {
+                return false;
+            }
+            mapGoingBack = false;
+            if (result != "ok")
+            {
+                AddDetail("Back: " + result + ".");
+                if (result == "no such zone" || result == "no such channel")
+                {
+                    ForgetTuneBack();
+                    SayOnMapBar("The radio's channels have changed since: put it on its channel from the Channel page.");
+                }
+                else
+                {
+                    SayOnMapBar(WhyNot(result, "The radio is not connected, so it could not go back.", "The radio did not go back: "));
+                }
+                return true;
+            }
+            bool scan = !was.IsVfo && mapBeforeScanning;
+            ForgetTuneBack();
+            if (scan)
+            {
+                scanStartAsked = true;
+                scanStartAskedAt = Clock.Now;
+                worker.Scan(Connection.ScanStart);
+            }
+            SayOnMapBar("The radio is back on " + (was.IsVfo ? was.FrequencyText + ", on its VFO" : was.WhereText) + (scan ? ", scanning." : "."), true);
+            return true;
+        }
+
+        private void ForgetTuneBack()
+        {
+            mapBefore = null;
+            mapTunedHz = 0;
+            mapTunedChannel = 0;
+            mapTunedSeen = false;
+            mapGoingBack = false;
+            UpdateTuneBack();
+        }
+
+        // Several times a second: whether there is still somewhere to go back
+        // to, and whether the open panel's key is Tune radio or Back.
+        private void UpdateTuneBack()
+        {
+            if (mapPanel == null)
+            {
+                return;
+            }
+            LinkSnapshot now = Fresh();
+            if (mapBefore != null && mapTunedHz > 0 && mapTuning == null && !mapGoingBack && now != null)
+            {
+                bool there = (mapTunedChannel > 0) ? !now.Radio.IsVfo && now.Radio.Channel == mapTunedChannel
+                                                   : now.Radio.IsVfo && now.Radio.FrequencyHz == mapTunedHz;
+                if (there)
+                {
+                    mapTunedSeen = true;
+                }
+                else if (mapTunedSeen)
+                {
+                    mapBefore = null;   // moved off it some other way: nothing to go back to
+                    mapTunedHz = 0;
+                    mapTunedChannel = 0;
+                    mapTunedSeen = false;
+                }
+            }
+            HeardStation s = (mapPicked != null) ? stations.Find(mapPicked) : null;
+            bool back = mapBefore != null && mapTunedHz > 0 && s != null && s.Voice != null && s.Voice.RxHz == mapTunedHz;
+            if (back != mapPanel.TuneIsBack)
+            {
+                mapPanel.ShowTuneBack(back);
+                mapTips.SetToolTip(mapPanel.TuneKey, TuneKeyTip(back));
+            }
         }
 
         private void UpdateMapCount()
@@ -696,14 +1007,14 @@ namespace OpenGD77Companion
             SaveSettings();
         }
 
-        // The stations as the APRS page lists them (the same "not heard for"
-        // rule from Settings) that have said where they are, but this station.
+        // The stations the APRS page lists that have said where they are, but
+        // this station.
         private List<HeardStation> MapCandidates(DateTime now)
         {
             var list = new List<HeardStation>();
             foreach (HeardStation s in stations.Stations())
             {
-                if (s.Position == null || (settings.HideAfterHours > 0 && (now - s.LastHeardUtc).TotalHours > settings.HideAfterHours))
+                if (s.Position == null)
                 {
                     continue;
                 }
@@ -885,17 +1196,49 @@ namespace OpenGD77Companion
         // ------------------------------------------------------------------
         // Back in time: the picked station's places.
 
-        // Back in time, or playing: the map shows the picked station alone.
+        // Back in time, playing or History: the map shows the picked station
+        // alone, with its track.
         private bool MapPast
         {
-            get { return mapPicked != null && (mapStepUtc != DateTime.MinValue || mapPlaying); }
+            get { return mapPicked != null && (mapStepUtc != DateTime.MinValue || mapPlaying || mapHistory); }
         }
 
-        // The picked station's places, the newest (where it is now) first.
+        // History: its track on, where it is now; off (lit, by History or
+        // back in time or playing), back to now with the other stations.
+        private void ToggleMapHistory()
+        {
+            if (MapPast)
+            {
+                MapToLive();
+                return;
+            }
+            mapHistory = true;
+            ShowMapPlace(MapPlaces(), 0);
+        }
+
+        // The picked station's places, the newest (where it is now) first, in
+        // the time chosen under History.
         private List<TravelPlace> MapPlaces()
         {
             HeardStation s = (mapPicked != null) ? stations.Find(mapPicked) : null;
-            return (s != null) ? Travel.Places(s.Fixes) : new List<TravelPlace>();
+            return (s != null) ? Travel.Within(Travel.Places(s.Fixes), settings.MapHistoryMinutes, DateTime.UtcNow) : new List<TravelPlace>();
+        }
+
+        // The choice under History: how far back. Play goes on, within it.
+        private void SetMapHistorySpan(int minutes)
+        {
+            if (settings.MapHistoryMinutes == minutes)
+            {
+                return;
+            }
+            settings.MapHistoryMinutes = minutes;
+            int at = Array.IndexOf(Travel.HistoryMinutes, minutes);
+            if (at >= 0 && mapPanel.HistorySpan.SelectedIndex != at)
+            {
+                mapPanel.HistorySpan.Choose(at);
+            }
+            SaveSettings();
+            RefreshMapNow();
         }
 
         // How many places back the panel shows: 0 for now. Held by time, so
@@ -946,6 +1289,7 @@ namespace OpenGD77Companion
         private void MapToLive()
         {
             StopMapPlay();
+            mapHistory = false;
             ShowMapPlace(MapPlaces(), 0);
         }
 
@@ -1160,7 +1504,7 @@ namespace OpenGD77Companion
             DateTime now = DateTime.UtcNow;
             foreach (HeardStation s in stations.Stations())
             {
-                if (s.Position == null && !(settings.HideAfterHours > 0 && (now - s.LastHeardUtc).TotalHours > settings.HideAfterHours))
+                if (s.Position == null)
                 {
                     without++;
                 }
@@ -1181,7 +1525,7 @@ namespace OpenGD77Companion
             ShowMapPast();
             if (MapPast)
             {
-                mapCountText = mapPicked + (mapPlaying ? ", playing its positions" : ", back in time") + ": other stations hidden";
+                mapCountText = mapPicked + (mapPlaying ? ", playing its positions" : (mapStepUtc != DateTime.MinValue) ? ", back in time" : ", its history") + ": other stations hidden";
             }
             UpdateMapCount();
             if (mapFilterForm != null)
@@ -1389,6 +1733,7 @@ namespace OpenGD77Companion
             if (!string.Equals(call, mapPicked, StringComparison.OrdinalIgnoreCase))
             {
                 StopMapPlay();
+                mapHistory = false;
                 mapStepUtc = DateTime.MinValue;   // another station, or none: now
             }
             mapPicked = call;
@@ -1432,7 +1777,7 @@ namespace OpenGD77Companion
             }
             bool metric = settings.Metric;
             DateTime now = DateTime.UtcNow;
-            var info = new MapPanelInfo { Call = s.Call, Kind = s.What ?? "" };
+            var info = new MapPanelInfo { Call = s.Call };
             Tone tone;
             info.Picture = StationLook.Picture(s, out tone);
             info.Tone = tone;
@@ -1452,8 +1797,10 @@ namespace OpenGD77Companion
 
             // Its places, and the one stepped back to: when, how far from
             // here, which way and how fast it came, how long it stood.
-            List<TravelPlace> places = Travel.Places(s.Fixes);
+            List<TravelPlace> all = Travel.Places(s.Fixes);
+            List<TravelPlace> places = Travel.Within(all, settings.MapHistoryMinutes, now);
             int back = MapBack(places);
+            info.HasHistory = all.Count >= 2;
             info.Places = places.Count;
             info.Back = back;
             info.Past = MapPast;
@@ -1475,7 +1822,7 @@ namespace OpenGD77Companion
                 info.TravelWay = (way.Length > 0) ? at.HeadingDeg : double.NaN;
                 info.Stood = at.StoodText();
             }
-            if (places.Count >= 2)
+            if (info.HasHistory)
             {
                 info.Count = "Pos " + back.ToString("N0", CultureInfo.CurrentCulture) + " of " + (places.Count - 1).ToString("N0", CultureInfo.CurrentCulture);
             }
@@ -1486,7 +1833,7 @@ namespace OpenGD77Companion
             Propagation reach = Propagation.Of(s.Fixes, lat, lon);
             info.Reach = reach != null;
             info.ShowReach = settings.MapPropagation;
-            map.RangeKm = (reach != null && places.Count >= 2 && settings.MapPropagation) ? reach.RangeKm : double.NaN;
+            map.RangeKm = (reach != null && info.HasHistory && settings.MapPropagation) ? reach.RangeKm : double.NaN;
             info.Said = HeardList.DetailsText(s.LastDecoded, metric).Trim();
             info.Voice = (s.Voice != null) ? s.Voice.Text : "";
             info.LookUp = Qrz.Callsign(s.Call) != null;
@@ -1552,6 +1899,7 @@ namespace OpenGD77Companion
                 });
             }
             mapPanel.Fill(info);
+            UpdateTuneBack();
         }
     }
 }

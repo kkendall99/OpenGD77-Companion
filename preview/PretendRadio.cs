@@ -36,6 +36,7 @@ namespace OpenGD77Companion.Preview
         public bool Fm = true, Aprs, RxOnly, Skip;
         public bool Narrow;        // 12.5 kHz: FMN on the radio's screen
         public string TxTone = "0", RxTone = "0";   // as the link says them
+        public string Power = "radio";                // as the link says it: Master, milliwatts, +W-
     }
 
     internal sealed class PretendRadio : IPortSystem, IRadioPort
@@ -117,6 +118,9 @@ namespace OpenGD77Companion.Preview
             allFm[6].Skip = allFm[11].Skip = true; // Bank 1 2M and Signal Peak: left out of the scan
             allFm[3].RxTone = "1000";               // Shaw Butte: tone squelch too
             allFm[7].TxTone = "D023";               // Carefree: DCS
+            allFm[2].Power = allFm[8].Power = "40000"; // White Tanks 2M and Crown King: 40 W of their own
+            allFm[3].Power = "5000";                // Shaw Butte: 5 W
+            allFm[1].Power = "500";                 // Simplex 2M: 500 mW
             var phoenixDmr = new List<PretendChannel> { dmr("AZ Statewide", 449.625, -5), dmr("Local 9", 449.625, -5), dmr("TAC 310", 445.300, -5) };
             var mesaDmr = new List<PretendChannel> { dmr("Mesa TG 3104", 440.725, 5), dmr("Mesa Local", 440.725, 5) };
             var gmrs = new List<PretendChannel> { fm("GMRS 15", 462.550, 0), fm("GMRS 20 Rpt", 462.675, 5) };
@@ -230,6 +234,7 @@ namespace OpenGD77Companion.Preview
                 long now = watch.ElapsedMilliseconds;
                 StepScan(now);
                 StepSound(now);
+                StepSweep(now);
                 for (int i = 0; i < later.Count; i++)
                 {
                     if (later[i].Key <= now)
@@ -278,6 +283,100 @@ namespace OpenGD77Companion.Preview
                     data[SoundFrame.HeaderSize + i] = MuLaw.Encode((int)v);
                 }
                 inbox.AddRange(Kiss.Encode(Kiss.CommandSound, data));
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // The band scan (link version 12): a reading for every step of the
+        // range, each after its wait, in frames as the firmware sends them
+        // (KISS command 9). What it "hears": every FM channel it has, on the
+        // air some of the time, over a floor with a little hiss.
+
+        private bool sweepOn;
+        private int sweepId, sweepLooks, sweepAt, sweepPass, sweepWait;
+        private long sweepLo, sweepStep, sweepSteppedAt, sweepRead;
+        private double sweepOwed;
+        private readonly Random sweepHiss = new Random(5);
+        public int SweepSpeed = 1;                              // the preview: this many times faster than the wait asked for
+        public const int SweepFloor = -122;
+
+        // The radio ends its band scan by itself: "key", "packet" and so on.
+        public void EndSweep(string why)
+        {
+            lock (gate)
+            {
+                if (sweepOn)
+                {
+                    sweepOn = false;
+                    Say("SWEEP end " + why);
+                }
+            }
+        }
+
+        // A channel is on the air for some stretches of the scan's time and
+        // not for others, each in its own rhythm.
+        private bool OnAir(PretendChannel c, long ms)
+        {
+            if (c.Aprs)
+            {
+                return (ms / 900) % 7 == 2 || (ms / 900) % 11 == 6;   // packets: short and often
+            }
+            long stretch = 9000 + (c.Number * 37 % 5) * 3500;
+            long turn = ms / stretch + c.Number * 3;
+            return (turn * 2654435761L >> 7) % 5 < 2;
+        }
+
+        private int SweepDbm(long hz, long ms)
+        {
+            double mw = Math.Pow(10.0, (SweepFloor + sweepHiss.NextDouble() * 3.0) / 10.0);
+            foreach (PretendChannel c in channelsOf[channelsOf.Count - 1])
+            {
+                long off = Math.Abs(c.Rx - hz);
+                if (!c.Fm || off > 20000 || !OnAir(c, ms))
+                {
+                    continue;
+                }
+                int strength = -58 - (c.Number * 29 % 47) + (int)((ms / 700 + c.Number) % 3);
+                // Through the 25 kHz filter: all of it within 7.5 kHz, little of it a channel away.
+                mw += Math.Pow(10.0, (strength - ((off <= 7500) ? 0 : (off <= 12500) ? 22 : 45)) / 10.0);
+            }
+            return (int)Math.Round(10.0 * Math.Log10(mw));
+        }
+
+        private void StepSweep(long now)
+        {
+            if (!sweepOn || LinkVersion < 12 || now < sweepSteppedAt)
+            {
+                if (!sweepOn)
+                {
+                    sweepSteppedAt = now;
+                }
+                return;
+            }
+            sweepOwed += (now - sweepSteppedAt) * (double)SweepSpeed / sweepWait;
+            sweepSteppedAt = now;
+            int due = (int)Math.Min(4000, Math.Floor(sweepOwed));
+            sweepOwed -= due;
+            while (due > 0)
+            {
+                int n = Math.Min(due, 240);
+                var data = new byte[SweepFrame.HeaderSize + n];
+                data[0] = (byte)sweepId;
+                data[1] = (byte)sweepPass;
+                data[2] = (byte)(sweepAt >> 8);
+                data[3] = (byte)sweepAt;
+                for (int i = 0; i < n; i++)
+                {
+                    int dbm = SweepDbm(sweepLo + sweepAt * sweepStep, sweepRead++ * sweepWait);
+                    data[SweepFrame.HeaderSize + i] = (byte)Math.Max(1, Math.Min(255, dbm + SweepFrame.LevelOffset));
+                    if (++sweepAt >= sweepLooks)
+                    {
+                        sweepAt = 0;
+                        sweepPass = (sweepPass + 1) & 0xFF;
+                    }
+                }
+                inbox.AddRange(Kiss.Encode(Kiss.CommandSweep, data));
+                due -= n;
             }
         }
 
@@ -477,6 +576,7 @@ namespace OpenGD77Companion.Preview
                             " tx=" + c.Tx.ToString(CultureInfo.InvariantCulture) + " mode=" + Mode(c) +
                             " aprs=" + (c.Aprs ? "1" : "0") + " rxonly=" + (c.RxOnly ? "1" : "0") +
                             ((LinkVersion >= 8) ? " skip=" + (c.Skip ? "1" : "0") : "") +
+                            ((LinkVersion >= 12) ? " pw=" + c.Power : "") +
                             ((LinkVersion >= 10) ? ((Mode(c) == "DMR") ? ((LinkVersion >= 11) ? " cc=1 ts=2 tg=3104 list=1" : " cc=1 ts=2 tg=3100 list=0") : " rxtone=" + c.RxTone + " txtone=" + c.TxTone) : "") +
                             " name=" + c.Name);
                     }
@@ -654,6 +754,33 @@ namespace OpenGD77Companion.Preview
                     }
                 }
                 Say(any ? "SKIP ok" : "SKIP no no such channel", 100);
+            }
+            else if (text.StartsWith("SWEEP ", StringComparison.Ordinal) && LinkVersion >= 12)
+            {
+                // The band scan, for the Waterfall page.
+                if (text.StartsWith("SWEEP stop", StringComparison.Ordinal))
+                {
+                    sweepOn = false;
+                    Say("SWEEP ok", 60);
+                }
+                else if (MenuOpen)
+                {
+                    Say("SWEEP no menu open", 60);
+                }
+                else
+                {
+                    sweepId = Field(text, "id");
+                    sweepLo = Field(text, "lo");
+                    sweepStep = Math.Max(1000, Field(text, "step"));
+                    sweepLooks = (int)((Field(text, "hi") - sweepLo) / sweepStep) + 1;
+                    sweepWait = Math.Max(2, Field(text, "wait"));
+                    sweepAt = 0;
+                    sweepPass = 0;
+                    sweepOn = true;
+                    sweepOwed = 0;
+                    sweepSteppedAt = watch.ElapsedMilliseconds + 70;
+                    Say("SWEEP ok", 60);
+                }
             }
             else if (text.StartsWith("SCAN ", StringComparison.Ordinal) && LinkVersion >= 4)
             {

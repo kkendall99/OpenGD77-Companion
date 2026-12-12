@@ -109,12 +109,15 @@ namespace OpenGD77Companion
             AddPage(BuildHeardPage(), "APRS", Glyph.Tower);
             AddPage(BuildMapPage(), "Maps", Glyph.Map);
             AddPage(BuildMessagesPage(), "Messages", Glyph.Chat);
-            AddPage(BuildPacketsPage(), "Packets", Glyph.Stack);
             AddPage(BuildChannelPage(), "Channel", Glyph.Radio);
             AddPage(BuildAudioPage(), "Audio", Glyph.Speaker);
             AddPage(BuildPicturesPage(), "SSTV", Glyph.Picture);
+            AddPage(BuildWaterfallPage(), "Waterfall", Glyph.Bars);
             AddPage(BuildSettingsPage(), "Settings", Glyph.Sliders);
-            AddPage(BuildDetailsPage(), "Details", Glyph.Pulse);
+            // Packets (a key on the APRS page) and Details (a key on Settings)
+            // open in windows of their own.
+            BuildPacketsPage();
+            BuildDetailsPage();
             header.TabSelected += i => ShowPage(pages[i]);
             header.ScanAsked += OnScanAsked;
             header.StepAsked += OnStepAsked;
@@ -348,7 +351,6 @@ namespace OpenGD77Companion
                 {
                     InputBox search = (currentPage == heardPage) ? heardSearch
                         : (currentPage == messagesPage) ? messageSearch
-                        : (currentPage == packetsPage) ? packetSearch
                         : (currentPage == mapPage) ? mapSearch : null;
                     if (search != null)
                     {
@@ -402,6 +404,9 @@ namespace OpenGD77Companion
             worker.SelectFinished += OnSelectFinished;
             worker.ScanFinished += OnScanFinished;
             worker.SetFinished += OnSetFinished;
+            worker.SweepFinished += OnSweepFinished;
+            worker.SweepEnded += OnSweepEnded;
+            worker.SweepReceived += OnSweepReceived;
             worker.SetSound(settings.Volume, settings.SoftenFm);
             worker.SetClipVolume(settings.PlaybackVolume);
             worker.Listen(settings.Listen); // as it was left: the radio is asked when it is found
@@ -745,6 +750,11 @@ namespace OpenGD77Companion
             fade.Stop();
             lights.Stop();
             scanNoteTimer.Stop();
+            if (talkTest != null)
+            {
+                talkTest.Stop();    // its thread lets the microphone go
+                talkTest = null;
+            }
             if (worker != null)
             {
                 worker.Dispose();
@@ -809,6 +819,7 @@ namespace OpenGD77Companion
             BeaconTick();
             UpdateBeaconLine();
             UpdateMapCount();
+            UpdateTuneBack();
             AgeMap();
             UpdateChannelHeader();
             UpdateMessagesHeader();
@@ -818,13 +829,10 @@ namespace OpenGD77Companion
 
         private void OnTabChanged()
         {
+            WaterShown(currentPage == waterPage);
             if (currentPage == messagesPage)
             {
                 MarkConversationRead();
-            }
-            else if (currentPage == packetsPage)
-            {
-                RefreshPacketsNow();
             }
             else if (currentPage == channelPage)
             {
@@ -951,35 +959,39 @@ namespace OpenGD77Companion
             {
                 fade.Stop();
             }
-            DataList list = (currentPage == heardPage) ? heard : ((currentPage == packetsPage) ? packetList : null);
-            if (list == null)
-            {
-                return;
-            }
+            bool heardShown = currentPage == heardPage, packetsShown = PacketsShowing;
             if (done)
             {
-                list.Invalidate(); // once, all of it: nothing stays lit
+                // Once, all of it: nothing stays lit.
+                if (heardShown)
+                {
+                    heard.Invalidate();
+                }
+                if (packetsShown)
+                {
+                    packetList.Invalidate();
+                }
                 return;
             }
             DateTime now = DateTime.UtcNow;
-            if (list == heard)
+            if (heardShown)
             {
                 for (int row = 0; row < heardRows.Count; row++)
                 {
                     if (StillLit(heardRows[row].LastHeardUtc, now))
                     {
-                        list.InvalidateRow(row);
+                        heard.InvalidateRow(row);
                     }
                 }
             }
-            else
+            if (packetsShown)
             {
                 // The newest are first; the lit ones are among them.
                 for (int row = 0; row < packetRows.Count && row < 200; row++)
                 {
                     if (StillLit(packetRows[row].WhenUtc, now))
                     {
-                        list.InvalidateRow(row);
+                        packetList.InvalidateRow(row);
                     }
                 }
             }
@@ -1218,16 +1230,120 @@ namespace OpenGD77Companion
         }
 
         // ------------------------------------------------------------------
+        // Packets and Details, each in a window of its own: Packets opened by
+        // its key on the APRS page, Details by its key on Settings. Made the
+        // first time, and only hidden when closed, so that opened again it is
+        // as it was left.
+
+        private Form packetsWindow, detailsWindow;
+
+        private void OpenPackets()
+        {
+            if (packetsWindow == null)
+            {
+                packetsWindow = PageWindow(packetsPage, "Packets", packetList, packetSearch, new Size(S(1140), S(660)));
+                // Brought up to date when it shows again, or comes back from the taskbar.
+                EventHandler shown = (s, e) =>
+                {
+                    if (PacketsShowing)
+                    {
+                        RefreshPackets();
+                    }
+                };
+                packetsWindow.VisibleChanged += shown;
+                packetsWindow.Resize += shown;
+            }
+            ShowPageWindow(packetsWindow);
+            RefreshPacketsNow();
+        }
+
+        private void OpenDetails()
+        {
+            if (detailsWindow == null)
+            {
+                detailsWindow = PageWindow(detailsPage, "Details", details, null, new Size(S(980), S(620)));
+            }
+            ShowPageWindow(detailsWindow);
+        }
+
+        // While the Packets window is open, and not down on the taskbar.
+        private bool PacketsShowing
+        {
+            get { return packetsWindow != null && packetsWindow.Visible && packetsWindow.WindowState != FormWindowState.Minimized; }
+        }
+
+        private Form PageWindow(Panel page, string title, Control first, InputBox search, Size size)
+        {
+            var window = new Form
+            {
+                Text = title + " - " + Program.Name,
+                Font = Theme.Body,
+                BackColor = Theme.Page,
+                ForeColor = Theme.Text,
+                Icon = Icon,
+                StartPosition = FormStartPosition.Manual,
+                KeyPreview = search != null,
+            };
+            Rectangle area = Screen.FromControl(this).WorkingArea;
+            window.ClientSize = new Size(Math.Min(size.Width, area.Width - S(60)), Math.Min(size.Height, area.Height - S(100)));
+            window.MinimumSize = new Size(Math.Min(S(620), area.Width), Math.Min(S(380), area.Height));
+            // Over this window, in its middle, on the screen.
+            int x = Left + (Width - window.Width) / 2, y = Top + (Height - window.Height) / 2;
+            window.Location = new Point(Math.Max(area.Left, Math.Min(x, area.Right - window.Width)), Math.Max(area.Top, Math.Min(y, area.Bottom - window.Height)));
+            page.Dock = DockStyle.Fill;
+            page.Visible = true;
+            window.Controls.Add(page);
+            window.HandleCreated += (s, e) => NativeMethods.DarkTitleBar(window);
+            window.Shown += (s, e) => first.Select();
+            window.FormClosing += (s, e) =>
+            {
+                if (e.CloseReason == CloseReason.UserClosing)
+                {
+                    e.Cancel = true;
+                    window.Hide();
+                }
+            };
+            // Ctrl+F: the search box, as on the pages.
+            if (search != null)
+            {
+                window.KeyDown += (s, e) =>
+                {
+                    if (e.KeyCode == Keys.F && e.Modifiers == Keys.Control)
+                    {
+                        search.Box.Focus();
+                        search.Box.SelectAll();
+                        e.Handled = e.SuppressKeyPress = true;
+                    }
+                };
+            }
+            return window;
+        }
+
+        private void ShowPageWindow(Form window)
+        {
+            if (!window.Visible)
+            {
+                window.Show(this);
+            }
+            if (window.WindowState == FormWindowState.Minimized)
+            {
+                window.WindowState = FormWindowState.Normal;
+            }
+            window.Activate();
+        }
+
+        // ------------------------------------------------------------------
         // Details
 
         private Panel BuildDetailsPage()
         {
             detailsPage = NewPage();
+            detailsPage.Padding = new Padding(S(10));
 
             // The figures, with the button that copies everything.
             var top = new Card { Dock = DockStyle.Top, Height = S(84), Padding = new Padding(0) };
             summary = new Facts();
-            var copy = new FlatButton { Text = "Copy everything", Kind = ButtonKind.Primary, Icon = Glyph.Copy, Height = S(42) };
+            var copy = new FlatButton { Text = "Copy everything", Icon = Glyph.Copy, Height = StripKey, Compact = true };
             copy.FitWidth();
             copy.Click += (s, e) => CopyDetails();
             EventHandler place = (s, e) =>
@@ -1275,10 +1391,9 @@ namespace OpenGD77Companion
             card.Controls.Add(details);
 
             detailsPage.Controls.Add(card);
-            detailsPage.Controls.Add(Gap(DockStyle.Top, S(12)));
+            detailsPage.Controls.Add(Gap(DockStyle.Top, S(10)));
             detailsPage.Controls.Add(top);
             TabOrder(top, card);
-            pageFocus[detailsPage] = details;
             return detailsPage;
         }
 
@@ -1400,12 +1515,12 @@ namespace OpenGD77Companion
             try
             {
                 Clipboard.SetText(sb.ToString());
-                MessageBox.Show(this, "Everything on this page is now copied. It can be pasted into an e-mail.", "Copied",
+                MessageBox.Show(detailsWindow ?? (IWin32Window)this, "Everything in this window is now copied. It can be pasted into an e-mail.", "Copied",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception e)
             {
-                MessageBox.Show(this, "It could not be copied: " + e.Message, "Not copied", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(detailsWindow ?? (IWin32Window)this, "It could not be copied: " + e.Message, "Not copied", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
 

@@ -5,7 +5,9 @@
 // A click on a column's heading sorts by it; the search box keeps the rows
 // that mention what is typed; a double-click shows everything the station
 // sent. Stations not heard for the time chosen on the Settings page are left
-// out of the list, not out of the file.
+// out of the list, not out of the file. A click on a station's Type shows it
+// on the map. Save List saves the list as it is shown; Export Callsigns saves
+// the callsigns in it, without their SSIDs, each once.
 
 using System;
 using System.Collections.Generic;
@@ -17,7 +19,7 @@ namespace OpenGD77Companion
 {
     public sealed partial class MainForm
     {
-        private enum HeardColumn { Station, Heard, What, Distance, Direction, Through, Details }
+        private enum HeardColumn { Station, Packets, Heard, What, Distance, Direction, Through, Details }
 
         private Panel heardPage;
         private DataList heard;
@@ -31,22 +33,31 @@ namespace OpenGD77Companion
         private Panel BuildHeardPage()
         {
             heardPage = NewPage();
+            heardPage.Padding = new Padding(S(10));
 
-            // Above the list: the search box, how many there are; at the right
-            // how the last beacon went, Send Beacon, the save button.
-            var top = new Panel { Dock = DockStyle.Top, Height = S(52), BackColor = Theme.Page };
+            // The bar over the list: the search box, how many there are; at the
+            // right how the last beacon went, Packets (every packet, in a window
+            // of its own), Send Beacon and the two to save.
+            var top = new Panel { Dock = DockStyle.Top, Height = StripHigh + Theme.EdgeWidth, BackColor = Theme.Legend };
             heardTop = top;
-            heardSearch = new InputBox { Icon = Glyph.Search, Cue = "Search the stations", Width = S(300), EscapeClears = true };
+            top.Paint += (s, e) => Theme.Hairline(e.Graphics, Theme.LineStrong, 0, top.Height - Theme.EdgeWidth, top.Width);
+            heardSearch = new InputBox { Icon = Glyph.Search, Cue = "Search the stations", Width = S(240), Height = StripKey, EscapeClears = true };
             heardSearch.Box.TextChanged += (s, e) => RefreshHeardNow();
             heardCount = Words.Line("", Theme.Small, Theme.TextSoft);
             beaconLine = Words.Line("", Theme.Small, Theme.TextSoft);
             beaconLine.AlignRight = true;
             beaconNextLine = Words.Line("", Theme.Small, Theme.TextSoft);
             beaconNextLine.AlignRight = true;
-            beaconKey = new FlatButton { Text = "Send Beacon", Icon = Glyph.Pin };
+            packetsKey = new FlatButton { Text = "Packets", Icon = Glyph.Stack, Height = StripKey, Compact = true, AccessibleName = "Every packet heard, in a window of its own" };
+            packetsKey.FitWidth();
+            packetsKey.Click += (s, e) => OpenPackets();
+            beaconKey = new FlatButton { Text = "Send Beacon", Icon = Glyph.Pin, Height = StripKey, Compact = true };
             beaconKey.FitWidth();
             beaconKey.Click += (s, e) => OpenBeacon();
-            heardSave = new FlatButton { Text = "Save as CSV...", Icon = Glyph.Download };
+            heardCalls = new FlatButton { Text = "Export Callsigns", Icon = Glyph.Person, Height = StripKey, Compact = true, AccessibleName = "Export the callsigns in the list, without their SSIDs, as a CSV file" };
+            heardCalls.FitWidth();
+            heardCalls.Click += (s, e) => ExportHeardCallsigns();
+            heardSave = new FlatButton { Text = "Save List", Icon = Glyph.Download, Height = StripKey, Compact = true, AccessibleName = "Save the list as a CSV file" };
             heardSave.FitWidth();
             heardSave.Click += (s, e) => SaveHeardCsv();
             top.Resize += (s, e) => ArrangeHeardTop();
@@ -54,8 +65,11 @@ namespace OpenGD77Companion
             top.Controls.Add(heardCount);
             top.Controls.Add(beaconLine);
             top.Controls.Add(beaconNextLine);
+            top.Controls.Add(packetsKey);
             top.Controls.Add(beaconKey);
+            top.Controls.Add(heardCalls);
             top.Controls.Add(heardSave);
+            TabOrder(heardSearch, packetsKey, beaconKey, heardCalls, heardSave);
 
             Card card = FillCard();
             heard = new DataList
@@ -64,14 +78,25 @@ namespace OpenGD77Companion
                 AccessibleName = "Stations heard",
                 EmptyGlyph = Glyph.Tower,
                 EmptyText = "No stations heard yet. Each one appears here as the radio hears it.",
+                RowHeight = S(34),
             };
             heard.Add("Station", S(170), sortable: true).Keep = true;
+            heard.Add("Packets", S(112), right: true, sortable: true);
             heard.Add("Heard", S(130), sortable: true);
-            heard.Add("What it sent", S(186), sortable: true);   // wide enough for MESSAGE FOR YOU in a small window, where columns narrow
+            ListColumn type = heard.Add("Type", S(186), sortable: true);   // wide enough for MESSAGE FOR YOU in a small window, where columns narrow
+            type.Button = true;
+            type.Tip = "Show it on the map";
             heard.Add("Distance", S(124), right: true, sortable: true);   // these two: the heading and the arrow of the sort,
             heard.Add("Direction", S(130), sortable: true);               // in a small window at 150%
             heard.Add("Through", S(120), sortable: true);
-            heard.Add("Details", S(240), fill: true, sortable: true);
+            heard.Add("Last", S(240), fill: true, sortable: true);
+            heard.CellClicked += (row, column) =>
+            {
+                if (column == (int)HeardColumn.What && row < heardRows.Count)
+                {
+                    ShowHeardOnMap(heardRows[row].Call);
+                }
+            };
             heard.CellAt = HeardCell;
             heard.LookAt = row =>
             {
@@ -109,16 +134,16 @@ namespace OpenGD77Companion
             menu.Opening += (s, e) => e.Cancel = SelectedHeardCall() == null;
             heard.ContextMenuStrip = menu;
             card.Controls.Add(heard);
+            card.Controls.Add(top);
+            TabOrder(top, heard);
 
             heardPage.Controls.Add(card);
-            heardPage.Controls.Add(top);
-            TabOrder(top, card);
             pageFocus[heardPage] = heard;
             return heardPage;
         }
 
         private Panel heardTop;
-        private FlatButton heardSave;
+        private FlatButton heardSave, heardCalls, packetsKey;
 
         private void ArrangeHeardTop()
         {
@@ -126,25 +151,30 @@ namespace OpenGD77Companion
             {
                 return;
             }
-            heardSearch.Location = new System.Drawing.Point(0, 0);
-            heardSave.Location = new System.Drawing.Point(heardTop.Width - heardSave.Width, 0);
-            beaconKey.Location = new System.Drawing.Point(heardSave.Left - S(10) - beaconKey.Width, 0);
+            int pad = StripPad, y = (StripHigh - StripKey) / 2, high = StripHigh;
+            heardSave.Location = new System.Drawing.Point(heardTop.Width - pad - heardSave.Width, y);
+            heardCalls.Location = new System.Drawing.Point(heardSave.Left - S(6) - heardCalls.Width, y);
+            beaconKey.Location = new System.Drawing.Point(heardCalls.Left - S(6) - beaconKey.Width, y);
+            packetsKey.Location = new System.Drawing.Point(beaconKey.Left - S(6) - packetsKey.Width, y);
+            // The search box gives up width in a narrow window, down to 140 px.
+            int search = Math.Max(S(140), Math.Min(S(240), packetsKey.Left - pad - S(16) * 2 - S(110)));
+            heardSearch.SetBounds(pad, y, search, StripKey);
             int countLeft = heardSearch.Right + S(16);
             // How the last beacon went; under it, while they are timed, when the next goes.
             int line = Math.Max(Measured(beaconLine), Measured(beaconNextLine));
-            line = Math.Min(line, Math.Max(0, beaconKey.Left - S(16) - countLeft - S(110)));   // the count keeps some room
-            int lineLeft = beaconKey.Left - S(16) - line;
+            line = Math.Min(line, Math.Max(0, packetsKey.Left - S(16) - countLeft - S(110)));   // the count keeps some room
+            int lineLeft = packetsKey.Left - S(16) - line;
             if (beaconNextLine.Text.Length == 0)
             {
-                beaconLine.SetBounds(lineLeft, 0, line, S(40));
-                beaconNextLine.SetBounds(lineLeft, S(40), line, 0);
+                beaconLine.SetBounds(lineLeft, 0, line, high);
+                beaconNextLine.SetBounds(lineLeft, high, line, 0);
             }
             else
             {
                 beaconLine.SetBounds(lineLeft, 0, line, S(21));
                 beaconNextLine.SetBounds(lineLeft, S(19), line, S(21));
             }
-            heardCount.SetBounds(countLeft, 0, Math.Max(0, lineLeft - countLeft - S(16)), S(40));
+            heardCount.SetBounds(countLeft, 0, Math.Max(0, lineLeft - countLeft - S(16)), high);
         }
 
         private int Measured(TextLabel label)
@@ -173,6 +203,8 @@ namespace OpenGD77Companion
                         Glyph picture = StationLook.Picture(s, out tone);
                         return new Cell { Text = s.Call, Bold = true, Chip = picture, ChipTone = tone };
                     }
+                case HeardColumn.Packets:
+                    return new Cell { Text = s.Count.ToString("N0", CultureInfo.CurrentCulture), Bold = forYou };
                 case HeardColumn.Heard:
                     return new Cell { Text = HeardList.AgoText(DateTime.UtcNow - s.LastHeardUtc), Soft = !forYou, Bold = forYou };
                 case HeardColumn.What:
@@ -206,16 +238,11 @@ namespace OpenGD77Companion
         // The stations to show, in the order chosen.
         private List<HeardStation> HeardRows()
         {
-            DateTime now = DateTime.UtcNow;
             string find = heardSearch.Text.Trim();
             bool metric = settings.Metric;
             var rows = new List<HeardStation>();
             foreach (HeardStation s in stations.Stations())
             {
-                if (settings.HideAfterHours > 0 && (now - s.LastHeardUtc).TotalHours > settings.HideAfterHours)
-                {
-                    continue;
-                }
                 if (find.Length > 0 && !Has(s.Call, find) && !Has(s.What, find) && !Has(s.Via, find) &&
                     !Has(HeardList.DetailsText(s.LastDecoded, metric), find))
                 {
@@ -231,6 +258,9 @@ namespace OpenGD77Companion
             {
                 case HeardColumn.Station:
                     order = (a, b) => string.Compare(a.Call, b.Call, StringComparison.OrdinalIgnoreCase);
+                    break;
+                case HeardColumn.Packets:
+                    order = (a, b) => b.Count.CompareTo(a.Count);   // the most first
                     break;
                 case HeardColumn.What:
                     order = (a, b) => string.Compare(a.What, b.What, StringComparison.OrdinalIgnoreCase);
@@ -383,6 +413,54 @@ namespace OpenGD77Companion
             MyLocation(out lat, out lon);
             List<HeardStation> rows = HeardRows();
             SaveCsv("APRS heard", "the " + Count(rows.Count, "station", "stations") + " shown in the list", () => Csv.Heard(rows, lat, lon, settings.Metric));
+        }
+
+        // Export Callsigns: the callsigns of the stations shown, in the list's
+        // order, without their SSIDs and each once (W7ABC-7 and W7ABC-9 are
+        // one W7ABC). Names that are no callsign (an object's, a tactical
+        // name) are left out.
+        private void ExportHeardCallsigns()
+        {
+            List<string> calls = Csv.BareCallsigns(HeardRows());
+            if (calls.Count == 0)
+            {
+                MessageBox.Show(this, "There is no callsign in the list to export.", "Nothing to export", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            SaveCsv("APRS callsigns", Count(calls.Count, "callsign", "callsigns") + ", from the stations shown in the list, without their SSIDs",
+                    () => Csv.Callsigns(calls));
+        }
+
+        // A station's Type clicked: the map, with the station's panel open
+        // and the station in the middle of the rest. A station that has sent no
+        // position has no place on the map: its window, as the map's own
+        // plate of the last station heard does.
+        private void ShowHeardOnMap(string call)
+        {
+            HeardStation s = stations.Find(call);
+            if (s == null)
+            {
+                return;
+            }
+            bool me = myCall != null && string.Equals(call, myCall, StringComparison.OrdinalIgnoreCase);
+            if (s.Position == null && !me)
+            {
+                ShowStation(call);
+                return;
+            }
+            ShowPage(mapPage);
+            if (me)
+            {
+                CentreMapOnMe();   // drawn as itself, with no panel
+                return;
+            }
+            PickOnMap(call);
+            map.Bring(call);   // in the middle of what the panel leaves
+            mapPlaced = true;
+            if (map.Hidden.Contains(call))
+            {
+                SayOnMapBar(call + " is not on the map now: the filters or the search leave it out.");
+            }
         }
 
         private void CopyText(string text)

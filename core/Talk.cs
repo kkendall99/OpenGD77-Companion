@@ -334,10 +334,24 @@ namespace OpenGD77Companion.Core
         // The last frame's loudest sample, as sent, as a share of full scale.
         public float Peak { get; private set; }
 
+        // The last frame's loudest sample as it came (a microphone's DC taken
+        // out), before the gain: what the gain is worked out from, and what
+        // the microphone's test shows (app/MicTest.cs).
+        public float Heard { get; private set; }
+
+        // A microphone at least this loud is brought up to the level on the
+        // air (target, a share of full scale); a quieter one is not, the gain
+        // being at its most.
+        public static float HeardEnough(float target)
+        {
+            return Math.Max(0.05f, Math.Min(1f, target)) / GainMost;
+        }
+
         public void Begin(bool file)
         {
             fixedLevel = file;
             Peak = 0f;
+            Heard = 0f;
             dcIn = 0f;
             dcOut = 0f;
         }
@@ -368,6 +382,7 @@ namespace OpenGD77Companion.Core
                 x[i] = v;
                 peak = Math.Max(peak, Math.Abs(v));
             }
+            Heard = peak;
 
             float from, to;
             if (fixedLevel)

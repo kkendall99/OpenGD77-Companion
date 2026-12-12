@@ -208,6 +208,22 @@ namespace OpenGD77Companion.Core
         // Channel page's Offset and Tone, which set the VFO's.
         public bool KnowsVfoSettings { get { return Version >= 11; } }
 
+        // Firmware that reads a range of frequencies for signal strength as
+        // fast as its receiver allows (SWEEP): the Waterfall page.
+        public bool KnowsSweep { get { return Version >= 12; } }
+
+        // Firmware whose tone scan (SCAN tone) tries the DCS codes, normal
+        // and inverted, after the PL tones; before, the PL tones only.
+        public bool KnowsDcsScan { get { return Version >= 12; } }
+
+        // Firmware whose tone scan can listen on a repeater's input
+        // (SCAN tone in=): the tone found is then the one sent only.
+        public bool KnowsInputScan { get { return Version >= 12; } }
+
+        // Firmware whose channels say their transmit power (CHANNEL pw=) and
+        // whose NEWCH and EDITCH set it.
+        public bool KnowsChannelPower { get { return Version >= 12; } }
+
         public bool SendsSound { get { return Sound == 1; } }
 
         public bool HasSquelch { get { return Squelch > 0; } }
@@ -864,7 +880,7 @@ namespace OpenGD77Companion.Core
     }
 
     // One channel of a zone, in the order the knob steps through them:
-    // CHANNEL zone=0 n=1 ch=17 rx=144390000 tx=144390000 mode=FM bw=25 aprs=1 rxonly=0 skip=0 name=APRS
+    // CHANNEL zone=0 n=1 ch=17 rx=144390000 tx=144390000 mode=FM bw=25 aprs=1 rxonly=0 skip=0 pw=radio name=APRS
     public sealed class RadioChannel
     {
         public int Zone { get; private set; }
@@ -877,6 +893,7 @@ namespace OpenGD77Companion.Core
         public bool HasAprs { get; private set; }
         public bool RxOnly { get; private set; }
         public bool Skip { get; set; }             // the radio's scan leaves it out (link version 8); set by the window when it changes it
+        public string Power { get; private set; } = ""; // its transmit power (link version 12) as pw= says it: "radio", milliwatts, "+W-"; "" from firmware that does not say
         public string Name { get; private set; } = "";
 
         // What the window that edits it starts from (link version 10, the
@@ -893,6 +910,27 @@ namespace OpenGD77Companion.Core
         public int TgList { get; private set; }
 
         public string RxText { get { return (RxHz / 1000000.0).ToString("0.0000", CultureInfo.InvariantCulture); } }
+
+        public bool HasPower { get { return Power.Length > 0; } }
+
+        // "25 W", "500 mW", "+W-", or "Master" when the channel transmits at
+        // the power set on the radio itself (its power keys), as the radio's
+        // channel details say it. "" from firmware that does not say.
+        public string PowerText { get { return PowerWords(Power); } }
+
+        public static string PowerWords(string power)
+        {
+            int milliwatts;
+            if (power == "radio")
+            {
+                return "Master";
+            }
+            if (int.TryParse(power, NumberStyles.None, CultureInfo.InvariantCulture, out milliwatts) && milliwatts > 0)
+            {
+                return RadioSettings.PowerText(milliwatts);
+            }
+            return power ?? "";
+        }
 
         // FM, FMN or DMR, as the radio's screen says.
         public string ModeText { get { return ModeName(IsFm ? "FM" : "DMR", Width); } }
@@ -992,6 +1030,7 @@ namespace OpenGD77Companion.Core
                 HasAprs = RadioStatus.Field(f, "aprs") == "1",
                 RxOnly = RadioStatus.Field(f, "rxonly") == "1",
                 Skip = RadioStatus.Field(f, "skip") == "1",
+                Power = RadioStatus.Field(f, "pw") ?? "",
                 Name = name ?? "",
                 HasDetails = f.ContainsKey("rxtone") || f.ContainsKey("cc"),
                 RxTone = f.ContainsKey("rxtone") ? RadioStatus.Field(f, "rxtone") : "0",

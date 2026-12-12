@@ -1036,6 +1036,139 @@ namespace OpenGD77Companion
         }
     }
 
+    // A level, shown and not set: the fader's slot without its cap, filled
+    // from the left as far as the sound is loud, over the same scale of ten
+    // parts. Each part is six dB here: 60 dB under the loudest there can be
+    // at the left, the loudest at the right. A line stays at the loudest of
+    // the last moments, and a mark over the slot says from where the sound
+    // is loud enough. Drawn dim, and empty, while nothing is measured.
+    internal sealed class LevelMeter : Control
+    {
+        public const float Least = -60f;    // dB at the left end; 0 at the right
+
+        private float level = Least;
+        private float held = Least;
+        private float enough = float.NaN;
+        private bool live;
+
+        public LevelMeter()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            Height = Theme.S(28);
+            TabStop = false;
+            AccessibleRole = AccessibleRole.ProgressBar;
+        }
+
+        // A share of full scale, 0 to 1, in dB: 0 for all of it, and never
+        // under Least.
+        public static float Db(float share)
+        {
+            return (share <= 0.001f) ? Least : Math.Min(0f, (float)(20.0 * Math.Log10(share)));
+        }
+
+        // Something is measured now.
+        public bool Live
+        {
+            get { return live; }
+            set
+            {
+                if (live != value)
+                {
+                    live = value;
+                    Invalidate();
+                }
+            }
+        }
+
+        // From where the sound is loud enough, in dB; NaN for no mark.
+        public float Enough
+        {
+            get { return enough; }
+            set
+            {
+                if (!enough.Equals(value))
+                {
+                    enough = value;
+                    Invalidate();
+                }
+            }
+        }
+
+        // The level now, and the loudest of the last moments, in dB.
+        public void Set(float now, float loudest)
+        {
+            now = Math.Max(Least, Math.Min(0f, now));
+            loudest = Math.Max(now, Math.Min(0f, loudest));
+            if (X(now) != X(level) || X(loudest) != X(held))
+            {
+                Invalidate();
+            }
+            level = now;
+            held = loudest;
+        }
+
+        private int Left0 { get { return Theme.S(2); } }
+        private int Right0 { get { return Width - Theme.S(2); } }
+
+        private int X(float db)
+        {
+            float share = (Math.Max(Least, Math.Min(0f, db)) - Least) / -Least;
+            return Left0 + (int)Math.Round((Right0 - Left0) * share);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear((Parent != null) ? Parent.BackColor : Theme.Surface);
+            if (Width <= Theme.S(8) || Height <= 0)
+            {
+                return;
+            }
+            Theme.Smooth(g);
+            int middle = Height / 2 - Theme.S(1);
+            int thick = Theme.S(8);
+            int top = middle - thick / 2;
+            int left = Left0, right = Right0;
+
+            // The slot, and the part of it the sound fills.
+            var slot = new RectangleF(left, top, right - left, thick);
+            Theme.FillRound(g, live ? Theme.Slot : Theme.GreySoft, slot, Theme.Corner);
+            int at = X(level);
+            if (live && at - left >= Theme.S(3))
+            {
+                Theme.FillRound(g, Theme.MainKeyBottom, new RectangleF(left, top, at - left, thick), Theme.Corner);
+            }
+            Theme.StrokeRound(g, live ? Theme.LineStrong : Theme.Line, slot, Theme.Corner, Theme.EdgeWidth);
+
+            // The loudest of the last moments: a line across the slot.
+            int most = X(held);
+            if (live && most - left >= Theme.S(3))
+            {
+                int wide = Theme.S(2);
+                Theme.Fill(g, Theme.Text, new Rectangle(Math.Min(most, right - wide) - wide / 2, top - Theme.S(2), wide, thick + Theme.S(4)));
+            }
+
+            // The scale under it, as the fader's.
+            int scaleTop = top + thick + Theme.S(4);
+            for (int i = 0; i <= 10; i++)
+            {
+                int x = left + (int)Math.Round((right - left) * i / 10.0) - Theme.EdgeWidth / 2;
+                Theme.Upright(g, live ? Theme.LineStrong : Theme.Line, x, scaleTop, scaleTop + Theme.S((i % 5 == 0) ? 5 : 3));
+            }
+
+            // Loud enough from here: a mark over the slot, pointing down at it.
+            if (!float.IsNaN(enough))
+            {
+                float x = X(enough), tip = top - Theme.S(1f), half = Theme.S(3.5f);
+                using (var brush = new SolidBrush(live ? Theme.Text : Theme.Disabled))
+                {
+                    g.FillPolygon(brush, new[] { new PointF(x - half, tip - Theme.S(5f)), new PointF(x + half, tip - Theme.S(5f)), new PointF(x, tip) });
+                }
+            }
+        }
+    }
+
     // One of a longer list: a button showing the choice, which opens the list.
     internal sealed class ChoiceButton : Control
     {
@@ -1624,6 +1757,11 @@ namespace OpenGD77Companion
         public Panel Content { get; }
         public Func<int, int> Arrange { get; set; }
 
+        // What is in Content reaches the right edge while it all fits, and
+        // gives the bar its room only when one is needed (a panel's strips
+        // then reach the panel's edge).
+        public bool FullWidthWhenItFits { get; set; }
+
         public ScrollArea()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
@@ -1643,9 +1781,17 @@ namespace OpenGD77Companion
                 return;
             }
             // The bar's width is kept free even when there is no bar, so that
-            // nothing moves sideways when one appears.
+            // nothing moves sideways when one appears (unless FullWidthWhenItFits).
             int across = Math.Max(1, width - SlimScroll.Thickness);
-            int need = (Arrange != null) ? Arrange(across) : Content.Height;
+            int need;
+            if (FullWidthWhenItFits && Arrange != null && (need = Arrange(width)) <= height)
+            {
+                across = width;
+            }
+            else
+            {
+                need = (Arrange != null) ? Arrange(across) : Content.Height;
+            }
             bar.SetBounds(width - SlimScroll.Thickness, Theme.S(6), SlimScroll.Thickness, Math.Max(1, height - Theme.S(12)));
             bar.SetRange(need, height);
             bar.Visible = bar.Needed;

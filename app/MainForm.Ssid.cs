@@ -8,7 +8,6 @@
 // radio says (RadioStatus.Ssid), not a setting of this program's.
 
 using System;
-using System.Drawing;
 using System.Globalization;
 using OpenGD77Companion.Core;
 
@@ -43,34 +42,21 @@ namespace OpenGD77Companion
         private readonly Asked<int> ssidAsked = new Asked<int>(windowClock);
         private string ssidProblem;    // why the radio refused the last one asked; null when it did not
 
-        private Card BuildSsidCard(int left, int first, int foot)
+        private SettingGroup BuildSsidGroup()
         {
-            Card card = SettingsCard("This station's SSID, after the callsign");
-            TextLabel label = Words.Line("SSID", Theme.Body, Theme.Text);
-            label.SetBounds(left, first, Theme.Measure(label.Text, Theme.Body).Width + S(8), S(40));
-            ssidChoice = new ChoiceButton { Location = new Point(label.Right + S(8), first), AccessibleName = "SSID" };
+            SettingGroup group = SettingsGroup("This station's SSID");
+            ssidChoice = new ChoiceButton { AccessibleName = "SSID", Compact = true };
             ssidChoice.SetChoices(SsidChoices, 0);
             ssidChoice.Enabled = false;
             ssidChoice.SelectedIndexChanged += (s, e) => AskSsid(ssidChoice.SelectedIndex);
-            ssidState = Words.Wrapping("", Theme.Body, Theme.TextSoft, S(400));
-            TextLabel note = Note("It tells other stations what kind of station this is. The list gives the usual meanings; nothing checks them. " +
-                                  "It is kept on the radio, in its APRS settings (Radio Setup > APRS Settings), so the radio's own messages and beacons use it as well as this program's. " +
-                                  "Changing it from here needs firmware " + Connection.FirmwareForSsid + " on the radio.");
-            card.Controls.Add(label);
-            card.Controls.Add(ssidChoice);
-            card.Controls.Add(ssidState);
-            card.Controls.Add(note);
-            ssidState.SizeChanged += (s, e) => settingsArea.Relayout();
-            settingsLayouts[card] = width =>
-            {
-                ssidState.Widest = width - left * 2;
-                ssidState.Location = new Point(left, ssidChoice.Bottom + S(12));
-                note.Widest = width - left * 2;
-                note.Location = new Point(left, ssidState.Bottom + S(10));
-                return note.Bottom + foot;
-            };
+            ssidState = Words.Line("", Theme.Body, Theme.Text);
+            AddSettings(ssidChoice, ssidState);
+            group.Lines.Add(NamedLine("SSID", (x, y, right) => Middle(ssidChoice, x, y)));
+            group.Lines.Add(NamedLine("Sends as", (x, y, right) => ssidState.SetBounds(x, y, Math.Max(0, right - x), SettingWords)));
+            group.Lines.Add(NoteLine("Tells other stations what kind of station this is. Kept on the radio (Radio Setup > APRS Settings), " +
+                                     "so its own beacons use it too. Changing it here needs firmware " + Connection.FirmwareForSsid + "."));
             UpdateSettingsSsid();
-            return card;
+            return group;
         }
 
         private void AskSsid(int ssid)
@@ -119,7 +105,7 @@ namespace OpenGD77Companion
             {
                 ssidAsked.Clear();
                 ssidProblem = null;
-                text = "Connect the radio to see or change its SSID.";
+                text = "Not connected: connect the radio to see or change it";
             }
             else
             {
@@ -139,11 +125,11 @@ namespace OpenGD77Companion
                 }
                 else if (!radio.KnowsSsid)
                 {
-                    text = "The radio sends as " + call + ". Its firmware is too old to change it from here: use the radio's menu, or update the firmware.";
+                    text = call + " (change it on the radio: its firmware is too old for this)";
                 }
                 else
                 {
-                    text = "The radio sends as " + call + ".";
+                    text = call;
                 }
             }
             if (ssidChoice.Enabled != can)
@@ -153,6 +139,7 @@ namespace OpenGD77Companion
             if (ssidState.Text != text)
             {
                 ssidState.Text = text;
+                settingsTips.SetToolTip(ssidState, (text.Length > 40) ? text : null);   // in case it is cut short
             }
         }
     }
