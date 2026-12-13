@@ -30,6 +30,10 @@ namespace OpenGD77Companion
         private TickLabel listenSwitch;
         private Slider volumeSlider;      // the same volume as the knob over the Listen key
         private TextLabel volumeText;
+        private Segmented unitChoice;      // these four are moved by the API too (MainForm.Api.cs)
+        private TickLabel messageSoundTick;
+        private TickLabel messageFlashTick;
+        private TickLabel softenTick;
 
         // Places one line of a group at x, y in a column so wide; says how tall it came out.
         private delegate int SettingLine(int x, int y, int width);
@@ -93,7 +97,7 @@ namespace OpenGD77Companion
 
             // Distances and weather
             SettingGroup units = SettingsGroup("Distances and weather");
-            var unitChoice = new Segmented { Compact = true, AccessibleName = "Units" };
+            unitChoice = new Segmented { Compact = true, AccessibleName = "Units" };
             unitChoice.SetChoices(new[] { "Miles, mph, \u00B0F", "Kilometres, km/h, \u00B0C" }, settings.Metric ? 1 : 0);
             unitChoice.SelectedIndexChanged += (s, e) =>
             {
@@ -151,14 +155,14 @@ namespace OpenGD77Companion
 
             // Messages
             SettingGroup alerts = SettingsGroup("When a message for you arrives");
-            var sound = new TickLabel { Text = "Play a sound", Font = Theme.Body, Checked = settings.SoundOnMessage };
+            var sound = messageSoundTick = new TickLabel { Text = "Play a sound", Font = Theme.Body, Checked = settings.SoundOnMessage };
             sound.FitWidth();
             sound.CheckedChanged += (s, e) =>
             {
                 settings.SoundOnMessage = sound.Checked;
                 SaveSettings();
             };
-            var flash = new TickLabel { Text = "Flash this program's button on the taskbar", Font = Theme.Body, Checked = settings.FlashOnMessage };
+            var flash = messageFlashTick = new TickLabel { Text = "Flash this program's button on the taskbar", Font = Theme.Body, Checked = settings.FlashOnMessage };
             flash.FitWidth();
             flash.CheckedChanged += (s, e) =>
             {
@@ -187,7 +191,7 @@ namespace OpenGD77Companion
             volume.ValueChanged += (s, e) => SetVolume(volume.Value);
             volumeText = Words.Line(VolumeWord(settings.Volume), Theme.BodyBold, Theme.Text);
             volumeText.Width = Theme.Measure("10", Theme.BodyBold).Width + S(8);
-            var soften = new TickLabel { Text = "Soften FM sound (takes the treble down)", Font = Theme.Body, Checked = settings.SoftenFm };
+            var soften = softenTick = new TickLabel { Text = "Soften FM sound (takes the treble down)", Font = Theme.Body, Checked = settings.SoftenFm };
             soften.FitWidth();
             soften.CheckedChanged += (s, e) =>
             {
@@ -210,9 +214,12 @@ namespace OpenGD77Companion
             // Talking on the radio from this PC (MainForm.Talk.cs)
             SettingGroup talk = BuildTalkGroup();
 
+            // Control from other programs (MainForm.Api.cs)
+            SettingGroup api = BuildApiGroup();
+
             // Two columns in a wide window, one in a narrow one.
             var leftColumn = new List<SettingGroup> { units, place, station, alerts };
-            var rightColumn = new List<SettingGroup> { listen, talk };
+            var rightColumn = new List<SettingGroup> { listen, talk, api };
             var all = new List<SettingGroup>(leftColumn);
             all.AddRange(rightColumn);
             settingsArea.Arrange = width =>

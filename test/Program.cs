@@ -25,8 +25,19 @@ namespace OpenGD77Companion.Tests
         private static int checks;
         private static List<string> details = new List<string>();
 
-        public static int Main()
+        public static int Main(string[] args)
         {
+            // dotnet run -c Release -- api: the API's section alone.
+            if (args.Length > 0 && args[0] == "api")
+            {
+                Section("12. The API: its web server, networks and JSON");
+                ApiTests.Run();
+                Console.WriteLine();
+                Console.WriteLine(checks + " checks.");
+                Console.WriteLine((failures == 0) ? "ALL PASSED (0 failures)" : (failures + " FAILED"));
+                return (failures == 0) ? 0 : 1;
+            }
+
             Section("1. KISS");
             KissChecks();
             Section("2. AX.25");
@@ -53,6 +64,8 @@ namespace OpenGD77Companion.Tests
             TalkChecks();
             Section("10b. SSTV pictures: every mode sent and received, and what the air and the link do to them");
             SstvTests.Run();
+            Section("12. The API: its web server, networks and JSON");
+            ApiTests.Run();
 
             // The firmware's source: beside this repository in the maintainer's
             // workspace, or where OPENGD77_FIRMWARE says (a clone of

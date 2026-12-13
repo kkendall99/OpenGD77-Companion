@@ -91,6 +91,16 @@ namespace OpenGD77Companion.Core
         public int MapHistoryMinutes { get; set; } = Travel.HistoryAll;   // the station panel's choice under History: how far back its track goes (Travel.HistoryMinutes)
         public MapFilter MapFilter { get; set; } = new MapFilter();   // which stations the Maps page shows (the Filters window)
 
+        // The API (ApiServer.cs, docs/api.md): off until ticked on the Settings
+        // page; the password every request must carry; the port; and the
+        // networks it answers, as typed ("192.168.115.*, 10.0.0.0/8"): "" for
+        // the ones this PC is on (ApiNetworks.Detect).
+        public bool ApiOn { get; set; }
+        public string ApiPassword { get; set; } = "";
+        public int ApiPort { get; set; } = ApiPortDefault;
+        public const int ApiPortDefault = 8077;
+        public string ApiNetworks { get; set; } = "";
+
         public bool HasMapView { get { return !double.IsNaN(MapLatitude) && !double.IsNaN(MapLongitude) && MapZoom > 0; } }
 
         public bool HasMyLocation { get { return !double.IsNaN(MyLatitude) && !double.IsNaN(MyLongitude); } }
@@ -119,6 +129,21 @@ namespace OpenGD77Companion.Core
                 {
                     case "Metric":
                         s.Metric = value == "1";
+                        break;
+                    case "ApiOn":
+                        s.ApiOn = value == "1";
+                        break;
+                    case "ApiPassword":
+                        s.ApiPassword = value;
+                        break;
+                    case "ApiPort":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n > 0 && n < 65536)
+                        {
+                            s.ApiPort = n;
+                        }
+                        break;
+                    case "ApiNetworks":
+                        s.ApiNetworks = value;
                         break;
                     case "SoundOnMessage":
                         s.SoundOnMessage = value != "0";
@@ -395,6 +420,10 @@ namespace OpenGD77Companion.Core
                 "BeaconComment=" + OneLine(BeaconComment),
                 "BeaconEveryMinutes=" + BeaconEveryMinutes.ToString(CultureInfo.InvariantCulture),
                 "NextMessageNumber=" + NextMessageNumber.ToString(CultureInfo.InvariantCulture),
+                "ApiOn=" + (ApiOn ? "1" : "0"),
+                "ApiPassword=" + OneLine(ApiPassword),
+                "ApiPort=" + ApiPort.ToString(CultureInfo.InvariantCulture),
+                "ApiNetworks=" + OneLine(ApiNetworks),
             };
             Directory.CreateDirectory(folder);
             File.WriteAllLines(Path.Combine(folder, FileName), lines.ToArray(), Encoding.UTF8);

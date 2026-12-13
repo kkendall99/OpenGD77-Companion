@@ -508,6 +508,7 @@ namespace OpenGD77Companion
 
         private void SayWater(string text, Tone tone, bool passing)
         {
+            ApiHears(text);
             waterView.Say(text, tone);
             waterNoteUntil = (passing && text != null) ? Clock.Now + WaterNoteMs : 0;
         }

@@ -86,6 +86,9 @@ namespace OpenGD77Companion.Preview
         public string SignalOn;                                 // the name of a channel with somebody on it: a scan stops there
         public int PowerMilliwatts = 25000;
         public bool MenuOpen;                                   // SELECT is refused: "menu open"
+        public int WatchChannel;                                // Channel Watch's channel (link 13), 0: none
+        public bool WatchOn;
+        public int WatchScan;                                   // its tone scans wanted: 1 output, 2 input
         public readonly HashSet<string> Answering = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // stations that acknowledge a message
 
         public PretendRadio()
@@ -453,6 +456,7 @@ namespace OpenGD77Companion.Preview
                    ((LinkVersion >= 11 && mode != "DMR" && (vfo ? vfoRxTone : c.RxTone) != "0") ? " rxtone=" + (vfo ? vfoRxTone : c.RxTone) : "") +
                    ((LinkVersion >= 11 && mode != "DMR" && (vfo ? vfoTxTone : c.TxTone) != "0") ? " txtone=" + (vfo ? vfoTxTone : c.TxTone) : "") +
                    ((LinkVersion >= 11 && vfo && toneScan) ? " tscan=1" : "") +
+                   ((LinkVersion >= 13 && WatchChannel != 0) ? " watch=" + WatchChannel.ToString(CultureInfo.InvariantCulture) + " watchon=" + (WatchOn ? "1" : "0") + ((WatchScan != 0) ? " watchscan=" + WatchScan.ToString(CultureInfo.InvariantCulture) : "") : "") +
                    " lat=33.448400 lon=-112.074000 name=" + (vfo ? "VFO A" : c.Name);
         }
 
@@ -754,6 +758,22 @@ namespace OpenGD77Companion.Preview
                     }
                 }
                 Say(any ? "SKIP ok" : "SKIP no no such channel", 100);
+            }
+            else if (text.StartsWith("WATCH ", StringComparison.Ordinal) && LinkVersion >= 13)
+            {
+                int was = WatchChannel;
+                WatchChannel = Field(text, "ch");
+                WatchOn = text.StartsWith("WATCH on ", StringComparison.Ordinal);
+                if (WatchChannel != was)
+                {
+                    WatchScan = 0;
+                }
+                if (text.Contains(" scan="))
+                {
+                    WatchScan = Field(text, "scan") & 3;
+                }
+                Say("WATCH ok", 100);
+                Say(Info(), 120);
             }
             else if (text.StartsWith("SWEEP ", StringComparison.Ordinal) && LinkVersion >= 12)
             {

@@ -129,6 +129,7 @@ The radio's zones and channels, and the radio set by hand.
 - **New** adds a zone, or a channel: FM, FMN or DMR, its name and zone, the frequency and offset, then the tones (FM) or the colour code, time slot and talk groups (DMR).
 - **Double-click a channel** to change it in the same window. Its power, squelch and other settings stay as they are.
 - The list has a **Tone** column and a **Transmit power** column, and the window sets the power too (KD7YCX Edition 1.7 or later). **New** starts from what the radio is on, offset, tones, colour code and time slot included, so a repeater set on the VFO is saved without typing it again; **Scan** in the window finds the channel's PL tone or DCS code (as on the display), or, with **Scan on the input** ticked, listens on the repeater's input and finds the tone to send it; and the offset key knows GMRS repeaters (+5 MHz).
+- **Channel Watch**, the key left of the search, sets the one channel the radio goes to whenever a signal comes up on it, and comes back from when it has been quiet for 10 seconds. Its window shows that channel's offset, tones and power, with **Watched channel** to choose it and **Active** to turn the watch off and on. Tick **Scan the output** or **Scan the input** and the radio finds the repeater's tones by itself: it tries tones whenever a station is heard on the channel, carries on where it left off, and saves each tone when it is found (KD7YCX Edition 1.8 or later).
 
 **Talk groups on a DMR channel:**
 
@@ -188,6 +189,10 @@ It needs the KD7YCX Edition 1.7 firmware or later.
 
 **Details**, a key on that bar, opens a window with what the program found when it looked for the radio, and what has happened since. **Copy everything** puts it on the clipboard, to paste into an e-mail when asking for help.
 
+### Control from other programs
+
+Tick **Let other programs control this one** on the Settings page and give it a password, and your own scripts, a web page on your phone, Home Assistant or Node-RED can do what the window does, over your home network. It is off until you turn it on. [docs/api.md](docs/api.md) says how.
+
 ## What you need
 
 You need all of these. Without the KD7YCX Edition firmware on the radio, the program cannot talk to it.
@@ -200,7 +205,7 @@ You need all of these. Without the KD7YCX Edition firmware on the radio, the pro
 
 ## Installing
 
-1. Open the [latest release](https://github.com/kkendall99/OpenGD77-Companion/releases/latest) and click **OpenGD77-Companion-v1.15.zip** (the number may be higher) to download it.
+1. Open the [latest release](https://github.com/kkendall99/OpenGD77-Companion/releases/latest) and click **OpenGD77-Companion-v1.16.zip** (the number may be higher) to download it.
 2. Open the downloaded zip. Inside is one file, **OpenGD77-Companion.exe**. Drag it onto your Desktop.
 3. Double-click it on the Desktop.
 4. The first time, Windows may show a blue box, **"Windows protected your PC"**. That is because the program is new and not from a big company. Click **More info**, then **Run anyway**. Windows asks only once.

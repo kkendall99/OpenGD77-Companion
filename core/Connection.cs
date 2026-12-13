@@ -79,6 +79,7 @@ namespace OpenGD77Companion.Core
         public const string SetTune = "TUNE";
         public const string SetSsid = "SSID";   // this station's SSID, 0 (none) to 15, in the radio's APRS settings
         public const string SetSkip = "SKIP";   // a channel's Scan-skip: SetFinished gives "<channel> on" or "<channel> off"
+        public const string SetWatch = "WATCH"; // Channel Watch: SetFinished gives "<channel> on" or "<channel> off"
         public const string SetNewZone = "NEWZONE";  // a zone added to the codeplug: SetFinished gives its name
         public const string SetNewChannel = "NEWCH"; // a channel added to the codeplug: SetFinished gives its name
         public const string SetEditChannel = "EDITCH"; // a channel of the codeplug written again: SetFinished gives its name
@@ -117,6 +118,7 @@ namespace OpenGD77Companion.Core
         public const string FirmwareForVfoSettings = "KD7YCX Edition v1.6 or later"; // the first that says its offset and tones (link version 11)
         public const string FirmwareForToneScan = "KD7YCX Edition v1.6 or later";    // the first that scans for a tone for the PC (SCAN tone)
         public const string FirmwareForSweep = "KD7YCX Edition v1.7 or later";       // the first that scans a band for the waterfall (link version 12)
+        public const string FirmwareForWatch = "KD7YCX Edition v1.8 or later";       // the first that sets Channel Watch for the PC (link version 13)
         public const int TgListAnswerMs = 15000;      // TGLISTSET makes a contact for each new talk group: up to 32 writes of the radio's memory
         public const int PttAnswerMs = 600;           // PTT on or off asked again when not answered this soon
         public const int PttTries = 3;
@@ -690,6 +692,32 @@ namespace OpenGD77Companion.Core
             string number = channel.ToString(CultureInfo.InvariantCulture);
             string word = skip ? "on" : "off";
             return Ask(new Request { Kind = RequestKind.Set, What = SetSkip, Channel = channel, Value = number + " " + word, Text = "SKIP " + word + " ch=" + number });
+        }
+
+        // Channel Watch: the channel the radio goes to when a signal comes up
+        // on it (RadioChannel.Number), and whether it does; turned off, the
+        // radio keeps the channel. Kept in the radio's settings, as its
+        // channel screen's quick menu sets it. INFO follows with watch= and
+        // watchon=. SetFinished answers, with SetWatch and "<channel> on" or
+        // "<channel> off". scan: the tone scans wanted, 1 the output's (the
+        // receive tone), 2 the input's (the transmit tone), 3 both, 0 none;
+        // -1 as they are. The radio runs them when stations are heard on the
+        // channel, each until its tone is found and saved. INFO says
+        // watchscan= while any is wanted, and watchwhy= when one would not start.
+        public bool Watch(int channel, bool on, int scan = -1)
+        {
+            if (Radio == null || !Radio.KnowsWatch || channel < 1 || channel > 1024)
+            {
+                return false;
+            }
+            string number = channel.ToString(CultureInfo.InvariantCulture);
+            string word = on ? "on" : "off";
+            string text = "WATCH " + word + " ch=" + number;
+            if (scan >= 0)
+            {
+                text += " scan=" + (scan & 3).ToString(CultureInfo.InvariantCulture);
+            }
+            return Ask(new Request { Kind = RequestKind.Set, What = SetWatch, Value = number + " " + word, Text = text });
         }
 
         private bool Set(string what, string value, string text)

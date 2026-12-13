@@ -20,6 +20,11 @@
 // The same window edits a channel the radio has (a double click on it in the
 // list): filled in from the channel, without the choice of channel or zone
 // and of the zone to put it in, and saved with EDITCH.
+// And it is Channel Watch's window (the Channel page's key, link version 13):
+// the channel the radio watches, picked from all its channels, and Active,
+// whether it watches it, over that channel's own settings as Edit has them.
+// Save writes the channel when something of it was changed (EDITCH), then
+// Channel Watch when that was (WATCH).
 
 using System;
 using System.Collections.Generic;
@@ -46,7 +51,7 @@ namespace OpenGD77Companion
         private readonly Action askTgLists;
         private readonly TalkGroupWriter writer;
         private readonly bool writesLists;     // the radio writes TG lists (link version 11): the rows, not the list choice
-        private readonly RadioChannel editing;  // the channel edited; null for New
+        private RadioChannel editing;           // the channel edited; null for New. Channel Watch: the channel picked
 
         private readonly Card card;
         private readonly TextLabel kindLegend, modeLegend, modeNote;
@@ -80,6 +85,17 @@ namespace OpenGD77Companion
         private readonly Segmented share;
         private readonly Notice notice;
         private readonly FlatButton saveKey, cancel;
+        private readonly Watcher watch;       // Channel Watch's window; null for New and Edit
+        private readonly TextLabel watchLegend, activeLegend, watchNote;
+        private readonly ChoiceButton watchChoice;
+        private readonly TickLabel activeTick;
+        private readonly Panel watchRule;     // under Channel Watch's part, over the channel's
+        private bool watchSent;               // WATCH handed to the radio, its answer awaited
+        private readonly TickLabel outTick;   // Channel Watch: the radio finds the output's tone (the receive tone); null otherwise
+        private readonly TickLabel inTick;    // and the input's (the transmit tone), for a channel with an offset
+        private bool openedOut, openedIn;     // the ticks as the window showed them for the channel
+        private long watchRxHz, watchTxHz;    // the frequencies typed, for the ticks' words
+        private string sentAs;                // the channel as Save handed it (its EDITCH)
 
         private List<RadioTgList> lists;      // the radio's TG lists; null until read
         private bool listsAsked;
@@ -101,6 +117,30 @@ namespace OpenGD77Companion
         public string SavedName { get; private set; }
         public string SavedZone { get; private set; }
 
+        // Channel Watch's window: the channel written (EDITCH answered ok),
+        // and Channel Watch set (WATCH answered ok).
+        public bool ChannelSaved { get; private set; }
+        public bool WatchSaved { get; private set; }
+        public bool WatchActive { get; private set; }     // as WATCH set it: on, or off with the channel kept
+        public int WatchScan { get; private set; } = -1;  // the tone scans WATCH set (1 output, 2 input, 3 both, 0 none); -1 not sent
+
+        // The channel the window shows when it closes: Channel Watch's may have been changed.
+        public RadioChannel ShownChannel { get { return editing; } }
+
+        // Channel Watch: the radio's channels to pick from (All Channels), how
+        // the radio has it now (Kept, the channel's number, 0 for none; Active),
+        // and Send, which hands WATCH to the radio: null when it did, or why not.
+        public sealed class Watcher
+        {
+            public List<RadioChannel> Channels;
+            public int Kept;
+            public bool Active;
+            public bool ScanOut;                        // the radio is still to find Kept's output tone
+            public bool ScanIn;                         // and its input tone
+            public string Why;                          // why its last scan would not start; null when it did
+            public Func<int, bool, int, string> Send;   // channel, on, the scans wanted (1 output, 2 input)
+        }
+
         // A tone the radio found and saved in the channel while the window
         // was open, in words for the page; null when none.
 
@@ -110,7 +150,7 @@ namespace OpenGD77Companion
         // the window has closed (ScanAsked).
         public sealed class ToneScanner
         {
-            public Func<string> Check;
+            public Func<RadioChannel, string> Check;
             public bool OnInput;
         }
 
@@ -130,9 +170,10 @@ namespace OpenGD77Companion
         // offset, tones, colour code and time slot too (a VFO saved).
         public NewForm(float scale, IList<RadioZone> zones, int zonePicked, long rxHz, string radioMode,
                        Func<string, string> sendZone, Func<NewChannel, string> sendChannel, Action askTgLists,
-                       TalkGroupWriter writer, RadioChannel editing = null, ToneScanner scanner = null, RadioStatus now = null)
+                       TalkGroupWriter writer, RadioChannel editing = null, ToneScanner scanner = null, RadioStatus now = null, Watcher watch = null)
         {
             this.writer = writer;
+            this.watch = (editing != null) ? watch : null;
             this.scanner = (editing != null) ? scanner : null;
             writesLists = writer != null;
             this.editing = editing;
@@ -143,7 +184,7 @@ namespace OpenGD77Companion
             this.sendChannel = sendChannel;
             this.askTgLists = askTgLists;
             Theme.Start(scale);
-            Text = ((editing != null) ? "Edit " + editing.Name : "New") + " - " + Program.Name;
+            Text = ((this.watch != null) ? "Channel Watch" : (editing != null) ? "Edit " + editing.Name : "New") + " - " + Program.Name;
             Font = Theme.Body;
             BackColor = Theme.Page;
             ForeColor = Theme.Text;
@@ -289,6 +330,39 @@ namespace OpenGD77Companion
 
             notice = new Notice { Tone = Tone.Amber, Visible = false };
 
+            // Channel Watch: which channel, and whether it is watched.
+            if (this.watch != null)
+            {
+                watchLegend = Words.Legend("Watched channel");
+                watchChoice = new ChoiceButton { AccessibleName = "Channel the radio watches" };
+                var names = new string[this.watch.Channels.Count];
+                int pick = 0;
+                for (int i = 0; i < names.Length; i++)
+                {
+                    names[i] = this.watch.Channels[i].Name;
+                    if (this.watch.Channels[i].Number == editing.Number)
+                    {
+                        pick = i;
+                    }
+                }
+                watchChoice.SetChoices(names, pick);
+                watchChoice.NoteAt = i => this.watch.Channels[i].RxText;
+                watchChoice.SelectedIndexChanged += (s, e) => ShowChannel(this.watch.Channels[watchChoice.SelectedIndex]);
+                activeLegend = Words.Legend("Channel Watch");
+                activeTick = new TickLabel { Text = "Active", AccessibleName = "Channel Watch is on: the radio goes to this channel when a signal comes up on it" };
+                activeTick.FitWidth();
+                activeTick.Checked = this.watch.Active || this.watch.Kept == 0; // none kept: opened to set one up
+                activeTick.CheckedChanged += (s, e) => Changed();
+                watchNote = Words.Line("", Theme.Small, Theme.TextSoft);
+                outTick = new TickLabel { Text = "Scan the output", AccessibleName = "The radio finds the repeater's tone, the receive tone, when a station is heard, saves it and unticks this" };
+                inTick = new TickLabel { Text = "Scan the input", AccessibleName = "The radio finds the tone stations send the repeater, the transmit tone, when it hears one on the input, saves it and unticks this" };
+                outTick.CheckedChanged += (s, e) => Changed();
+                inTick.CheckedChanged += (s, e) => Changed();
+                SetTicks(editing);
+                watchRule = new Panel { BackColor = Theme.Line, Height = Theme.EdgeWidth };
+                card.Controls.AddRange(new Control[] { watchLegend, watchChoice, activeLegend, activeTick, watchNote, watchRule, outTick, inTick });
+            }
+
             card.Controls.AddRange(new Control[]
             {
                 kindLegend, kind,
@@ -321,7 +395,7 @@ namespace OpenGD77Companion
             Controls.Add(saveKey);
 
             int tab = 0;
-            foreach (Control c in new Control[] { kind, mode, zoneName, channelName, inZone, rxBox, offset, offsetBox, power, txTone, rxTone, scanKey, channelWidth, colourCode, slot, copyList, talkGroup, tgName, addTg, share, tgList, saveKey, cancel })
+            foreach (Control c in new Control[] { watchChoice, activeTick, kind, mode, zoneName, channelName, inZone, rxBox, offset, offsetBox, power, txTone, rxTone, scanKey, inTick, outTick, channelWidth, colourCode, slot, copyList, talkGroup, tgName, addTg, share, tgList, saveKey, cancel })
             {
                 if (c != null)
                 {
@@ -511,12 +585,92 @@ namespace OpenGD77Companion
         {
             base.OnShown(e);
             channelName.Box.Focus();
-            if (scanner != null && editing != null)
+            if ((scanner != null || watch != null) && editing != null)
             {
-                string problem;
-                NewChannel c = Channel(out problem);
-                openedAs = (c != null) ? c.RequestText() : null;
+                openedAs = OpenedText();
             }
+        }
+
+        // The channel as the window shows it now, as EDITCH would say it: to
+        // see later whether anything of it was changed. Null until it can be
+        // read (a DMR channel before the radio's TG lists).
+        private string OpenedText()
+        {
+            string problem;
+            NewChannel c = Channel(out problem);
+            return (c != null) ? c.RequestText() : null;
+        }
+
+        // Channel Watch: another channel picked. The window shows that one,
+        // as the radio has it; what was typed for the one before is let go.
+        private void ShowChannel(RadioChannel c)
+        {
+            if (saving || c == editing)
+            {
+                return;
+            }
+            editing = c;
+            SetTicks(c);
+            startNames.Clear();
+            tgRows.Clear();
+            tgRows.Empty = (!c.IsFm && lists == null && !listsFailed) ? "Reading the radio's talk groups..." : "None yet. Type a talk group below and press Add.";
+            talkGroup.Text = "";
+            FillFrom(c);
+            if (lists != null || listsFailed)
+            {
+                SetTgLists(lists); // the rows from the channel's own TG list
+            }
+            Say(null, Tone.None);
+            openedAs = OpenedText();
+            Changed();
+        }
+
+        // Channel Watch is to be changed: another channel, Active, or a scan ticked or not.
+        private bool WatchChanged
+        {
+            get { return watch != null && editing != null && (editing.Number != watch.Kept || activeTick.Checked != watch.Active || ScanBits != ((openedOut ? 1 : 0) | (openedIn ? 2 : 0))); }
+        }
+
+        // The ticks as the radio has them for the channel: Channel Watch's own channel, else none.
+        private void SetTicks(RadioChannel c)
+        {
+            bool kept = c != null && c.Number == watch.Kept;
+            openedOut = kept && watch.ScanOut;
+            openedIn = kept && watch.ScanIn;
+            outTick.Checked = openedOut;
+            inTick.Checked = openedIn;
+        }
+
+        // The scans the window asks for: only those it shows (FM; the input with an offset).
+        private int ScanBits
+        {
+            get
+            {
+                if (outTick == null || Mode == "DMR")
+                {
+                    return 0;
+                }
+                return (outTick.Checked ? 1 : 0) | ((inTick.Checked && watchTxHz != watchRxHz) ? 2 : 0);
+            }
+        }
+
+        private void SendWatch()
+        {
+            WatchActive = activeTick.Checked;
+            WatchScan = ScanBits;
+            string why = watch.Send(editing.Number, WatchActive, WatchScan);
+            if (why != null)
+            {
+                saving = false;
+                WatchScan = -1;
+                Say(why, Tone.Amber);
+                Changed();
+                return;
+            }
+            watchSent = true;
+            saving = true;
+            saveKey.Enabled = false;
+            Say("Saving Channel Watch to the radio...", Tone.Grey);
         }
 
         private bool IsZone { get { return kind.SelectedIndex != KindChannel; } }
@@ -582,6 +736,10 @@ namespace OpenGD77Companion
                     tgRows.Chosen = editing.TalkGroup; // its own; the first when the list does not hold it
                 }
                 tgRows.Empty = (found == null && editing != null && !editing.IsFm) ? "The radio did not list its talk groups." : "None yet. Type a talk group below and press Add.";
+            }
+            if (watch != null && openedAs == null && !tgRows.Touched)
+            {
+                openedAs = OpenedText(); // a DMR channel can be read now
             }
             Changed();
         }
@@ -756,6 +914,27 @@ namespace OpenGD77Companion
         // What the radio said to the request Save handed it.
         public void Finished(string what, string name, string result)
         {
+            if (what == Connection.SetWatch)
+            {
+                if (!saving || !watchSent)
+                {
+                    return;
+                }
+                watchSent = false;
+                saving = false;
+                if (result == "ok")
+                {
+                    WatchSaved = true;
+                    DialogResult = DialogResult.OK;
+                    Close();
+                    return;
+                }
+                ScanAsked = false;
+                WatchScan = -1;
+                Say(WatchRefusal(result, name), Tone.Amber);
+                Changed();
+                return;
+            }
             if (what == Connection.SetTgName || what == Connection.SetTgList)
             {
                 // A name or the list is written: the next step, the channel last.
@@ -785,6 +964,16 @@ namespace OpenGD77Companion
             pending = null;
             if (result == "ok")
             {
+                ChannelSaved = true;
+                if (watch != null)
+                {
+                    openedAs = sentAs; // saved: Save again sends only what is still to go
+                    if (WatchChanged)
+                    {
+                        SendWatch();
+                        return;
+                    }
+                }
                 DialogResult = DialogResult.OK;
                 Close();
                 return;
@@ -794,9 +983,42 @@ namespace OpenGD77Companion
             Changed();
         }
 
+        private string WatchRefusal(string result, string name)
+        {
+            switch (result)
+            {
+                case "out of band":
+                    return "The radio cannot receive this channel's frequency, so it cannot watch it.";
+                case "not FM":
+                    return "A tone scan is for FM. This channel is DMR on the radio.";
+                case "no input":
+                    return "This channel is simplex on the radio: it has no input to scan.";
+                case "input out of band":
+                    return "The radio cannot listen on the input frequency: it is outside the radio's bands.";
+                case "bad request":
+                    return "Setting Channel Watch from here needs newer firmware on the radio: " + Connection.FirmwareForWatch + ".";
+                case "no answer from the radio":
+                    return "The radio did not answer. Press Save again.";
+                default:
+                    return Refusal(result, name);
+            }
+        }
+
         private string ToneHint
         {
-            get { return "Like 100.0 or D023. Leave empty for none." + ((scanner != null) ? " Scan finds a repeater's tone and saves it." : ""); }
+            get
+            {
+                if (watch != null)
+                {
+                    if ((openedOut || openedIn) && watch.Why != null && ScanBits != 0)
+                    {
+                        return "The radio could not start the scan last time: " + watch.Why + ". It keeps trying.";
+                    }
+                    return (openedOut || openedIn) ? "Ticked: the radio is still looking. It saves each tone and unticks it."
+                                                   : "Like 100.0 or D023. Leave empty for none. A ticked scan finds it on the air.";
+                }
+                return "Like 100.0 or D023. Leave empty for none." + ((scanner != null) ? " Scan finds a repeater's tone and saves it." : "");
+            }
         }
 
         private void SayTone(string text, Color ink)
@@ -810,13 +1032,15 @@ namespace OpenGD77Companion
         // the display's STOP ends it. What was typed is saved first, if
         // anything was changed: the tone found is written into the channel
         // as the radio holds it.
+        // (Channel Watch's window has no Scan key: its ticks ask the radio to
+        // find the tones when stations are heard, and Save sends them.)
         private void ScanClicked()
         {
             if (saving)
             {
                 return;
             }
-            string why = scanner.Check();
+            string why = scanner.Check(editing);
             if (why != null)
             {
                 SayTone(why, Theme.AmberInk);
@@ -835,7 +1059,7 @@ namespace OpenGD77Companion
             }
             ScanAsked = true;
             ScanInputHz = (inputTick != null && inputTick.Checked && Mode != "DMR") ? inputHz : 0;
-            if (c.RequestText() != openedAs)
+            if (c.RequestText() != openedAs || WatchChanged)
             {
                 Save(); // the scan is asked for once the radio has saved it and the window closed
                 if (!saving)
@@ -905,6 +1129,11 @@ namespace OpenGD77Companion
             zoneNameCount.Text = zoneLength.ToString(CultureInfo.InvariantCulture) + " / 16";
             nameCount.Text = NewChannel.CleanName(channelName.Text).Length.ToString(CultureInfo.InvariantCulture) + " / 16";
             modeNote.Text = (Mode == "DMR") ? "Digital: a DMR repeater or hotspot." : "Analogue: repeaters, simplex, GMRS.";
+            if (watch != null)
+            {
+                watchNote.Text = activeTick.Checked ? "Jumps to it on a signal." : "Off. The channel is kept.";
+                toneNote.Text = ToneHint;
+            }
             offsetBox.Enabled = offset.SelectedIndex != OffsetSimplex;
             string pw = PowerValues[Math.Max(0, power.SelectedIndex)];
             powerNote.Text = (pw == "radio") ? "The power set on the radio, with its power keys."
@@ -915,6 +1144,20 @@ namespace OpenGD77Companion
             string problem;
             Frequencies(out rx, out tx, out problem);
             freqNote.Text = (problem == null) ? "Receives on " + RadioSettings.FrequencyText(rx) + " MHz, transmits on " + RadioSettings.FrequencyText(tx) + " MHz." : "";
+            if (outTick != null)
+            {
+                watchRxHz = (problem == null) ? rx : 0;
+                watchTxHz = (problem == null) ? tx : 0;
+                string outText = "Scan the output" + ((watchRxHz != 0) ? ", " + RadioSettings.FrequencyText(watchRxHz) + " MHz" : "");
+                string inText = "Scan the input" + ((watchTxHz != 0) ? ", " + RadioSettings.FrequencyText(watchTxHz) + " MHz" : "");
+                if (outTick.Text != outText || inTick.Text != inText)
+                {
+                    outTick.Text = outText;
+                    inTick.Text = inText;
+                    outTick.FitWidth();
+                    inTick.FitWidth();
+                }
+            }
             if (inputTick != null)
             {
                 // The input is where the channel transmits: a repeater's has one of its own.
@@ -988,6 +1231,21 @@ namespace OpenGD77Companion
             if (c != null)
             {
                 problem = c.Problem();
+                if (problem == null && watch != null && c.RequestText() == openedAs)
+                {
+                    // Nothing of the channel changed: Channel Watch alone, or nothing at all.
+                    if (WatchChanged)
+                    {
+                        SendWatch();
+                    }
+                    else
+                    {
+                        DialogResult = DialogResult.Cancel;
+                        Close();
+                    }
+                    return;
+                }
+                sentAs = (problem == null) ? c.RequestText() : null;
                 if (problem == null && writesLists && c.Dmr)
                 {
                     // In order, each when the one before is answered (Finished):
@@ -1269,6 +1527,11 @@ namespace OpenGD77Companion
             {
                 inputTick.Visible = fm && inputHz != 0;
             }
+            if (outTick != null)
+            {
+                outTick.Visible = fm;
+                inTick.Visible = fm && watchTxHz != watchRxHz;
+            }
             foreach (Control c in new Control[] { ccLegend, colourCode, slotLegend, slot, tgLegend, talkGroup, dmrNote })
             {
                 c.Visible = dmr;
@@ -1285,6 +1548,19 @@ namespace OpenGD77Companion
             shareNote.Visible = share.Visible = asksShare;
 
             int y = S(16);
+            if (watch != null)
+            {
+                watchLegend.SetBounds(pad, y, half, watchLegend.Height);
+                activeLegend.SetBounds(right, y, half, activeLegend.Height);
+                y += watchLegend.Height + S(4);
+                watchChoice.SetBounds(pad, y, half, watchChoice.Height);
+                activeTick.Location = new Point(right, y + (watchChoice.Height - activeTick.Height) / 2);
+                int noteLeft = activeTick.Right + S(12);
+                watchNote.SetBounds(noteLeft, y, Math.Max(S(40), pad + width - noteLeft), watchChoice.Height);
+                y += watchChoice.Height + S(14);
+                watchRule.SetBounds(pad, y, width, Theme.EdgeWidth);
+                y += watchRule.Height + S(14);
+            }
             kindLegend.Visible = kind.Visible = !edit;
             inZoneLegend.Visible = inZone.Visible = !zone && !edit;
             if (!edit)
@@ -1362,6 +1638,13 @@ namespace OpenGD77Companion
                     {
                         inputTick.Location = new Point(right, y);
                         y += inputTick.Height + S(2);
+                    }
+                    if (outTick != null)
+                    {
+                        // Each under the tone it finds: the input's is the transmit tone.
+                        inTick.Location = new Point(pad, y);
+                        outTick.Location = new Point(right, y);
+                        y += outTick.Height + S(2);
                     }
                     toneNote.SetBounds(pad, y, width, toneNote.Height);
                     y += toneNote.Height + S(16);

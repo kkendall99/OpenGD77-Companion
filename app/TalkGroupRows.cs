@@ -151,6 +151,13 @@ namespace OpenGD77Companion
             Done(false);
         }
 
+        // No rows, and none touched: for another channel shown in the same window.
+        public void Clear()
+        {
+            Set(new TalkGroup[0]);
+            Touched = false;
+        }
+
         public void Add(TalkGroup t)
         {
             if (Editing && !Commit())

@@ -502,6 +502,90 @@ namespace OpenGD77Companion.Core
 
     // ----------------------------------------------------------------------
 
+    // Sound arriving as it is made, from another program through the API (a
+    // browser's microphone, docs/api.md): 16-bit samples at their own rate,
+    // pushed in from the API's thread, given out as they came. While nothing
+    // comes the radio is sent nothing, and it stops transmitting by itself
+    // after a second and a half (Talker.EndText, "no sound").
+    public sealed class StreamTalkSource : ITalkSource
+    {
+        public const int MostHeldMs = 1000;   // more waiting than this: the oldest is dropped, so that the air does not fall behind
+
+        private readonly Resampler resampler;
+        private readonly List<float> ready = new List<float>();
+        private readonly List<float> made = new List<float>();
+        private readonly object gate = new object();
+
+        // rate: of the samples pushed, 8000 to 192000 a second.
+        public StreamTalkSource(int rate)
+        {
+            resampler = (rate == Resampler.OutRate) ? null : new Resampler(rate);
+        }
+
+        public bool IsFile { get { return false; } }
+        public bool Ended { get { return false; } }
+
+        public bool Start(out string problem)
+        {
+            problem = null;
+            return true;
+        }
+
+        // Little-endian 16-bit samples, one channel.
+        public void Push(byte[] data)
+        {
+            if (data == null || data.Length < 2)
+            {
+                return;
+            }
+            int n = data.Length / 2;
+            var f = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                f[i] = (short)(data[2 * i] | (data[2 * i + 1] << 8)) / 32768f;
+            }
+            lock (gate)
+            {
+                if (resampler == null)
+                {
+                    ready.AddRange(f);
+                }
+                else
+                {
+                    made.Clear();
+                    resampler.Push(f, n, made);
+                    ready.AddRange(made);
+                }
+                int most = Resampler.OutRate * MostHeldMs / 1000;
+                if (ready.Count > most)
+                {
+                    ready.RemoveRange(0, ready.Count - most);
+                }
+            }
+        }
+
+        public void Take(List<float[]> frames)
+        {
+            lock (gate)
+            {
+                int whole = ready.Count / TalkFrame.Samples;
+                for (int i = 0; i < whole; i++)
+                {
+                    var f = new float[TalkFrame.Samples];
+                    ready.CopyTo(i * TalkFrame.Samples, f, 0, TalkFrame.Samples);
+                    frames.Add(f);
+                }
+                ready.RemoveRange(0, whole * TalkFrame.Samples);
+            }
+        }
+
+        public void Stop()
+        {
+        }
+    }
+
+    // ----------------------------------------------------------------------
+
     public sealed class Talker
     {
         public const int BacklogMost = 25;   // 500 ms of the microphone kept while the radio is asked

@@ -815,6 +815,41 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "watch")
+            {
+                // Channel Watch (link 13): its key lit on the Channel page's
+                // bar, and its window: the channel picked and Active over the
+                // channel's own settings.
+                radio.LinkVersion = 13;
+                radio.WatchChannel = 5;
+                radio.WatchOn = true;
+                radio.WatchScan = 3; // both tone scans still wanted: the two ticks ticked
+                After(300, () => radio.State = Pretend.Working);
+                After(5000, () => Page("channelPage"));
+                After(4000, () => Shot("watch-bar"));
+                After(100, () => form.BeginInvoke((Action)(() => Do("OpenWatch"))));
+                After(1200, () => Shot("watch-window"));
+                After(100, () => form.Close());
+                Run();
+                return;
+            }
+            if (only == "name")
+            {
+                // The channel's name on the radio's display: the pointer on
+                // it, then a click, which opens the channel's window from
+                // whatever page is open.
+                radio.LinkVersion = 12;
+                After(300, () => radio.State = Pretend.Working);
+                After(5000, () => Page("channelPage"));
+                After(2500, () => Do("SwitchToRow", 3));
+                After(1500, () => Page("heardPage"));
+                After(300, () => HotFlag(RadioDisplay.FlagName));
+                After(300, () => Shot("name-pointer-on-it"));
+                After(100, () => form.BeginInvoke((Action)(() => Do("OnNameAsked"))));
+                After(1200, () => Shot("name-clicked"));
+                Run();
+                return;
+            }
             if (only == "newvfo")
             {
                 // New with the VFO set for a repeater: the window starts from

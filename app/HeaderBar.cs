@@ -45,7 +45,20 @@ namespace OpenGD77Companion
 
         private readonly List<HeaderTab> tabs = new List<HeaderTab>();
         private readonly Timer beat = new Timer();
-        private readonly ToolTip tip = new ToolTip { InitialDelay = 150, ReshowDelay = 50, AutoPopDelay = 20000 };
+        private readonly ToolTip tip = new ToolTip { InitialDelay = 150, ReshowDelay = 50, AutoPopDelay = 20000 };   // the bars of the last half hour
+
+        // What the panel's keys and the things clicked on its glass say of
+        // themselves: one short line once the pointer has rested, shown under
+        // the panel. A tip of Windows' own opens under the pointer, over the
+        // display and the keys it is about.
+        private readonly ToolTip panelTip = new ToolTip();   // shown and taken away by hand
+        private readonly Timer tipWait = new Timer();
+        private readonly Dictionary<Control, string> keyTips = new Dictionary<Control, string>();
+        private Control tipOn;                             // what the pointer rests on: a key, the knob, or the band for its glass; null for nothing
+        private string tipText;                            // and what that says
+        private bool tipShown;
+        private long tipGoneAt = Clock.LongAgo;            // when a tip was last taken away: the next one waits less
+        private const int TipWaitMs = 600, TipNextMs = 150, TipStaysMs = 8000;
         private int selected;
         private int hoverTab = -1;
         private string status = "";
@@ -59,7 +72,7 @@ namespace OpenGD77Companion
         private bool keysShown;
         private string keysState;                          // what the keys were last drawn for; null before the first time
         private readonly long[] keyActedAt = { Clock.LongAgo, Clock.LongAgo, Clock.LongAgo }; // when each scan key's press last went to the radio
-        private int hoverFlag;                             // the flag on the glass the pointer is over: RadioDisplay.FlagMode, FlagPower or none
+        private int hoverFlag;                             // what is clicked on the glass that the pointer is over: RadioDisplay.FlagMode, FlagPower, FlagName..., or none
         private int pressedFlag;                           // and the one the mouse's button went down on
         private long hoverFigure;                          // the figure of the frequency the pointer is over, by what it counts in Hz; 0 for none
         private long keyTurnedAt = Clock.LongAgo;          // when the Scan key last changed between SCAN and STOP
@@ -126,6 +139,10 @@ namespace OpenGD77Companion
         public event Action<Rectangle> OffsetAsked;
         public event Action<Rectangle> ToneAsked;
 
+        // The channel's number or name on the glass was clicked: the channel
+        // is to be opened, to change it.
+        public event Action NameAsked;
+
         // The keys are leaving the band while one of them has the keyboard:
         // the window says where the keyboard goes instead.
         public event Action KeyboardLeaving;
@@ -140,6 +157,7 @@ namespace OpenGD77Companion
             Dock = DockStyle.Top;
             Height = Theme.S(148);
             beat.Tick += (s, e) => OnBeat();
+            tipWait.Tick += (s, e) => ShowTip();
             for (int i = 0; i < keys.Length; i++)
             {
                 int which = i;
@@ -172,6 +190,7 @@ namespace OpenGD77Companion
                     keys[i].Click += (s, e) => OnKey(which);
                 }
                 keys[i].PointerPressed += () => KeyboardLeaving?.Invoke();
+                HasTip(keys[i]);
                 Controls.Add(keys[i]);
             }
             knob.TabIndex = RadioDisplay.KeyListen + 1; // after Listen, before PTT
@@ -186,6 +205,7 @@ namespace OpenGD77Companion
                 ShowVolume();
             };
             knob.PointerPressed += () => KeyboardLeaving?.Invoke();
+            HasTip(knob);
             Controls.Add(knob);
             ShowKnobTip();
             SetTimer();
@@ -422,23 +442,25 @@ namespace OpenGD77Companion
             keys[2].Ready = stopped;
             keys[RadioDisplay.KeyUp].Ready = steps;
             keys[RadioDisplay.KeyDown].Ready = steps;
-            const string olderStep = "Changing channel from this program needs newer firmware on the radio.";
-            tip.SetToolTip(keys[RadioDisplay.KeyUp], steps ? "Channel up: the next channel of the zone picked on the Channel page." : olderStep);
-            tip.SetToolTip(keys[RadioDisplay.KeyDown], steps ? "Channel down: the channel before, in the zone picked on the Channel page." : olderStep);
+            // One short line each: they are shown under the panel (PointAt).
+            const string olderStep = "Changing channel from here needs newer firmware on the radio.";
+            SetKeyTip(keys[RadioDisplay.KeyUp], steps ? "Channel up, in the zone picked on the Channel page." : olderStep);
+            SetKeyTip(keys[RadioDisplay.KeyDown], steps ? "Channel down, in the zone picked on the Channel page." : olderStep);
 
-            const string older = "Scanning from this program needs newer firmware on the radio.";
-            string whenStopped = (radio != null && radio.IsVfo)
-                ? "The radio is in VFO mode: this works on a scan of channels."
-                : "It works while the scan is stopped on a channel.";
-            tip.SetToolTip(keys[0], !knows ? older
-                : scanning ? "Stop the scan. The radio stays on the channel it is on."
-                : "Scan: the radio goes through the channels of the zone it is on, and stops where it hears something.");
-            tip.SetToolTip(keys[1], !knows ? older
-                : stopped ? "Nuisance: leave this channel out of the scan, and go on.\nIt is back in the scan the next time one is started."
-                : "Nuisance: leaves a channel out of the scan.\n" + whenStopped);
-            tip.SetToolTip(keys[2], !knows ? older
-                : stopped ? "Continue: go on with the scan. This channel stays in it."
-                : "Continue: goes on with the scan, and keeps the channel in it.\n" + whenStopped);
+            const string older = "Scanning from here needs newer firmware on the radio.";
+            bool vfo = radio != null && radio.IsVfo;
+            const string onVfo = "Works on a scan of channels, not on the VFO.";
+            SetKeyTip(keys[0], !knows ? older
+                : scanning ? "Stop the scan and stay on this channel."
+                : "Scan the zone the radio is on. It stops where it hears something.");
+            SetKeyTip(keys[1], !knows ? older
+                : stopped ? "Leave this channel out of this scan, and go on."
+                : vfo ? onVfo
+                : "Leaves a channel out of the scan, once the scan has stopped on it.");
+            SetKeyTip(keys[2], !knows ? older
+                : stopped ? "Go on with the scan. This channel stays in it."
+                : vfo ? onVfo
+                : "Goes on with the scan, once it has stopped on a channel.");
         }
 
         // The volume as set on the Settings page, or at the start: the knob
@@ -465,13 +487,12 @@ namespace OpenGD77Companion
         private void ShowKnobTip()
         {
             string level = (knob.Value <= 0) ? "Off" : knob.Value.ToString(CultureInfo.InvariantCulture) + " of " + SoundShaper.VolumeMax.ToString(CultureInfo.InvariantCulture);
-            string text = "Volume of the radio's sound on this PC: " + level + ".\nDrag up or down, or turn the mouse wheel over it."
-                        + (!listenCan ? "\nListening to the radio on this PC needs newer firmware on the radio."
-                           : !listenOn ? "\nThe sound plays while Listen, the key under it, is on." : "");
+            string text = !listenCan ? "Listening on this PC needs newer firmware on the radio."
+                        : "Volume on this PC: " + level + ". Drag it, or turn the mouse wheel.";
             if (text != knobTip)
             {
                 knobTip = text;
-                tip.SetToolTip(knob, text);
+                SetKeyTip(knob, text);
             }
         }
 
@@ -494,10 +515,10 @@ namespace OpenGD77Companion
             key.Sounding = can && on && flowing && problem == null;
             key.Trouble = can && on && problem != null;
             key.AccessibleName = (can && on) ? "Stop listening" : "Listen";
-            tip.SetToolTip(key, !can ? "Listening to the radio on this PC needs newer firmware on the radio."
-                : !on ? "Listen: play what the radio hears, FM or DMR, on this PC's speakers.\nThe knob above sets the volume."
-                : (problem != null) ? "The radio's sound cannot be played: " + problem + ".\nPress to stop listening."
-                : "Listening: what the radio hears is played on this PC. Press to stop.\nThe knob above sets the volume.");
+            SetKeyTip(key, !can ? "Listening on this PC needs newer firmware on the radio."
+                : !on ? "Play what the radio hears on this PC's speakers."
+                : (problem != null) ? "The radio's sound cannot be played: " + problem + "."
+                : "Playing what the radio hears on this PC. Press to stop.");
             listenCan = can;
             listenOn = on;
             knob.Ready = can;
@@ -521,9 +542,9 @@ namespace OpenGD77Companion
             key.Ready = can;
             key.Lit = can && onAir;
             key.AccessibleName = (can && onAir) ? "PTT: on the air, let go to stop" : "PTT: hold to talk";
-            tip.SetToolTip(key, !can ? "Talking on the radio from this PC needs newer firmware on the radio."
-                : onAir ? "On the air: the radio is sending " + from + ". Let go to stop."
-                : "PTT: hold to talk on the radio, on FM or DMR. It sends " + from + ".\nThe microphone, a sound file and the level are on the Settings page.");
+            SetKeyTip(key, !can ? "Talking from this PC needs newer firmware on the radio."
+                : onAir ? "On the air with " + from + ". Let go to stop."
+                : "Hold to talk. The radio sends " + from + ".");
         }
 
         // True while PTT is held down.
@@ -602,6 +623,10 @@ namespace OpenGD77Companion
                 displayBox = Rectangle.Empty;
             }
             PlaceKeys();
+            if (displayBox.IsEmpty)
+            {
+                PointAt(null, null); // the panel has gone, and its line with it
+            }
         }
 
         // Whether the radio's panel is in the band now. When it is not (a DMR
@@ -878,9 +903,9 @@ namespace OpenGD77Companion
             if (onDisplay != hoverDisplay || flag != hoverFlag || (figure != 0) != (hoverFigure != 0))
             {
                 hoverDisplay = onDisplay;
-                tip.SetToolTip(this, (flag == RadioDisplay.FlagMode) ? ModeTip : (flag == RadioDisplay.FlagPower) ? PowerTip : (flag == RadioDisplay.FlagSlot) ? SlotTip : (flag == RadioDisplay.FlagColour) ? ColourTip
-                                   : (flag == RadioDisplay.FlagOffset) ? OffsetTip : (flag == RadioDisplay.FlagTone) ? ToneTip
-                                   : (figure != 0) ? FigureTip : onDisplay ? DisplayTip : null);
+                PointAt(this, (flag == RadioDisplay.FlagMode) ? ModeTip : (flag == RadioDisplay.FlagPower) ? PowerTip : (flag == RadioDisplay.FlagSlot) ? SlotTip : (flag == RadioDisplay.FlagColour) ? ColourTip
+                              : (flag == RadioDisplay.FlagOffset) ? OffsetTip : (flag == RadioDisplay.FlagTone) ? ToneTip : (flag == RadioDisplay.FlagName) ? NameTip
+                              : (figure != 0) ? FigureTip : onDisplay ? DisplayTip : null);
                 SetHoverFlag(flag);
             }
             SetHoverFigure(figure);
@@ -912,6 +937,10 @@ namespace OpenGD77Companion
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
+            if (tipOn == this)
+            {
+                PointAt(null, null);
+            }
             SetHoverFlag(RadioDisplay.FlagNone);
             SetHoverFigure(0);
             if (hoverTab != -1 || hoverBar != -1 || hoverDisplay)
@@ -925,24 +954,113 @@ namespace OpenGD77Companion
             }
         }
 
-        // What the radio's panel is, for someone who lets the pointer rest on it.
+        // The glass says nothing of itself where nothing is clicked: a tip
+        // there would stand over the display whenever the pointer crossed it.
+        // Only what older firmware leaves dark is explained.
         private string DisplayTip
         {
             get
             {
-                if (!display.HasMeter)
+                return (radio != null && !display.HasMeter && !radio.KnowsMeter)
+                    ? "The lights and the signal meter need firmware " + Connection.FirmwareNeeded + "."
+                    : null;
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // The line under the panel
+
+        // The pointer is on this, which says this of itself (null: nothing).
+        private void PointAt(Control on, string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                on = null;
+                text = null;
+            }
+            if (on == tipOn && text == tipText)
+            {
+                return;
+            }
+            DropTip();
+            tipOn = on;
+            tipText = text;
+            if (text != null)
+            {
+                // From one thing to the next the wait is short, as Windows has it.
+                tipWait.Interval = (Clock.Now - tipGoneAt < 500) ? TipNextMs : TipWaitMs;
+                tipWait.Start();
+            }
+        }
+
+        // A click, or the pointer gone: the line goes, and does not come
+        // back for the same thing until the pointer has been elsewhere.
+        private void DropTip()
+        {
+            tipWait.Stop();
+            if (tipShown)
+            {
+                tipShown = false;
+                tipGoneAt = Clock.Now;
+                panelTip.Hide(this);
+            }
+        }
+
+        private void ShowTip()
+        {
+            tipWait.Stop();
+            if (tipText == null || tipOn == null || !PanelShown || !IsHandleCreated || MouseButtons != MouseButtons.None)
+            {
+                return;
+            }
+            // In the gap between the panel and the tabs, from just right of
+            // the pointer (whose arrow hangs down into that gap from the
+            // panel's lowest keys), and kept inside the window.
+            int width = TextRenderer.MeasureText(tipText, SystemFonts.StatusFont).Width + Theme.S(16);
+            int x = PointToClient(Cursor.Position).X + Theme.S(14);
+            x = Math.Max(Theme.S(4), Math.Min(x, Width - width - Theme.S(4)));
+            panelTip.Show(tipText, this, new Point(x, displayBox.Bottom + Theme.S(1)), TipStaysMs);
+            tipShown = true;
+        }
+
+        // A key or the knob: it says its line while the pointer rests on it.
+        private void HasTip(Control key)
+        {
+            key.MouseEnter += (s, e) =>
+            {
+                string text;
+                keyTips.TryGetValue(key, out text);
+                PointAt(key, text);
+            };
+            key.MouseLeave += (s, e) =>
+            {
+                if (tipOn == key)
                 {
-                    return (radio != null && !radio.KnowsMeter)
-                        ? "The radio's channel and frequency.\nThe lights and the signal meter need firmware " + Connection.FirmwareNeeded + "."
-                        : "The radio's channel and frequency.";
+                    PointAt(null, null);
                 }
-                return (OnDmr ? "The radio is on a DMR channel. APRS needs an FM channel: nothing is heard or sent here.\n" : "") +
-                       "The radio's channel and frequency, and its signal meter (S) with the strength in dBm.\n" +
-                       "RX is lit while the radio receives, TX while it transmits.\n" +
-                       "While it transmits the meter and the figure show the power the radio is set to.\n" +
-                       "SCAN blinks while the radio scans, and is steady when the scan has stopped on a channel.\n" +
-                       "Click the mode or the power at the top right of the display to change it,\n" +
-                       "or a figure of the frequency to count it up (Shift+click: down).";
+            };
+            key.MouseDown += (s, e) => DropTip();
+        }
+
+        private void SetKeyTip(Control key, string text)
+        {
+            string was;
+            if (keyTips.TryGetValue(key, out was) && was == text)
+            {
+                return;
+            }
+            keyTips[key] = text;
+            if (tipOn == key)
+            {
+                // The key changed under the pointer (SCAN to STOP): what is
+                // showing is no longer true, what was waiting says the new.
+                bool waiting = tipWait.Enabled;
+                DropTip();
+                tipText = text;
+                if (waiting && !string.IsNullOrEmpty(text))
+                {
+                    tipWait.Start();
+                }
             }
         }
 
@@ -977,16 +1095,15 @@ namespace OpenGD77Companion
             }
         }
 
-        private const string FigureTip = "Click a figure of the frequency to count it up, Shift+click to count it down: 9 goes round to 0.\n" +
-                                         "The radio is tuned when you stop clicking. It leaves its scan and goes to its VFO.";
+        private const string FigureTip = "Click to count up, Shift+click to count down. Tunes the VFO.";
 
         private string ModeTip
         {
             get
             {
                 return (radio != null && !radio.KnowsSettings)
-                    ? "The mode of the radio's channel.\nChanging it from this program needs newer firmware on the radio."
-                    : "Click to change the mode: FM, FMN (narrow FM), DMR, and round again.\nThe channel stored in the radio is not changed.";
+                    ? "Changing the mode from here needs newer firmware on the radio."
+                    : "Click to change the mode. The stored channel is not changed.";
             }
         }
 
@@ -995,21 +1112,23 @@ namespace OpenGD77Companion
             get
             {
                 return (radio != null && !radio.KnowsSettings)
-                    ? "The power the radio is set to.\nChanging it from this program needs newer firmware on the radio."
-                    : "Click for the radio's next power setting, up to 40 W and round again.";
+                    ? "Changing the power from here needs newer firmware on the radio."
+                    : "Click for the next power setting, up to 40 W.";
             }
         }
 
         private bool ShiftSettable { get { return RadioDisplay.ShiftSettable(radio); } }
         private bool OnChannel { get { return radio != null && !radio.IsVfo; } }
 
+        private bool NameOpens { get { return RadioDisplay.NameOpens(radio); } }
+
         private string OffsetTip
         {
             get
             {
-                return ShiftSettable ? (OnChannel ? "The channel's offset: where the radio transmits, from the frequency it listens on.\nClick to type it, like +5 or -0.6, or simplex. It is saved in the channel."
-                                                  : "The offset: where the radio transmits, from the frequency it listens on.\nClick to type it, like +5 or -0.6, or simplex.")
-                                     : "The channel's offset: where the radio transmits, from the frequency it listens on.\nTo change it, double-click the channel on the Channel page.";
+                return ShiftSettable ? (OnChannel ? "Click to set the offset. It is saved in the channel." : "Click to set the offset.")
+                     : NameOpens ? "The channel's offset. Click the channel's name to change it."
+                     : "The channel's offset.";
             }
         }
 
@@ -1017,17 +1136,20 @@ namespace OpenGD77Companion
         {
             get
             {
-                return ShiftSettable ? "The tone sent with your voice to open a repeater (PL or DCS).\nClick to type it, or to have the radio scan for it." + (OnChannel ? " It is saved in the channel." : "")
-                                     : "The channel's tones. PL: sent with your voice, to open a repeater. RX: waited for before the speaker opens.\nTo change them, double-click the channel on the Channel page.";
+                return ShiftSettable ? (OnChannel ? "Click to set the tone or scan for it. It is saved in the channel." : "Click to set the tone, or to have the radio scan for it.")
+                     : NameOpens ? "The channel's tones. Click the channel's name to change them."
+                     : "PL is the tone sent, RX the tone waited for.";
             }
         }
 
-        private const string SlotTip = "Click to change the DMR time slot: TS1 or TS2.\nThe channel stored in the radio is not changed.";
-        private const string ColourTip = "The DMR colour code. Click for the next one up, Shift+click down, 0 to 15.\nThe channel stored in the radio is not changed.";
+        private const string NameTip = "Click to edit this channel.";
+        private const string SlotTip = "Click to change the time slot. The stored channel is not changed.";
+        private const string ColourTip = "Click for the next colour code, Shift+click for the one before.";
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            DropTip();
             int tab = TabAt(e.Location);
             if (e.Button == MouseButtons.Left && tab >= 0)
             {
@@ -1097,6 +1219,10 @@ namespace OpenGD77Companion
                 Action<Rectangle> asked = (flag == RadioDisplay.FlagOffset) ? OffsetAsked : ToneAsked;
                 asked?.Invoke(display.LineOf(flag));
             }
+            else if (flag == RadioDisplay.FlagName)
+            {
+                NameAsked?.Invoke();
+            }
             else
             {
                 PowerAsked?.Invoke();
@@ -1124,6 +1250,8 @@ namespace OpenGD77Companion
             {
                 beat.Dispose();
                 tip.Dispose();
+                tipWait.Dispose();
+                panelTip.Dispose();
             }
             base.Dispose(disposing);
         }

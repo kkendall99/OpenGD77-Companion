@@ -646,6 +646,7 @@ namespace OpenGD77Companion
         // For twelve seconds in place of the count.
         private void SayOnMapBar(string text, bool good = false)
         {
+            ApiHears(text);
             mapSaying = text;
             mapSayingAt = Clock.Now;
             mapSayingGood = good;

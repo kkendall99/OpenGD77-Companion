@@ -511,6 +511,7 @@ namespace OpenGD77Companion
             pictureLive = null;
             pictureLivePixels = null;
             LoadPictures(name);
+            ApiPictureSaved(name);
         }
 
         // Twenty-five times a second: the strip and the view follow the link.
@@ -669,16 +670,37 @@ namespace OpenGD77Companion
         // The picture in that file, made ready and sent now.
         private void SendPictureFile(string path)
         {
+            byte[] data;
+            try
+            {
+                data = File.ReadAllBytes(path);
+            }
+            catch (Exception e)
+            {
+                SayScan("That picture could not be read: " + e.Message);
+                return;
+            }
+            string problem = SendPictureData(data, Path.GetFileName(path), SstvMode.All[Math.Max(0, sendModeChoice.SelectedIndex)]);
+            if (problem != null)
+            {
+                SayScan(problem);
+            }
+        }
+
+        // A picture's file as it is (JPEG, PNG, BMP, GIF), made ready and sent
+        // now in that mode: null when it went to the radio, or why not. Also
+        // the API's (MainForm.Api.cs).
+        private string SendPictureData(byte[] data, string name, SstvMode mode)
+        {
             LinkSnapshot s = (worker != null) ? worker.Snapshot() : null;
             if (s == null || s.Radio == null)
             {
-                return;
+                return "The radio is not connected.";
             }
-            SstvMode mode = SstvMode.All[Math.Max(0, sendModeChoice.SelectedIndex)];
             Bitmap prepared;
             try
             {
-                using (var stream = new MemoryStream(File.ReadAllBytes(path)))
+                using (var stream = new MemoryStream(data))
                 using (var img = Image.FromStream(stream))
                 {
                     prepared = PrepareToSend(img, mode, (settings.PictureCallsign && s.Radio.HasCall) ? s.Radio.Call.ToUpperInvariant() : null);
@@ -686,8 +708,7 @@ namespace OpenGD77Companion
             }
             catch (Exception e)
             {
-                SayScan("That picture could not be read: " + e.Message);
-                return;
+                return "That picture could not be read: " + e.Message;
             }
             float[] sound = SstvEncoder.Encode(mode, FromBitmap(prepared));
 
@@ -701,8 +722,9 @@ namespace OpenGD77Companion
             pictureSendPresses = talkPressesAsked;
             talkProblemSaid = null;
             worker.TalkPress(null, sound);
-            AddDetail("Pictures: sending " + Path.GetFileName(path) + " in " + mode.Name + ", " + Math.Ceiling(mode.Seconds) + " seconds.");
+            AddDetail("Pictures: sending " + name + " in " + mode.Name + ", " + Math.Ceiling(mode.Seconds) + " seconds.");
             ShowPictureNow();
+            return null;
         }
 
         // The picture cut to the mode's shape (filling it, the middle kept),

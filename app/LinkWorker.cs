@@ -94,6 +94,10 @@ namespace OpenGD77Companion
         private volatile bool stopping;
         private volatile LinkSnapshot latest;
         private readonly ConcurrentQueue<Action> commands = new ConcurrentQueue<Action>();
+        private int asked;                    // requests handed to the link's thread: the API sees whether the window asked
+        private volatile bool apiSoundOn;     // a program is taking the radio's sound through the API
+        private readonly object apiSoundGate = new object();
+        private Action<short[]> apiSound;     // called on the link's thread with each frame's samples
 
         public event Action<string> StatusChanged;
         public event Action<Ax25Frame, byte[], DateTime, HeardOn> PacketReceived;
@@ -152,6 +156,7 @@ namespace OpenGD77Companion
                 }
                 recorder.Take(frame, link.Radio);
                 sstv.Take(frame, time.NowMs);
+                GiveApiSound(frame);
             };
             sstv.Decoder.Finished += picture =>
             {
@@ -205,7 +210,7 @@ namespace OpenGD77Companion
             {
                 return false;
             }
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.Send(frame, first))
                 {
@@ -219,12 +224,12 @@ namespace OpenGD77Companion
         // then says "withdrawn" for it (Connection.Withdraw).
         public void Withdraw(Ax25Frame frame)
         {
-            commands.Enqueue(() => link.Withdraw(frame));
+            Do(() => link.Withdraw(frame));
         }
 
         public void RequestZones()
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.RequestZones())
                 {
@@ -235,7 +240,7 @@ namespace OpenGD77Companion
 
         public void RequestChannels(int zone)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.RequestChannels(zone))
                 {
@@ -246,7 +251,7 @@ namespace OpenGD77Companion
 
         public void RequestTgLists()
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.RequestTgLists())
                 {
@@ -260,7 +265,7 @@ namespace OpenGD77Companion
         // the name.
         public void NewZone(string name)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.NewZone(name))
                 {
@@ -274,7 +279,7 @@ namespace OpenGD77Companion
         public void SetTalkGroups(int number, string name, List<int> talkGroups)
         {
             var copy = new List<int>(talkGroups);
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.SetTalkGroups(number, name, copy))
                 {
@@ -287,7 +292,7 @@ namespace OpenGD77Companion
         // Connection.SetTgName and the name.
         public void NameTalkGroup(int talkGroup, string name)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.NameTalkGroup(talkGroup, name))
                 {
@@ -298,7 +303,7 @@ namespace OpenGD77Companion
 
         public void AddChannel(NewChannel channel)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.AddChannel(channel))
                 {
@@ -309,7 +314,7 @@ namespace OpenGD77Companion
 
         public void EditChannel(NewChannel channel)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.EditChannel(channel))
                 {
@@ -320,7 +325,7 @@ namespace OpenGD77Companion
 
         public void Select(int zone, int channel)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.Select(zone, channel))
                 {
@@ -333,7 +338,7 @@ namespace OpenGD77Companion
         // ScanContinue. ScanFinished answers, on the window's thread.
         public void Scan(string what)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.Scan(what))
                 {
@@ -345,7 +350,7 @@ namespace OpenGD77Companion
         // The scan for a tone, on the repeater's input when inputHz is not 0.
         public void ToneScan(long inputHz)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.ToneScan(inputHz))
                 {
@@ -359,7 +364,7 @@ namespace OpenGD77Companion
         // SweepReceived.
         public void Sweep(SweepPlan plan)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.Sweep(plan))
                 {
@@ -370,7 +375,7 @@ namespace OpenGD77Companion
 
         public void SweepStop()
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.SweepStop())
                 {
@@ -385,7 +390,7 @@ namespace OpenGD77Companion
         // for, and "ok" or why not.
         public void Mode(string mode)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.Mode(mode))
                 {
@@ -396,7 +401,7 @@ namespace OpenGD77Companion
 
         public void Power(int milliwatts)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.Power(milliwatts))
                 {
@@ -407,7 +412,7 @@ namespace OpenGD77Companion
 
         public void Squelch(int squelch)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.Squelch(squelch))
                 {
@@ -418,7 +423,7 @@ namespace OpenGD77Companion
 
         public void Slot(int slot)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.Slot(slot))
                 {
@@ -429,7 +434,7 @@ namespace OpenGD77Companion
 
         public void ColourCode(int cc)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.ColourCode(cc))
                 {
@@ -440,7 +445,7 @@ namespace OpenGD77Companion
 
         public void Ssid(int ssid)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.Ssid(ssid))
                 {
@@ -451,7 +456,7 @@ namespace OpenGD77Companion
 
         public void Skip(int channel, bool skip)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.Skip(channel, skip))
                 {
@@ -460,9 +465,20 @@ namespace OpenGD77Companion
             });
         }
 
+        public void Watch(int channel, bool on, int scan = -1)
+        {
+            Do(() =>
+            {
+                if (!link.Watch(channel, on, scan))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetWatch, channel.ToString(CultureInfo.InvariantCulture) + (on ? " on" : " off"), "link lost"));
+                }
+            });
+        }
+
         public void Tune(long hz, string mode, int squelch, long txHz = 0, string txTone = null, string rxTone = null)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.Tune(hz, mode, squelch, txHz, txTone, rxTone))
                 {
@@ -473,7 +489,7 @@ namespace OpenGD77Companion
 
         public void TuneTo(VoiceChannel v)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.TuneTo(v))
                 {
@@ -484,7 +500,7 @@ namespace OpenGD77Companion
 
         public void TuneBack(RadioStatus was)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (!link.TuneBack(was))
                 {
@@ -497,7 +513,7 @@ namespace OpenGD77Companion
         // to send it, now or when it is next found, and what comes is played.
         public void Listen(bool on)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 listenOn = on;
                 link.Listen(SoundWanted());
@@ -510,7 +526,7 @@ namespace OpenGD77Companion
         // Shorter than shortestMs, a recording is not kept.
         public void Record(bool on, bool skipPackets, int shortestMs)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 recorder.SkipPackets = skipPackets;
                 recorder.ShortestKeptMs = shortestMs;
@@ -527,7 +543,7 @@ namespace OpenGD77Companion
         // recorder holds each transmission for SAVE TRANSMISSION.
         private bool SoundWanted()
         {
-            return listenOn || recordOn || picturesOn || recorder.Hold;
+            return listenOn || recordOn || picturesOn || recorder.Hold || apiSoundOn;
         }
 
         // SAVE TRANSMISSION: the transmission going now kept when it ends,
@@ -535,7 +551,7 @@ namespace OpenGD77Companion
         // APRS choices.
         public void SaveTransmission()
         {
-            commands.Enqueue(() => recorder.Save());
+            Do(() => recorder.Save());
         }
 
         // Whether SSTV pictures are looked for in the radio's sound: the radio
@@ -543,7 +559,7 @@ namespace OpenGD77Companion
         // ended, and what came of it kept.
         public void Pictures(bool on)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 if (picturesOn != on)
                 {
@@ -561,33 +577,33 @@ namespace OpenGD77Companion
         // The picture coming in ends here, keeping what has come.
         public void StopPicture()
         {
-            commands.Enqueue(() => sstv.Stop());
+            Do(() => sstv.Stop());
         }
 
         // A recording, played from fromMs; samples as Wav.Read gave them.
         public void PlayClip(string key, short[] samples, int fromMs)
         {
-            commands.Enqueue(() => clip.Play(key, samples, fromMs));
+            Do(() => clip.Play(key, samples, fromMs));
         }
 
         public void PauseClip()
         {
-            commands.Enqueue(() => clip.Pause());
+            Do(() => clip.Pause());
         }
 
         public void ResumeClip()
         {
-            commands.Enqueue(() => clip.Resume());
+            Do(() => clip.Resume());
         }
 
         public void StopClip()
         {
-            commands.Enqueue(() => clip.Stop());
+            Do(() => clip.Stop());
         }
 
         public void SeekClip(int ms)
         {
-            commands.Enqueue(() => clip.Seek(ms));
+            Do(() => clip.Seek(ms));
         }
 
         // PTT went down: this PC's sound goes to the radio, from the sound
@@ -595,7 +611,7 @@ namespace OpenGD77Companion
         // the microphone of that name ("" for the one Windows uses).
         public void TalkPress(string microphone, float[] file)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 talkPresses++;
                 ITalkSource source = (file != null) ? (ITalkSource)new FileTalkSource(file, time) : new MicIn(microphone);
@@ -606,20 +622,20 @@ namespace OpenGD77Companion
         // PTT was let go: the radio stops transmitting.
         public void TalkRelease()
         {
-            commands.Enqueue(() => talker.Release());
+            Do(() => talker.Release());
         }
 
         // The loudest the sound may be on the air, in percent.
         public void SetTalkLevel(int percent)
         {
-            commands.Enqueue(() => talker.Level = Math.Max(1, Math.Min(100, percent)) / 100f);
+            Do(() => talker.Level = Math.Max(1, Math.Min(100, percent)) / 100f);
         }
 
         // How loud, 0 to SoundShaper.VolumeMax, and whether FM's treble is
         // taken down.
         public void SetSound(int volume, bool soften)
         {
-            commands.Enqueue(() =>
+            Do(() =>
             {
                 player.Volume = volume;
                 player.Soften = soften;
@@ -630,7 +646,7 @@ namespace OpenGD77Companion
         // How loud the recordings play, 0 to SoundShaper.VolumeMax.
         public void SetClipVolume(int volume)
         {
-            commands.Enqueue(() => clip.Volume = volume);
+            Do(() => clip.Volume = volume);
         }
 
         // The link as it stood after its last pass. Taken without waiting for
@@ -736,6 +752,64 @@ namespace OpenGD77Companion
                 }
                 Thread.Sleep(TickMs);
             }
+        }
+
+        // A request for the link's thread, counted.
+        private void Do(Action command)
+        {
+            Interlocked.Increment(ref asked);
+            commands.Enqueue(command);
+        }
+
+        // The requests handed over so far: a window's method that changed
+        // this did ask the radio something.
+        public int Asked { get { return Volatile.Read(ref asked); } }
+
+        // The radio's sound for the API (docs/api.md): each frame's samples,
+        // 8000 a second, given to listen on the link's thread while it is set;
+        // the radio is asked for its sound while it is. Null: no more.
+        public void ApiSound(Action<short[]> listen)
+        {
+            lock (apiSoundGate)
+            {
+                apiSound = listen;
+            }
+            Do(() =>
+            {
+                apiSoundOn = listen != null;
+                link.Listen(SoundWanted());
+            });
+        }
+
+        private void GiveApiSound(SoundFrame frame)
+        {
+            Action<short[]> to;
+            lock (apiSoundGate)
+            {
+                to = apiSound;
+            }
+            if (to == null)
+            {
+                return;
+            }
+            var samples = new short[SoundFrame.Samples];
+            int n = Math.Min(SoundFrame.Samples, frame.Data.Length - SoundFrame.HeaderSize);
+            for (int i = 0; i < n; i++)
+            {
+                samples[i] = MuLaw.Decode(frame.Data[SoundFrame.HeaderSize + i]);
+            }
+            to(samples);
+        }
+
+        // PTT pressed by a program through the API, with its own sound as it
+        // comes (StreamTalkSource), or a file's samples.
+        public void TalkPress(ITalkSource source)
+        {
+            Do(() =>
+            {
+                talkPresses++;
+                talker.Press(source);
+            });
         }
 
         private void Post(Action action)

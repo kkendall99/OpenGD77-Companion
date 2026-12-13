@@ -131,6 +131,7 @@ namespace OpenGD77Companion
             header.FigureAsked += OnFigureAsked;
             header.OffsetAsked += OnOffsetAsked;
             header.ToneAsked += OnToneAsked;
+            header.NameAsked += OnNameAsked;
             header.KeyboardLeaving += GiveKeyboardBack;
             WireTalk();
 
@@ -418,6 +419,7 @@ namespace OpenGD77Companion
             worker.Pictures(settings.PicturesReceive);
             TellRecorder();
             worker.Start();
+            ApiBegin();
             clock.Start();
             lights.Start();
             OnClock();
@@ -427,6 +429,7 @@ namespace OpenGD77Companion
         {
             LinkSnapshot s = (worker != null) ? worker.Snapshot() : null;
             bool connected = s != null && s.State == LinkPhase.Connected && s.Radio != null;
+            ApiTick(s);
 
             // While the radio scans it says where it is four times a second:
             // the band follows at that pace, not at the clock's once a second.
@@ -448,6 +451,7 @@ namespace OpenGD77Companion
             ShowPictures(s, connected);
             SettleFigures(s, connected);
             FollowToneScan(connected ? s.Radio : null);
+            FollowWatchScan(connected ? s.Radio : null);
 
             // Scan pressed while a packet of ours still waits for a clear
             // channel: the radio is asked when the packet has gone, which can
@@ -659,6 +663,7 @@ namespace OpenGD77Companion
         // that longer than two and a half seconds.
         private void SayScan(string text)
         {
+            ApiHears(text);
             if (string.IsNullOrEmpty(text))
             {
                 scanNotePending = null;
@@ -746,6 +751,7 @@ namespace OpenGD77Companion
 
         private void End()
         {
+            ApiEnd();
             clock.Stop();
             fade.Stop();
             lights.Stop();
@@ -1463,6 +1469,7 @@ namespace OpenGD77Companion
             text = (text ?? "").Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ');
             string line = whenLocal.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "  " + text;
             detailLines.Add(line);
+            ApiDetail(text, whenLocal);
             if (detailLines.Count > MaxDetailLines + 500)
             {
                 int gone = detailLines.Count - MaxDetailLines;

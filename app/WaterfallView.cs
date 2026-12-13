@@ -3,27 +3,37 @@
 //
 // The Waterfall page's picture of a band scan (core/Sweep.cs), from the top:
 //
-//   spikes      the newest reading of every frequency, as high as it is
-//               strong, against a scale in dBm; a mark over each where its
-//               strongest reading was (Hold peaks)
+//   spikes      the newest reading of every frequency as a line, as high
+//               as it is strong, against a scale in dBm, filled under it
+//               in the waterfall's colour for each height; a fainter line
+//               over it where each frequency's strongest reading was (Hold
+//               peaks)
 //   the scale   the range in MHz, a tick for every saved channel in it, and
 //               a light where the scan is
 //   waterfall   a line for every pass of the range, the newest at the top,
-//               coloured by strength; the pass coming in fills the top line
-//               from the left as the radio reads it
+//               coloured by strength; the top line is the newest reading
+//               of every frequency, so the pass coming in shows in it from
+//               the left as the radio reads it
 //
-// A frequency the radio read is a column as wide as its share of the
-// picture. Where a range has more readings than the picture has columns, a
-// column shows the strongest of its readings, so that nothing is lost by a
-// narrow window.
+// The radio reads a frequency every 12.5 kHz, which on a wide window is a
+// reading every few pixels. The readings are joined by a curve that goes
+// through every one of them and never over or under two neighbours
+// (Spread), and the waterfall's lines are blended from each to the next
+// down the picture, so that a signal is a peak and a streak and not a stack
+// of boxes. Nothing is made up between readings that the two beside it do
+// not bound; the pointer's figures are always the readings themselves.
+// Where a range has more readings than the picture has columns, a column
+// shows the strongest of its readings, so that nothing is lost by a narrow
+// window.
 //
-// Colours run from the level the empty parts of the range sit at (the
-// board's floor) to 60 dB over it; the scale in dBm beside the spikes says
-// what each is.
+// Colours run from a little under the level the empty parts of the range
+// sit at (the board's floor), so that the hiss shows as a dark grain, to
+// 54 dB over it; the scale in dBm beside the spikes says what each is.
 
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -45,15 +55,16 @@ namespace OpenGD77Companion
         private static readonly Color ScaleFace = Color.FromArgb(0x1D, 0x22, 0x29);
         private static readonly Color ScaleEdge = Color.FromArgb(0x39, 0x41, 0x4B);
         private static readonly Color Grid = Color.FromArgb(26, 255, 255, 255);
-        private static readonly Color PlateFace = Color.FromArgb(178, 0, 0, 0);
+        private static readonly Color PlateFace = Color.FromArgb(218, 0, 0, 0);     // darker than the map's: a white line runs behind it
         private static readonly Color PlateEdge = Color.FromArgb(56, 255, 255, 255);
         private static readonly Color PlateRule = Color.FromArgb(44, 255, 255, 255);
         private static readonly Color Hair = Color.FromArgb(110, 255, 255, 255);
+        private static readonly Color TraceInk = Color.FromArgb(0xEE, 0xF3, 0xF8);
+        private static readonly Color PeakInk = Color.FromArgb(120, 0xEE, 0xF3, 0xF8);
 
-        public const int SpanDb = 60;          // of the colours, from the floor up
+        public const int SpanDb = 60;          // of the colours
+        private const int LeadDb = 6;          // they begin this far under the floor: the hiss is a grain, not black
         private const int AxisDb = 80;         // of the spikes' scale
-        private const int PeakClearDb = 6;     // a peak is marked when it stood this far over the floor
-        private const int DarkArgb = unchecked((int)0xFF06080D);
 
         private static readonly int[] shade = MakeShades();
 
@@ -63,7 +74,11 @@ namespace OpenGD77Companion
         private int waterWide, waterHigh, waterRows;
         private SweepBoard waterOf;
         private long waterLinesDone;
-        private byte[] column = new byte[0], peakColumn = new byte[0];
+        // The waterfall's lines as places in the colours, a row of the
+        // picture's width for each: row 0 the newest readings, row r the
+        // line r - 1, and one more under the last to blend into.
+        private byte[] rowShade = new byte[0];
+        private float[] column = new float[0], peakColumn = new float[0], slope = new float[0];
         private Point pointer = new Point(-1, -1);
         private string note;
         private Tone noteTone;
@@ -180,23 +195,79 @@ namespace OpenGD77Companion
             }
         }
 
-        // The strongest of them in a line of readings; 0 when none was read.
-        private static void Columns(byte[] levels, byte[] into, int wide)
+        // A line of readings across the picture: for each column the level
+        // there, or -1 where nothing was read. With more readings than
+        // columns, the strongest of a column's readings. With fewer, the
+        // readings stand at the middles of their shares and a curve joins
+        // them: it goes through each, is level at a reading higher or lower
+        // than both its neighbours, and between two readings never leaves
+        // what lies between them (a monotone cubic), so a signal one reading
+        // wide is a peak as high as it was read and no wider than its two
+        // neighbours.
+        private void Spread(byte[] levels, float[] into, int wide)
         {
             int looks = levels.Length;
-            for (int x = 0; x < wide; x++)
+            if (looks >= wide)
             {
-                int a, b;
-                LooksOf(x, wide, looks, out a, out b);
-                byte most = levels[a];
-                for (int i = a + 1; i <= b; i++)
+                for (int x = 0; x < wide; x++)
                 {
-                    if (levels[i] > most)
+                    int a, b;
+                    LooksOf(x, wide, looks, out a, out b);
+                    byte most = levels[a];
+                    for (int i = a + 1; i <= b; i++)
                     {
-                        most = levels[i];
+                        if (levels[i] > most)
+                        {
+                            most = levels[i];
+                        }
+                    }
+                    into[x] = (most == 0) ? -1f : most;
+                }
+                return;
+            }
+            if (slope.Length != looks)
+            {
+                slope = new float[looks];
+            }
+            for (int i = 0; i < looks; i++)
+            {
+                float m = 0f;
+                if (i > 0 && i < looks - 1 && levels[i - 1] != 0 && levels[i] != 0 && levels[i + 1] != 0)
+                {
+                    float before = levels[i] - levels[i - 1], after = levels[i + 1] - levels[i];
+                    if (before * after > 0f)
+                    {
+                        m = 2f * before * after / (before + after);
                     }
                 }
-                into[x] = most;
+                slope[i] = m;
+            }
+            for (int x = 0; x < wide; x++)
+            {
+                double place = (x + 0.5) * looks / wide - 0.5;
+                int i = (int)Math.Floor(place);
+                if (i < 0)
+                {
+                    into[x] = (levels[0] == 0) ? -1f : levels[0];
+                    continue;
+                }
+                if (i >= looks - 1)
+                {
+                    into[x] = (levels[looks - 1] == 0) ? -1f : levels[looks - 1];
+                    continue;
+                }
+                float t = (float)(place - i);
+                byte from = levels[i], to = levels[i + 1];
+                if (from == 0 || to == 0)
+                {
+                    // Beside a frequency not read yet: the nearer of the two, as it is.
+                    byte near = (t < 0.5f) ? from : to;
+                    into[x] = (near == 0) ? -1f : near;
+                    continue;
+                }
+                float t2 = t * t, t3 = t2 * t;
+                into[x] = (2f * t3 - 3f * t2 + 1f) * from + (t3 - 2f * t2 + t) * slope[i]
+                        + (-2f * t3 + 3f * t2) * to + (t3 - t2) * slope[i + 1];
             }
         }
 
@@ -221,11 +292,12 @@ namespace OpenGD77Companion
         // ------------------------------------------------------------------
         // The colours
 
-        // Black through blue, light blue, yellow and orange to red: 256 steps.
+        // Black through navy, blue, light blue, green and yellow to orange
+        // and red: 256 steps.
         private static int[] MakeShades()
         {
-            double[] at = { 0.00, 0.16, 0.36, 0.54, 0.70, 0.86, 1.00 };
-            int[] rgb = { 0x06080D, 0x0F2258, 0x1B5BCB, 0x22B4D4, 0xE9E04C, 0xF07C2C, 0xE8272F };
+            double[] at = { 0.00, 0.10, 0.22, 0.38, 0.52, 0.63, 0.74, 0.87, 1.00 };
+            int[] rgb = { 0x04060A, 0x0A1230, 0x10296B, 0x1A5FD0, 0x23B5D6, 0x7EDB8C, 0xEDE04A, 0xF27F2B, 0xE9262E };
             var t = new int[256];
             for (int i = 0; i < 256; i++)
             {
@@ -237,12 +309,18 @@ namespace OpenGD77Companion
                 }
                 double part = (v - at[k]) / (at[k + 1] - at[k]);
                 part = Math.Max(0.0, Math.Min(1.0, part));
-                int r = Mix((rgb[k] >> 16) & 0xFF, (rgb[k + 1] >> 16) & 0xFF, part);
-                int g = Mix((rgb[k] >> 8) & 0xFF, (rgb[k + 1] >> 8) & 0xFF, part);
-                int b = Mix(rgb[k] & 0xFF, rgb[k + 1] & 0xFF, part);
-                t[i] = unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
+                t[i] = Blend(unchecked((int)0xFF000000) | rgb[k], unchecked((int)0xFF000000) | rgb[k + 1], part);
             }
             return t;
+        }
+
+        // One colour laid over another, this much of it.
+        private static int Blend(int under, int over, double part)
+        {
+            int r = Mix((under >> 16) & 0xFF, (over >> 16) & 0xFF, part);
+            int g = Mix((under >> 8) & 0xFF, (over >> 8) & 0xFF, part);
+            int b = Mix(under & 0xFF, over & 0xFF, part);
+            return unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
         }
 
         private static int Mix(int from, int to, double part)
@@ -250,15 +328,16 @@ namespace OpenGD77Companion
             return (int)Math.Round(from + (to - from) * part);
         }
 
-        // The colour of a reading; floor: the board's.
-        private static int ShadeOf(int level, int floor)
+        // Where in the colours a level is: 0 to 255, and 0 for one not read.
+        // floor: the board's.
+        private static int ShadeOf(float level, int floor)
         {
-            if (level == 0)
+            if (level < 0f)
             {
-                return DarkArgb;
+                return 0;
             }
-            int i = (level - floor) * 255 / SpanDb;
-            return shade[(i < 0) ? 0 : (i > 255) ? 255 : i];
+            int i = (int)((level - floor + LeadDb) * 255f / SpanDb);
+            return (i < 1) ? 1 : (i > 255) ? 255 : i;
         }
 
         // ------------------------------------------------------------------
@@ -281,13 +360,14 @@ namespace OpenGD77Companion
             int bottomDbm = (int)Math.Floor((SweepFrame.Dbm((byte)floor) - 4) / 10.0) * 10;
             if (column.Length != sp.Width)
             {
-                column = new byte[sp.Width];
-                peakColumn = new byte[sp.Width];
+                column = new float[sp.Width];
+                peakColumn = new float[sp.Width];
             }
+            ScaleSteps steps = StepsOf(sc);
 
-            DrawSpikes(g, sp, floor, bottomDbm);
+            DrawSpikes(g, sp, floor, bottomDbm, steps);
             DrawWater(g, wf, floor);
-            DrawScale(g, sc);
+            DrawScale(g, sc, steps);
             DrawAxes(g, sp, wf, bottomDbm);
             DrawPointer(g, sp, sc, wf);
             DrawNote(g);
@@ -339,56 +419,101 @@ namespace OpenGD77Companion
             g.DrawImageUnscaled(picture, where.X, where.Y);
         }
 
-        private void DrawSpikes(Graphics g, Rectangle box, int floor, int bottomDbm)
+        private void DrawSpikes(Graphics g, Rectangle box, int floor, int bottomDbm, ScaleSteps steps)
         {
             int wide = box.Width, high = box.Height;
             if (spikes.Length != wide * high)
             {
                 spikes = new int[wide * high];
             }
-            Columns(board.Newest, column, wide);
-            if (ShowPeaks)
+            if (fillAt.Length != high)
             {
-                Columns(board.Peak, peakColumn, wide);
+                fillAt = new int[high];
             }
-            // A colour for each height: what a reading that high is.
-            var atHeight = new int[high];
+            Spread(board.Newest, column, wide);
+            // Under the line, every height in the waterfall's colour for a
+            // reading that strong, thinner towards the foot; never the black
+            // of nothing, so that the grass shows.
+            int ground = Ground.ToArgb();
+            float bottom = bottomDbm + SweepFrame.LevelOffset;
             for (int h = 0; h < high; h++)
             {
-                int level = bottomDbm + SweepFrame.LevelOffset + h * AxisDb / high;
-                // Never the black of nothing: the grass at the foot shows.
-                int i = Math.Max(40, Math.Min(255, (level - floor) * 255 / SpanDb));
-                atHeight[h] = shade[i];
+                int i = Math.Max(62, ShadeOf(bottom + (h + 0.5f) * AxisDb / high, floor));
+                fillAt[h] = Blend(ground, shade[i], 0.40 + 0.42 * h / high);
             }
-            int ground = Ground.ToArgb();
-            int peakInk = unchecked((int)0xFFD7DCE2);
             for (int x = 0; x < wide; x++)
             {
-                int top = HeightOf(column[x], bottomDbm, high);
-                // Not over the hiss: only what stood well clear of the floor.
-                int peak = (ShowPeaks && peakColumn[x] >= floor + PeakClearDb) ? HeightOf(peakColumn[x], bottomDbm, high) : 0;
-                for (int h = 0; h < high; h++)
+                float top = HeightOf(column[x], bottom, high);
+                int whole = (int)top;
+                int at = (high - 1) * wide + x;
+                for (int h = 0; h < high; h++, at -= wide)
                 {
-                    spikes[(high - 1 - h) * wide + x] = (h < top) ? atHeight[h] : ground;
-                }
-                if (peak > top && peak >= 2)
-                {
-                    spikes[(high - peak) * wide + x] = peakInk;
-                    spikes[(high - peak + 1) * wide + x] = peakInk;
+                    // The row the line goes through: as much of the colour as the line leaves under it.
+                    spikes[at] = (h < whole) ? fillAt[h] : (h == whole && top > whole) ? Blend(ground, fillAt[h], top - whole) : ground;
                 }
             }
             Put(g, Fit(ref spikesPicture, wide, high), spikes, box);
+
+            // A line every 10 dB and at every figure of the scale.
+            for (int dbm = bottomDbm + 10; dbm < bottomDbm + AxisDb; dbm += 10)
+            {
+                Theme.Hairline(g, Grid, box.X, box.Bottom - (dbm - bottomDbm) * high / AxisDb, box.Right);
+            }
+            for (decimal f = Math.Ceiling(steps.Lo / steps.Step) * steps.Step; f <= steps.Hi; f += steps.Step)
+            {
+                int x = XOf((long)(f * 1000000m), box);
+                if (x > box.X && x < box.Right)
+                {
+                    Theme.Upright(g, Grid, x, box.Y, box.Bottom);
+                }
+            }
+
+            GraphicsState before = g.Save();
+            g.SetClip(box);
+            Theme.Smooth(g);
+            if (ShowPeaks)
+            {
+                Spread(board.Peak, peakColumn, wide);
+                Trace(g, peakColumn, box, bottom, PeakInk, Theme.EdgeWidth);
+            }
+            Trace(g, column, box, bottom, TraceInk, Math.Max(1f, Theme.Scale * 1.25f));
+            g.Restore(before);
         }
 
-        // How many rows of the spikes a reading fills.
-        private static int HeightOf(byte level, int bottomDbm, int high)
+        private int[] fillAt = new int[0];
+
+        // A line through the levels of the columns, broken where nothing was read.
+        private static void Trace(Graphics g, float[] levels, Rectangle box, float bottom, Color color, float width)
         {
-            if (level == 0)
+            using (var pen = new Pen(color, width))
             {
-                return 0;
+                pen.LineJoin = LineJoin.Round;
+                var run = new List<PointF>(levels.Length);
+                for (int x = 0; x <= levels.Length; x++)
+                {
+                    if (x < levels.Length && levels[x] >= 0f)
+                    {
+                        run.Add(new PointF(box.X + x + 0.5f, box.Bottom - HeightOf(levels[x], bottom, box.Height)));
+                        continue;
+                    }
+                    if (run.Count >= 2)
+                    {
+                        g.DrawLines(pen, run.ToArray());
+                    }
+                    run.Clear();
+                }
             }
-            int h = (SweepFrame.Dbm(level) - bottomDbm) * high / AxisDb;
-            return Math.Max(1, Math.Min(high, h));
+        }
+
+        // How many rows of the spikes a level fills, and what part of the
+        // next; bottom: the level at the foot. 0 for one not read.
+        private static float HeightOf(float level, float bottom, int high)
+        {
+            if (level < 0f)
+            {
+                return 0f;
+            }
+            return Math.Max(1f, Math.Min(high, (level - bottom) * high / AxisDb));
         }
 
         private void DrawWater(Graphics g, Rectangle box, int floor)
@@ -396,68 +521,91 @@ namespace OpenGD77Companion
             int wide = box.Width, high = box.Height, rowHigh = RowHigh;
             int rows = (high + rowHigh - 1) / rowHigh;
             bool afresh = water.Length != wide * high || waterOf != board || waterWide != wide || waterHigh != high || board.LinesDone < waterLinesDone;
+            int again = 0;      // the rows from the top to paint again, less one
             if (afresh)
             {
                 water = new int[wide * high];
+                rowShade = new byte[(rows + 1) * wide];
                 waterOf = board;
                 waterWide = wide;
                 waterHigh = high;
                 waterRows = rows;
-                for (int i = 0; i < water.Length; i++)
-                {
-                    water[i] = DarkArgb;
-                }
-                for (int r = 1; r < rows; r++)
+                for (int r = 1; r <= rows; r++)
                 {
                     byte[] line = board.Line(r - 1);
                     if (line == null)
                     {
                         break;
                     }
-                    PaintRow(line, r, wide, high, floor);
+                    ShadeRow(line, r, wide, floor);
                 }
+                again = rows - 1;
             }
             else if (board.LinesDone > waterLinesDone)
             {
                 // The lines drawn go down by those that have come: they keep
                 // the colours they were drawn in.
-                long came = board.LinesDone - waterLinesDone;
-                int down = (int)Math.Min(rows, came) * rowHigh * wide;
+                int came = (int)Math.Min(rows, board.LinesDone - waterLinesDone);
+                Array.Copy(rowShade, wide, rowShade, (1 + came) * wide, (rows - came) * wide);
+                int down = came * rowHigh * wide;
                 if (down < water.Length)
                 {
                     Array.Copy(water, 0, water, down, water.Length - down);
                 }
-                for (int r = 1; r <= came && r < rows; r++)
+                for (int r = 1; r <= came; r++)
                 {
                     byte[] line = board.Line(r - 1);
                     if (line != null)
                     {
-                        PaintRow(line, r, wide, high, floor);
+                        ShadeRow(line, r, wide, floor);
+                    }
+                    else
+                    {
+                        Array.Clear(rowShade, r * wide, wide);
                     }
                 }
+                again = Math.Min(came, rows - 1);
             }
             waterLinesDone = board.LinesDone;
-            PaintRow(board.Coming, 0, wide, high, floor);
+            // The top row: the newest reading of every frequency, which is
+            // the pass coming in as far as it has got and the last line
+            // beyond that.
+            ShadeRow(board.Newest, 0, wide, floor);
+            for (int r = 0; r <= again; r++)
+            {
+                PaintRow(r, wide, high);
+            }
             Put(g, Fit(ref waterPicture, wide, high), water, box);
         }
 
-        private void PaintRow(byte[] line, int row, int wide, int high, int floor)
+        // A line's readings as places in the colours, across the picture.
+        private void ShadeRow(byte[] line, int row, int wide, int floor)
         {
-            int rowHigh = RowHigh;
-            int y0 = row * rowHigh;
-            if (y0 >= high)
-            {
-                return;
-            }
-            Columns(line, column, wide);
-            int at = y0 * wide;
+            Spread(line, column, wide);
+            int at = row * wide;
             for (int x = 0; x < wide; x++)
             {
-                water[at + x] = ShadeOf(column[x], floor);
+                rowShade[at + x] = (byte)ShadeOf(column[x], floor);
             }
-            for (int y = y0 + 1; y < y0 + rowHigh && y < high; y++)
+        }
+
+        // A row of the waterfall: its own colours along its top, going over
+        // to those of the row under it (the pass before) down its height.
+        private void PaintRow(int row, int wide, int high)
+        {
+            int rowHigh = RowHigh, own = row * wide, under = own + wide;
+            for (int k = 0; k < rowHigh; k++)
             {
-                Array.Copy(water, at, water, y * wide, wide);
+                int y = row * rowHigh + k;
+                if (y >= high)
+                {
+                    return;
+                }
+                int at = y * wide, rest = rowHigh - k, half = rowHigh / 2;
+                for (int x = 0; x < wide; x++)
+                {
+                    water[at + x] = shade[(rowShade[own + x] * rest + rowShade[under + x] * k + half) / rowHigh];
+                }
             }
         }
 
@@ -484,18 +632,35 @@ namespace OpenGD77Companion
             return box.X + (int)Math.Floor(look * box.Width / board.Newest.Length);
         }
 
-        private void DrawScale(Graphics g, Rectangle box)
+        // The scale's figures: from where to where in MHz, how far apart
+        // the figures and the small ticks between them, and how a figure is
+        // written.
+        private sealed class ScaleSteps
+        {
+            public decimal Lo, Hi, Step, Small;
+            public string Form;
+        }
+
+        private ScaleSteps StepsOf(Rectangle box)
+        {
+            SweepPlan plan = board.Plan;
+            var s = new ScaleSteps { Lo = plan.LoHz / 1000000m, Hi = plan.HzAt(board.Newest.Length - 1) / 1000000m };
+            string widest = s.Hi.ToString("0.000", CultureInfo.InvariantCulture);
+            int apart = Theme.Measure(widest, Theme.Small).Width + Theme.S(34);
+            s.Step = StepFor(s.Hi - s.Lo, box.Width, apart);
+            s.Small = s.Step / ((s.Step == 0.025m || s.Step == 0.2m || s.Step == 2m || s.Step == 20m) ? 2m : 5m);
+            s.Form = (s.Step >= 1m) ? "0" : (s.Step >= 0.1m) ? "0.0" : "0.000";
+            return s;
+        }
+
+        private void DrawScale(Graphics g, Rectangle box, ScaleSteps steps)
         {
             Theme.Fill(g, ScaleFace, box);
             Theme.Hairline(g, ScaleEdge, box.X, box.Y, box.Right);
             Theme.Hairline(g, ScaleEdge, box.X, box.Bottom - Theme.EdgeWidth, box.Right);
             SweepPlan plan = board.Plan;
-            decimal lo = plan.LoHz / 1000000m, hi = plan.HzAt(board.Newest.Length - 1) / 1000000m;
-            string widest = hi.ToString("0.000", CultureInfo.InvariantCulture);
-            int apart = Theme.Measure(widest, Theme.Small).Width + Theme.S(34);
-            decimal step = StepFor(hi - lo, box.Width, apart);
-            decimal small = step / ((step == 0.025m || step == 0.2m || step == 2m || step == 20m) ? 2m : 5m);
-            string form = (step >= 1m) ? "0" : (step >= 0.1m) ? "0.0" : "0.000";
+            decimal lo = steps.Lo, hi = steps.Hi, step = steps.Step, small = steps.Small;
+            string form = steps.Form;
             int tick = Theme.S(5);
             for (decimal f = Math.Ceiling(lo / small) * small; f <= hi; f += small)
             {
@@ -536,35 +701,78 @@ namespace OpenGD77Companion
 
         private void DrawAxes(Graphics g, Rectangle sp, Rectangle wf, int bottomDbm)
         {
-            // dBm beside the spikes: a line every 10, a figure every 20.
+            // dBm beside the spikes: a figure at every 20.
             int room = sp.X - Theme.S(8);
             for (int dbm = bottomDbm + 10; dbm < bottomDbm + AxisDb; dbm += 10)
             {
-                int y = sp.Bottom - (dbm - bottomDbm) * sp.Height / AxisDb;
-                Theme.Hairline(g, Grid, sp.X, y, sp.Right);
-                if (((dbm % 20) + 20) % 20 == 0)
+                if (((dbm % 20) + 20) % 20 != 0)
                 {
-                    Theme.DrawRight(g, dbm.ToString(CultureInfo.InvariantCulture), Theme.Small,
-                        new Rectangle(0, y - Theme.Small.Height / 2 - Theme.S(1), room, Theme.Small.Height + Theme.S(2)), Theme.OnInkMuted);
+                    continue;
                 }
+                int y = sp.Bottom - (dbm - bottomDbm) * sp.Height / AxisDb;
+                Theme.DrawRight(g, dbm.ToString(CultureInfo.InvariantCulture), Theme.Small,
+                    new Rectangle(0, y - Theme.Small.Height / 2 - Theme.S(1), room, Theme.Small.Height + Theme.S(2)), Theme.OnInkMuted);
             }
             Theme.DrawLegend(g, "dBm", new Rectangle(0, sp.Y - Theme.S(4), room, Theme.Small.Height), Theme.OnInkMuted, 1);
 
-            // How long ago beside the waterfall, by when each line was finished.
-            long now = Clock.Now;
-            int rowHigh = RowHigh, every = Math.Max(1, Theme.S(64) / rowHigh);
-            Theme.DrawRight(g, "now", Theme.Small, new Rectangle(0, wf.Y + Theme.S(1), room, Theme.Small.Height + Theme.S(2)), Theme.OnInkMuted);
-            for (int r = every; r < waterRows; r += every)
+            // How long ago beside the waterfall, in round figures: a mark at
+            // the first line that old. While it scans the ages are counted
+            // from the newest line, so that the marks stand still between one
+            // line and the next; once it has stopped, from now.
+            int rowHigh = RowHigh;
+            long from = Scanning ? board.LineAt(0) : Clock.Now;
+            if (Scanning)
+            {
+                Theme.DrawRight(g, "now", Theme.Small, new Rectangle(0, wf.Y + Theme.S(1), room, Theme.Small.Height + Theme.S(2)), Theme.OnInkMuted);
+            }
+            int lineMs = Math.Max(1, (board.LineMs > 0) ? board.LineMs : board.Plan.LineMsPlanned);
+            long stepMs = agoSteps[agoSteps.Length - 1] * 1000L;
+            foreach (int s in agoSteps)
+            {
+                if (s * 1000L * rowHigh / lineMs >= Theme.S(56))
+                {
+                    stepMs = s * 1000L;
+                    break;
+                }
+            }
+            long next = stepMs;
+            int clear = wf.Y + Theme.Small.Height + Theme.S(6);     // under "now"
+            for (int r = 1; r < waterRows; r++)
             {
                 long at = board.LineAt(r - 1);
                 int y = wf.Y + r * rowHigh;
-                if (at == 0 || y + Theme.Small.Height > wf.Bottom)
+                if (at == 0 || y + Theme.Small.Height / 2 > wf.Bottom)
                 {
                     break;
                 }
-                Theme.DrawRight(g, Ago(now - at), Theme.Small, new Rectangle(0, y - Theme.Small.Height / 2, room, Theme.Small.Height + Theme.S(2)), Theme.OnInkMuted);
-                Theme.Hairline(g, Grid, wf.X - Theme.S(5), y, wf.X);
+                long age = from - at;
+                if (age < next)
+                {
+                    continue;
+                }
+                long mark = age / stepMs * stepMs;
+                next = mark + stepMs;
+                if (y - Theme.Small.Height / 2 < clear)
+                {
+                    continue;
+                }
+                clear = y + Theme.Small.Height + Theme.S(4);
+                Theme.DrawRight(g, AgoMark(mark / 1000, stepMs / 1000), Theme.Small, new Rectangle(0, y - Theme.Small.Height / 2 - Theme.S(1), room, Theme.Small.Height + Theme.S(2)), Theme.OnInkMuted);
+                Theme.Hairline(g, ScaleEdge, wf.X - Theme.S(5), y, wf.X);
             }
+        }
+
+        private static readonly int[] agoSteps = { 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600 };
+
+        // A mark of the waterfall's scale of time: "30 s", "1:30", "5 min", "2 h".
+        private static string AgoMark(long seconds, long step)
+        {
+            CultureInfo c = CultureInfo.InvariantCulture;
+            if (step < 60)
+            {
+                return Ago(seconds * 1000);
+            }
+            return (seconds % 3600 == 0) ? (seconds / 3600).ToString(c) + " h" : (seconds / 60).ToString(c) + " min";
         }
 
         // "45 s", "2:05": how long ago.

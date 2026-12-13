@@ -321,6 +321,7 @@ namespace OpenGD77Companion
         public const int FlagColour = 4;
         public const int FlagOffset = 5;   // the offset and the tone, beside MHz: on the VFO they are set with a click
         public const int FlagTone = 6;
+        public const int FlagName = 7;     // the channel's number and name: a click opens the channel, to change it
 
         private Rectangle powerFlag;   // where each was last drawn, in the band; empty when it was not
         private Rectangle modeFlag;
@@ -328,6 +329,7 @@ namespace OpenGD77Companion
         private Rectangle colourFlag;
         private Rectangle offsetLine;
         private Rectangle toneLine;
+        private Rectangle nameBox;
 
         // Where the offset or the tones were last drawn, in the band; empty
         // when they were not.
@@ -371,6 +373,10 @@ namespace OpenGD77Companion
             if (!toneLine.IsEmpty && Rectangle.Inflate(toneLine, dx, ly).Contains(p))
             {
                 return FlagTone;
+            }
+            if (!nameBox.IsEmpty && Rectangle.Inflate(nameBox, Theme.S(3), ly).Contains(p))
+            {
+                return FlagName;
             }
             return FlagNone;
         }
@@ -500,6 +506,7 @@ namespace OpenGD77Companion
             colourFlag = Rectangle.Empty;
             offsetLine = Rectangle.Empty;
             toneLine = Rectangle.Empty;
+            nameBox = Rectangle.Empty;
             Array.Clear(figureBoxes, 0, figureBoxes.Length);
             try
             {
@@ -773,6 +780,23 @@ namespace OpenGD77Companion
             }
 
             int left = row.X;
+            string name = (radio.ChannelName.Length > 0) ? radio.ChannelName : (radio.IsVfo ? "VFO" : "");
+            int room = Math.Max(0, (right - Theme.S(6) - left - numberWidth) / (LcdFont.Columns * Dot(compact)));
+            int shown = Math.Min(name.Length, Math.Min(16, room));
+
+            // A stored channel's number and name are clicked to change the
+            // channel (where the firmware can write one): under the pointer
+            // on a faint block, as the offset and the tone are.
+            nameBox = Rectangle.Empty;
+            if (NameOpens(radio) && numberWidth + shown > 0)
+            {
+                nameBox = new Rectangle(left, row.Y, numberWidth + shown * LcdFont.Columns * Dot(compact), row.Height);
+                if (HotFlag == FlagName)
+                {
+                    Theme.Smooth(g);
+                    Theme.FillRound(g, Color.FromArgb(FlagDown ? 70 : 38, Dark), Rectangle.Inflate(nameBox, Theme.S(3), Theme.S(2)), Theme.S(2f));
+                }
+            }
             if (number > 0)
             {
                 string digits = number.ToString(CultureInfo.InvariantCulture);
@@ -782,9 +806,14 @@ namespace OpenGD77Companion
                 PaintDots(g, ink, digits, left + ch + Theme.S(3), row.Y, digits.Length, Dot(compact));
                 left += numberWidth;
             }
-            string name = (radio.ChannelName.Length > 0) ? radio.ChannelName : (radio.IsVfo ? "VFO" : "");
-            int room = Math.Max(0, (right - Theme.S(6) - left) / (LcdFont.Columns * Dot(compact)));
             PaintDots(g, ink, name, left, row.Y, Math.Min(16, room), Dot(compact));
+        }
+
+        // A click on the channel's name opens the channel to change it: on a
+        // stored channel, with firmware that writes one (EDITCH).
+        public static bool NameOpens(RadioStatus radio)
+        {
+            return radio != null && !radio.IsVfo && radio.KnowsNew;
         }
 
         internal static void PaintDots(Graphics g, Brush ink, string text, int x, int y, int characters, int pitch)

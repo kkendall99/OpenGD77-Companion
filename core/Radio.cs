@@ -155,6 +155,10 @@ namespace OpenGD77Companion.Core
         public bool ToneScanning { get; private set; } // the VFO is scanning for a tone: RxTone is the one it is trying (tscan=1)
         public int Squelch { get; private set; }       // 1 (open) to 21 (100%) on FM; 0 on DMR and when the radio does not say
         public int Sound { get; private set; } = -1;   // 1 while the radio sends what it plays to the PC, 0 while it does not; -1 when it does not say
+        public int WatchChannel { get; private set; }  // Channel Watch's channel (its number in the codeplug), on or off; 0 for none, and when the radio does not say
+        public bool WatchOn { get; private set; }      // Channel Watch is on: the radio goes to WatchChannel when a signal comes up on it
+        public int WatchScan { get; private set; }     // its tone scans still wanted: 1 the output's (receive tone), 2 the input's (transmit tone) (watchscan=)
+        public string WatchScanWhy { get; private set; } // why the last would not start (watchwhy=), null when it did
         public bool HasLocation { get; private set; }
         public double Latitude { get; private set; }
         public double Longitude { get; private set; }
@@ -223,6 +227,10 @@ namespace OpenGD77Companion.Core
         // Firmware whose channels say their transmit power (CHANNEL pw=) and
         // whose NEWCH and EDITCH set it.
         public bool KnowsChannelPower { get { return Version >= 12; } }
+
+        // Firmware whose INFO says Channel Watch's channel and whether it is
+        // on (watch=, watchon=), and that sets them for the PC (WATCH).
+        public bool KnowsWatch { get { return Version >= 13; } }
 
         public bool SendsSound { get { return Sound == 1; } }
 
@@ -300,6 +308,12 @@ namespace OpenGD77Companion.Core
             long cc;
             s.ColourCode = (fields.ContainsKey("cc") && long.TryParse(Field(fields, "cc"), NumberStyles.None, CultureInfo.InvariantCulture, out cc) && cc <= 15) ? (int)cc : -1;
             s.Sound = fields.ContainsKey("au") ? ((Field(fields, "au") == "1") ? 1 : 0) : -1;
+            long watch = Number(fields, "watch");
+            s.WatchChannel = (watch > 0 && watch <= 1024) ? (int)watch : 0;
+            s.WatchOn = s.WatchChannel != 0 && Field(fields, "watchon") == "1";
+            s.WatchScan = (s.WatchChannel != 0) ? (int)(Number(fields, "watchscan") & 3) : 0;
+            string why = Field(fields, "watchwhy");
+            s.WatchScanWhy = (s.WatchScan != 0 && why.Length > 0) ? why.Replace('_', ' ') : null;
             int zone;
             if (fields.ContainsKey("zone") && int.TryParse(Field(fields, "zone"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out zone))
             {
