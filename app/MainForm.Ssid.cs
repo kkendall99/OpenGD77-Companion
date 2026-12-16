@@ -44,7 +44,7 @@ namespace OpenGD77Companion
 
         private SettingGroup BuildSsidGroup()
         {
-            SettingGroup group = SettingsGroup("This station's SSID");
+            SettingGroup group = SettingsGroup("Station SSID");
             ssidChoice = new ChoiceButton { AccessibleName = "SSID", Compact = true };
             ssidChoice.SetChoices(SsidChoices, 0);
             ssidChoice.Enabled = false;

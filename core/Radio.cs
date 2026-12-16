@@ -153,12 +153,17 @@ namespace OpenGD77Companion.Core
         public string RxTone { get; private set; } = "0"; // on FM, the tones as the link says them ("0" none, "1000", "D023I"); "0" when the radio does not say
         public string TxTone { get; private set; } = "0";
         public bool ToneScanning { get; private set; } // the VFO is scanning for a tone: RxTone is the one it is trying (tscan=1)
+        public bool Reversed { get; private set; }     // reverse repeater is on (rev=1): the radio listens on TxHz, a repeater's input, and transmits on FrequencyHz
         public int Squelch { get; private set; }       // 1 (open) to 21 (100%) on FM; 0 on DMR and when the radio does not say
         public int Sound { get; private set; } = -1;   // 1 while the radio sends what it plays to the PC, 0 while it does not; -1 when it does not say
         public int WatchChannel { get; private set; }  // Channel Watch's channel (its number in the codeplug), on or off; 0 for none, and when the radio does not say
         public bool WatchOn { get; private set; }      // Channel Watch is on: the radio goes to WatchChannel when a signal comes up on it
         public int WatchScan { get; private set; }     // its tone scans still wanted: 1 the output's (receive tone), 2 the input's (transmit tone) (watchscan=)
         public string WatchScanWhy { get; private set; } // why the last would not start (watchwhy=), null when it did
+        public int MyDmrId { get; private set; }       // on DMR, the radio's own DMR ID (myid=); 0 on FM and when the radio does not say
+        public bool DcOn { get; private set; }         // the radio starts by itself when its DC supply comes back (dcon=1); false when it does not, or does not say
+        public bool PttLatch { get; private set; }     // the PTT latch is on (latch=1): one press starts a transmission, the next ends it; false when it is off, or the radio does not say
+        public int TimeOutSeconds { get; private set; } // the radio's own time-out timer (tot=): the longest any transmission lasts; 0 when the radio does not say
         public bool HasLocation { get; private set; }
         public double Latitude { get; private set; }
         public double Longitude { get; private set; }
@@ -232,6 +237,52 @@ namespace OpenGD77Companion.Core
         // on (watch=, watchon=), and that sets them for the PC (WATCH).
         public bool KnowsWatch { get { return Version >= 13; } }
 
+        // Firmware that says who is talking on DMR (CALL), and its own DMR ID
+        // in INFO (myid=).
+        public bool KnowsCalls { get { return Version >= 14; } }
+
+        // Firmware that hands over the DMR data bursts it hears (0A) and sends
+        // those it is given (0B, DMRTX): DMR text messages.
+        public bool KnowsDmrText { get { return Version >= 15; } }
+
+        // Firmware that can start by itself when its DC supply comes back,
+        // says so in INFO when it does (dcon=1), and is set for the PC (DCON).
+        public bool KnowsDcOn { get { return Version >= 16; } }
+
+        // Firmware with a time-out timer of the radio's own, never off, that
+        // ends every transmission (TOT, tot= in INFO), and whose PTT latch is
+        // set for the PC and works on every channel (LATCH, latch=1).
+        public bool KnowsTimeOut { get { return Version >= 19; } }
+
+        // Firmware whose STAT ends with the radio's temperature (t=).
+        public bool KnowsTemperature { get { return Version >= 20; } }
+
+        // Firmware that moves the VFO it is on to two frequencies and touches
+        // nothing else (TRACK), and whose Channel Watch stands down while it
+        // is kept on a satellite that way: a satellite's Doppler shift
+        // followed in fine steps.
+        public bool KnowsTrack { get { return Version >= 17; } }
+
+        // Firmware that switches its reverse repeater for the PC (INPUT) and
+        // says in INFO when it is on (rev=1); whose scan is told which way
+        // to go (SCAN up, SCAN down) and says in STAT when it goes downwards
+        // (dir=-1).
+        public bool KnowsInput { get { return Version >= 18; } }
+        public bool KnowsScanWay { get { return Version >= 18; } }
+
+        // The frequency the radio listens on now: the one it would transmit
+        // on while reverse repeater is on, a repeater's input.
+        public long ListenHz { get { return (Reversed && TxHz != 0) ? TxHz : FrequencyHz; } }
+
+        // The same radio under another name: a satellite's, while the VFO is
+        // kept on it, where the display and a recording would say VFO A.
+        public RadioStatus Named(string name)
+        {
+            var copy = (RadioStatus)MemberwiseClone();
+            copy.ChannelName = name ?? "";
+            return copy;
+        }
+
         public bool SendsSound { get { return Sound == 1; } }
 
         public bool HasSquelch { get { return Squelch > 0; } }
@@ -255,9 +306,9 @@ namespace OpenGD77Companion.Core
         // "PL 100.0", "DCS 023  RX DCS 023", or "" when it has no tone.
         public string ToneText { get { return RadioChannel.ToneWords(TxTone, RxTone); } }
 
-        // The mode as the radio's own screen names it: FM for a channel 25 kHz
-        // wide, FMN for one of 12.5, DMR. Firmware that does not say the
-        // width gives FM for both.
+        // The mode as the program names it: FMW for a channel 25 kHz wide,
+        // FMN for one of 12.5, DMR. Firmware that does not say the width
+        // (before link version 4) gives FMW for both.
         public string ModeText { get { return RadioChannel.ModeName(Mode, Width); } }
 
         public bool HasCall { get { return Call.Length > 0; } }
@@ -301,6 +352,7 @@ namespace OpenGD77Companion.Core
             s.RxTone = fields.ContainsKey("rxtone") ? Field(fields, "rxtone") : "0";
             s.TxTone = fields.ContainsKey("txtone") ? Field(fields, "txtone") : "0";
             s.ToneScanning = Field(fields, "tscan") == "1";
+            s.Reversed = Field(fields, "rev") == "1";
             long squelch = Number(fields, "sq");
             s.Squelch = (squelch >= RadioSettings.SquelchMin && squelch <= RadioSettings.SquelchMax) ? (int)squelch : 0;
             long slot = Number(fields, "ts");
@@ -314,6 +366,12 @@ namespace OpenGD77Companion.Core
             s.WatchScan = (s.WatchChannel != 0) ? (int)(Number(fields, "watchscan") & 3) : 0;
             string why = Field(fields, "watchwhy");
             s.WatchScanWhy = (s.WatchScan != 0 && why.Length > 0) ? why.Replace('_', ' ') : null;
+            long myId = Number(fields, "myid");
+            s.MyDmrId = (myId > 0 && myId <= DmrTalker.MaxId) ? (int)myId : 0;
+            s.DcOn = Field(fields, "dcon") == "1";
+            s.PttLatch = Field(fields, "latch") == "1";
+            long tot = Number(fields, "tot");
+            s.TimeOutSeconds = (tot > 0 && tot <= 3600) ? (int)tot : 0;
             int zone;
             if (fields.ContainsKey("zone") && int.TryParse(Field(fields, "zone"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out zone))
             {
@@ -389,6 +447,9 @@ namespace OpenGD77Companion.Core
         public int Dbm { get; private set; }             // the strongest reading since the last STAT
         public int PowerMilliwatts { get; private set; } // what the radio is set to; 0 for its +W- level, which has no number
         public int Scan { get; private set; }            // 0 not scanning, 1 moving through its channels, 2 stopped on one that has a signal
+        public bool ScanDown { get; private set; }       // the scan goes downwards (dir=-1, from link version 18); false while it goes up, and when the radio does not say
+        public bool HasTemperature { get; private set; } // the radio said its temperature (t=, from link version 20)
+        public int Tenths { get; private set; }          // in tenths of a degree Celsius, as its own Temperature page shows it
         public string Text { get; private set; } = "";
 
         public bool Scanning { get { return Scan != 0; } }
@@ -409,6 +470,7 @@ namespace OpenGD77Companion.Core
             {
                 return null;
             }
+            int tenths;
             return new RadioMeter
             {
                 Receiving = RadioStatus.Field(f, "rx") == "1",
@@ -416,6 +478,9 @@ namespace OpenGD77Companion.Core
                 Dbm = (int)Math.Max(-200, Math.Min(50, RadioStatus.Number(f, "s"))),
                 PowerMilliwatts = (int)Math.Max(0, Math.Min(1000000, RadioStatus.Number(f, "pw"))),
                 Scan = ScanState(RadioStatus.Number(f, "scan")),
+                ScanDown = RadioStatus.Field(f, "dir") == "-1",
+                HasTemperature = int.TryParse(RadioStatus.Field(f, "t"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out tenths) && tenths >= -500 && tenths <= 1500,
+                Tenths = tenths,
                 Text = text,
             };
         }
@@ -495,8 +560,13 @@ namespace OpenGD77Companion.Core
     // goes round them.
     public static class RadioSettings
     {
-        // As the radio's screen names them, in the order a click goes round.
-        public static readonly string[] Modes = { "FM", "FMN", "DMR" };
+        // As the program names them, in the order a click goes round: FMW
+        // for an FM channel 25 kHz wide, FMN for one of 12.5, DMR. The
+        // radio's own screen says FM for the wide one, which says nothing of
+        // the width (the user, 16 December 2026: "FM by itself is ambiguous,
+        // we should either show FMN or FMW"); the link says FM for it too
+        // (LinkMode).
+        public static readonly string[] Modes = { "FMW", "FMN", "DMR" };
 
         // The MD-9600's power settings, in milliwatts. It has one more, +W-,
         // set by hand on the radio and without a number.
@@ -506,16 +576,29 @@ namespace OpenGD77Companion.Core
         public const int SquelchMin = 1;
         public const int SquelchMax = 21;
 
+        // FM, the link's word and the API's before 1.17, is taken for FMW.
         public static bool IsMode(string mode)
         {
-            return Array.IndexOf(Modes, mode) >= 0;
+            return Array.IndexOf(Modes, ModeWord(mode)) >= 0;
         }
 
-        // FM, FMN, DMR and round again. From a mode this program does not
-        // know, FM.
+        // The program's word for a mode: FMW for FM.
+        public static string ModeWord(string mode)
+        {
+            return (mode == "FM") ? "FMW" : mode;
+        }
+
+        // The mode as the link says it: FM for FMW.
+        public static string LinkMode(string mode)
+        {
+            return (ModeWord(mode) == "FMW") ? "FM" : mode;
+        }
+
+        // FMW, FMN, DMR and round again. From a mode this program does not
+        // know, FMW.
         public static string NextMode(string now)
         {
-            int at = Array.IndexOf(Modes, now);
+            int at = Array.IndexOf(Modes, ModeWord(now));
             return Modes[(at + 1) % Modes.Length];
         }
 
@@ -946,14 +1029,14 @@ namespace OpenGD77Companion.Core
             return power ?? "";
         }
 
-        // FM, FMN or DMR, as the radio's screen says.
+        // FMW, FMN or DMR.
         public string ModeText { get { return ModeName(IsFm ? "FM" : "DMR", Width); } }
 
-        // The radio's own name for a mode and a width: an FM channel 12.5 kHz
-        // wide is FMN on its screen, one of 25 kHz is FM.
+        // The program's name for the link's mode and width (RadioSettings.Modes):
+        // an FM channel 12.5 kHz wide is FMN, any other FMW.
         public static string ModeName(string mode, string width)
         {
-            return (mode == "FM" && width == "12.5") ? "FMN" : (mode ?? "");
+            return (mode == "FM") ? ((width == "12.5") ? "FMN" : "FMW") : (mode ?? "");
         }
 
         // "+0.600", "-5.000", or "" for simplex: what a repeater's offset is called on the radio.

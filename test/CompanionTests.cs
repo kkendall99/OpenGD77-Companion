@@ -181,6 +181,63 @@ namespace OpenGD77Companion.Tests
             RadioMeter stopped = RadioMeter.Parse("STAT rx=1 tx=0 s=-80 pw=25000 scan=2");
             Check(stopped.Scan == 2 && stopped.Scanning && stopped.ScanStopped && stopped.Receiving, "scan=2: stopped on a channel");
             Check(!RadioMeter.Parse("STAT rx=0 tx=0 s=-121 pw=25000 scan=0").Scanning, "scan=0: not scanning");
+            // Link version 18: which way the scan goes, and reverse repeater.
+            Check(RadioMeter.Parse("STAT rx=0 tx=0 s=-121 pw=25000 scan=1 dir=-1").ScanDown, "dir=-1: the scan goes downwards");
+            Check(!moving.ScanDown && !RadioMeter.Parse("STAT rx=0 tx=0 s=-121 pw=25000 scan=1 dir=1").ScanDown, "no dir, or another: upwards");
+            RadioStatus onInput = RadioStatus.Parse("INFO v=18 fw=1.9 call=KD7YCX ssid=7 freq=147180000 tx=147780000 rev=1 mode=FM zone=0 ch=4 name=Shaw Butte");
+            Check(onInput.Reversed && onInput.ListenHz == 147780000 && onInput.FrequencyHz == 147180000, "rev=1: it listens on the transmit frequency");
+            Check(onInput.KnowsInput && onInput.KnowsScanWay, "link 18 knows INPUT and the scan's way");
+            RadioStatus notOnInput = RadioStatus.Parse("INFO v=17 fw=1.9 call=KD7YCX ssid=7 freq=147180000 tx=147780000 mode=FM zone=0 ch=4 name=Shaw Butte");
+            Check(!notOnInput.Reversed && notOnInput.ListenHz == 147180000 && !notOnInput.KnowsInput && !notOnInput.KnowsScanWay, "no rev, link 17: its own frequency, no INPUT");
+            // Link version 19: the radio's own time-out timer and the PTT latch.
+            RadioStatus latched = RadioStatus.Parse("INFO v=19 fw=1.9 call=KD7YCX ssid=7 freq=147180000 mode=FM heard=0 good=0 lost=0 tot=180 zone=0 ch=4 au=0 latch=1 name=Shaw Butte");
+            Check(latched.KnowsTimeOut && latched.TimeOutSeconds == 180 && latched.PttLatch, "tot=180 latch=1, link 19: a three-minute time-out and the latch on");
+            RadioStatus unlatched = RadioStatus.Parse("INFO v=19 fw=1.9 call=KD7YCX ssid=7 freq=147180000 mode=FM heard=0 good=0 lost=0 tot=300 zone=0 ch=4 au=0 name=Shaw Butte");
+            Check(unlatched.TimeOutSeconds == 300 && !unlatched.PttLatch, "tot=300 and no latch: five minutes, the latch off");
+            Check(!onInput.KnowsTimeOut && onInput.TimeOutSeconds == 0 && !onInput.PttLatch, "link 18 has neither");
+            Check(Talker.EndText("time out") == "The time-out timer ended the transmission.", "what a time-out is called: " + Talker.EndText("time out"));
+            // Link version 20: the radio's temperature at the end of STAT.
+            RadioMeter warm = RadioMeter.Parse("STAT rx=0 tx=0 s=-121 pw=25000 scan=0 t=312");
+            Check(warm.HasTemperature && warm.Tenths == 312, "t=312: 31.2 degrees Celsius");
+            Check(RadioMeter.Parse("STAT rx=0 tx=0 s=-121 pw=25000 scan=1 dir=-1 t=-45").Tenths == -45, "below freezing, after dir=-1");
+            Check(!moving.HasTemperature && !RadioMeter.Parse("STAT rx=0 tx=0 s=-121 pw=25000 scan=0 t=junk").HasTemperature && !RadioMeter.Parse("STAT rx=0 tx=0 s=-121 pw=25000 scan=0 t=9999").HasTemperature, "no t, or nonsense: no temperature");
+            Check(!latched.KnowsTemperature && RadioStatus.Parse("INFO v=20 fw=1.9 call=KD7YCX ssid=7 freq=147180000 mode=FM zone=0 ch=4 name=Shaw Butte").KnowsTemperature, "link 20 says its temperature");
+            Equal("88\u00B0F", RadioHeat.Degrees(312, false), "31.2 C in Fahrenheit");
+            Equal("31\u00B0C", RadioHeat.Degrees(312, true), "and in Celsius");
+            Equal("23\u00B0F", RadioHeat.Degrees(-50, false), "below freezing");
+            Equal("122\u00B0F", RadioHeat.LimitText(false), "the limit in Fahrenheit");
+            var heat = new RadioHeat();
+            Check(!heat.Known && heat.Text(true) == "" && !heat.Forget(), "nothing said: nothing shown");
+            Check(heat.Note(312, 1000) && heat.Known && heat.Tenths == 312 && !heat.Hot, "the first reading stands as it is");
+            bool moved = false;
+            for (int i = 1; i <= 40; i++)
+            {
+                moved |= heat.Note(312 + ((i % 2 == 0) ? 3 : -3), 1000 + i * 250);   // one step of the converter up and down
+            }
+            Check(!moved && heat.Tenths == 312, "a reading that flickers a step either way moves nothing");
+            int at = 11000;
+            for (int i = 0; i < 80; i++, at += 250)
+            {
+                heat.Note(520, at);
+            }
+            Check(heat.Hot && heat.Tenths >= 510 && heat.Tenths <= 520, "52 degrees for twenty seconds: hot, " + heat.Tenths);
+            for (int i = 0; i < 80; i++, at += 250)
+            {
+                heat.Note(495, at);
+            }
+            Check(heat.Hot, "half a degree under the limit: still hot");
+            for (int i = 0; i < 80; i++, at += 250)
+            {
+                heat.Note(480, at);
+            }
+            Check(!heat.Hot && heat.Tenths >= 480 && heat.Tenths <= 485, "two degrees under: no longer hot, " + heat.Tenths);
+            for (int i = 0; i < 80; i++, at += 250)
+            {
+                heat.Note(499, at);
+            }
+            Check(!heat.Hot, "just under the limit, coming from below: not hot");
+            Check(heat.Note(520, at + 60000) && heat.Hot && heat.Tenths == 520, "after a long gap the next reading stands alone");
+            Check(heat.Forget() && !heat.Known && !heat.Hot, "forgotten");
             Check(RadioMeter.Parse("STAT rx=0 tx=0 s=-121 pw=25000 scan=junk").Scan == 0 && RadioMeter.Parse("STAT rx=0 tx=0 s=-121 pw=25000 scan=-1").Scan == 0, "nonsense for a scan state is no scan");
             Check(RadioMeter.Parse("STAT rx=0 tx=0 s=-121 pw=25000 scan=7").Scan == 1, "a state later firmware may have is a scan that moves: nothing is offered but stopping it");
             Check(RadioStatus.Parse("INFO v=4 fw=1.2 call=KD7YCX ssid=7 mode=FM bw=25 zone=0 ch=1 name=APRS").KnowsScan, "link version 4 scans for the PC");
@@ -354,15 +411,15 @@ namespace OpenGD77Companion.Tests
             // The width of an FM channel, from link version 4: FM is 25 kHz, FMN 12.5.
             RadioStatus wide = RadioStatus.Parse("INFO v=4 fw=1.2 call=KD7YCX ssid=7 path=WIDE1-1 freq=144390000 mode=FM bw=25 heard=0 good=0 lost=0 zone=0 ch=1 name=APRS");
             RadioStatus narrow = RadioStatus.Parse("INFO v=4 fw=1.2 call=KD7YCX ssid=7 path=WIDE1-1 freq=447575000 mode=FM bw=12.5 heard=0 good=0 lost=0 zone=0 ch=9 name=KC7GHT");
-            Check(wide.IsFm && wide.Width == "25" && wide.ModeText == "FM", "a 25 kHz channel is FM: " + wide.ModeText);
+            Check(wide.IsFm && wide.Width == "25" && wide.ModeText == "FMW", "a 25 kHz channel is FMW: " + wide.ModeText);
             Check(narrow.IsFm && narrow.Width == "12.5" && narrow.ModeText == "FMN", "a 12.5 kHz channel is FMN, as on the radio's own screen: " + narrow.ModeText);
             Equal("KC7GHT, 447.575 MHz", narrow.WhereText, "the rest of a narrow channel's line is read as before");
             Equal(0L, narrow.Heard, "heard, behind bw");
-            Equal("FM", s.ModeText, "firmware that does not say the width: FM, as before");
+            Equal("FMW", s.ModeText, "firmware that does not say the width: FMW");
             Equal("DMR", RadioStatus.Parse("INFO v=4 call=KD7YCX ssid=7 freq=447500000 mode=DMR zone=0 ch=4 name=BM Phoenix").ModeText, "a DMR channel has no width");
             Equal("DMR", RadioChannel.ModeName("DMR", "12.5"), "and would not be called narrow if it had");
-            Equal("FM", RadioChannel.ModeName("FM", ""), "no width: FM");
-            Equal("FM", RadioChannel.ModeName("FM", "20"), "a width this program does not know: FM");
+            Equal("FMW", RadioChannel.ModeName("FM", ""), "no width: FMW");
+            Equal("FMW", RadioChannel.ModeName("FM", "20"), "a width this program does not know: FMW");
 
             RadioZone z = RadioZone.Parse("ZONE n=4 name=Weather & Sat");
             Check(z != null && z.Number == 4 && z.Name == "Weather & Sat", "a zone line");
@@ -377,10 +434,10 @@ namespace OpenGD77Companion.Tests
             Check(!d.IsFm && d.RxOnly && d.OffsetText == "-5.000", "a DMR channel, receive only, offset " + d.OffsetText);
             Equal("", RadioChannel.Parse("CHANNEL zone=0 n=1 ch=1 rx=144390000 tx=144390000 mode=FM aprs=1 rxonly=0 name=APRS").OffsetText, "simplex has no offset");
             Check(RadioChannel.Parse("CHANNELS done zone=0 n=5") == null, "the end of the channels is not a channel");
-            Equal("FM", c.ModeText, "a channel line that does not say the width: FM");
+            Equal("FMW", c.ModeText, "a channel line that does not say the width: FMW");
             RadioChannel n = RadioChannel.Parse("CHANNEL zone=0 n=3 ch=3 rx=147180000 tx=147780000 mode=FM bw=12.5 aprs=0 rxonly=0 name=W7MOT Rptr");
             Check(n != null && n.IsFm && n.Width == "12.5" && n.ModeText == "FMN" && n.Name == "W7MOT Rptr" && !n.HasAprs, "a narrow channel in the list is FMN");
-            Equal("FM", RadioChannel.Parse("CHANNEL zone=0 n=1 ch=1 rx=144390000 tx=144390000 mode=FM bw=25 aprs=1 rxonly=0 name=APRS").ModeText, "a wide one FM");
+            Equal("FMW", RadioChannel.Parse("CHANNEL zone=0 n=1 ch=1 rx=144390000 tx=144390000 mode=FM bw=25 aprs=1 rxonly=0 name=APRS").ModeText, "a wide one FMW");
             Equal("DMR", d.ModeText, "a DMR one DMR");
         }
 
@@ -405,11 +462,12 @@ namespace OpenGD77Companion.Tests
             Check(!RadioStatus.Parse("INFO v=5 freq=144390000 mode=FM bw=25 zone=0 ch=1 sq=x name=APRS").HasSquelch, "nor one that is no number");
 
             // Round the modes.
-            Equal("FMN", RadioSettings.NextMode("FM"), "after FM, FMN");
+            Equal("FMN", RadioSettings.NextMode("FMW"), "after FMW, FMN");
+            Equal("FMN", RadioSettings.NextMode("FM"), "after FM, the link's word for FMW, FMN");
             Equal("DMR", RadioSettings.NextMode("FMN"), "after FMN, DMR");
-            Equal("FM", RadioSettings.NextMode("DMR"), "after DMR, FM again");
-            Equal("FM", RadioSettings.NextMode("C4FM"), "from a mode this program does not know, FM");
-            Equal("FM", RadioSettings.NextMode(""), "and from none");
+            Equal("FMW", RadioSettings.NextMode("DMR"), "after DMR, FMW again");
+            Equal("FMW", RadioSettings.NextMode("C4FM"), "from a mode this program does not know, FMW");
+            Equal("FMW", RadioSettings.NextMode(""), "and from none");
 
             // Round the radio's power settings.
             var round = new List<int>();
@@ -1067,6 +1125,7 @@ namespace OpenGD77Companion.Tests
                 r.Run(3000);
                 Equal(LinkPhase.Connected, r.Link.State, "firmware with version " + version + " of the link connects");
                 Check(!r.Link.Mode("DMR") && !r.Link.Power(5000) && !r.Link.Squelch(5) && !r.Link.Tune(146520000, "FM", 0), "version " + version + " is not asked to set its mode, power or squelch, or to tune");
+                Check(!r.Link.Track(437800000, 145990000, null), "nor to follow a satellite");
                 if (version == 3)
                 {
                     Check(!r.Link.Scan(Connection.ScanStart) && !r.Link.Scan(Connection.ScanStop), "version 3 is not asked to scan");
@@ -1126,7 +1185,7 @@ namespace OpenGD77Companion.Tests
                 if (local.Count == 5)
                 {
                     Check(local[2].Name == "W7MOT Rptr" && local[2].OffsetText == "+0.600" && local[2].Number == 3, "a repeater");
-                    Check(local[0].ModeText == "FM" && local[2].ModeText == "FMN" && local[3].ModeText == "DMR", "wide, narrow and DMR channels in the list: " + string.Join(" ", local.Select(c => c.ModeText)));
+                    Check(local[0].ModeText == "FMW" && local[2].ModeText == "FMN" && local[3].ModeText == "DMR", "wide, narrow and DMR channels in the list: " + string.Join(" ", local.Select(c => c.ModeText)));
                     Check(!local[3].IsFm && local[3].Name == "BM Phoenix", "a DMR channel");
                     Equal("Name of sixteen!", local[4].Name, "a name of sixteen characters");
                     Check(local[0].HasAprs && local[0].Number == 1, "the APRS channel");
@@ -1199,14 +1258,14 @@ namespace OpenGD77Companion.Tests
             Check(r.Link.Radio.KnowsScan && !now().Scanning, "the firmware says it scans for the PC, and that it is not scanning: " + r.Link.Radio.Text + " / " + now().Text);
 
             // FM or FMN: the width of the channel the radio is on.
-            Equal("FM", r.Link.Radio.ModeText, "the APRS channel is 25 kHz wide");
+            Equal("FMW", r.Link.Radio.ModeText, "the APRS channel is 25 kHz wide");
             r.Link.Select(0, 3);
             Check(r.RunUntil(() => r.Link.Radio.Channel == 3, 3000) && r.Link.Radio.ModeText == "FMN", "a 12.5 kHz channel is FMN: " + r.Link.Radio.Text);
             Check(details.Any(d => d.StartsWith("Radio: INFO", StringComparison.Ordinal) && d.Contains("bw=12.5")), "Details has the radio's own words for it");
             r.Sim.Set("wide=1");
-            Check(r.RunUntil(() => r.Link.Radio.ModeText == "FM", 3000), "the width changed at the radio, and nothing else: FM within three seconds");
+            Check(r.RunUntil(() => r.Link.Radio.ModeText == "FMW", 3000), "the width changed at the radio, and nothing else: FM within three seconds");
             r.Link.Select(0, 1);
-            Check(r.RunUntil(() => r.Link.Radio.Channel == 1 && r.Link.Radio.ModeText == "FM", 3000), "back on the APRS channel");
+            Check(r.RunUntil(() => r.Link.Radio.Channel == 1 && r.Link.Radio.ModeText == "FMW", 3000), "back on the APRS channel");
             r.Run(500);
             string home = "Connected: " + me + " on APRS, 144.390 MHz.";
             Equal(home, r.Link.StatusLine, "the status line before the scan");
@@ -1224,7 +1283,7 @@ namespace OpenGD77Companion.Tests
             var modes = new HashSet<string>();
             r.RunUntil(() => { seen.Add(r.Link.Radio.Channel); modes.Add(r.Link.Radio.ModeText); return false; }, 4000);
             Check(seen.Count >= 4, "the channels the scan goes through are reported as they go by: " + string.Join(",", seen.OrderBy(c => c)));
-            Check(modes.Contains("FM") && modes.Contains("FMN") && modes.Contains("DMR"), "wide, narrow and DMR ones: " + string.Join(",", modes.OrderBy(c => c)));
+            Check(modes.Contains("FMW") && modes.Contains("FMN") && modes.Contains("DMR"), "wide, narrow and DMR ones: " + string.Join(",", modes.OrderBy(c => c)));
             Equal(0, r.Statuses.Count, "the status line does not change while they go by");
             Check(!details.Skip(detailsBefore).Any(d => d.StartsWith("Radio: INFO", StringComparison.Ordinal)), "and they are not written into Details, four a second");
             Check(details.Skip(detailsBefore).Count(d => d == "The radio is scanning.") == 1, "Details says once that the radio is scanning");
@@ -1263,7 +1322,7 @@ namespace OpenGD77Companion.Tests
             Check(r.Link.Scan(Connection.ScanStop) && answered(4) && scans[3] == "stop ok", "Stop is obeyed: " + all());
             Check(r.RunUntil(() => !now().Scanning, 500), "the radio says it scans no more: " + now().Text);
             Equal("Connected: " + me + " on Simplex 52, 146.520 MHz.", r.Link.StatusLine, "and the status line says where it stayed");
-            Check(details.Contains("The radio's scan has ended: Simplex 52, 146.520 MHz FM."), "as does Details");
+            Check(details.Contains("The radio's scan has ended: Simplex 52, 146.520 MHz FMW."), "as does Details");
             r.Sim.Set("signal=0");
 
             // What the radio refuses, in its own words.
@@ -1355,8 +1414,8 @@ namespace OpenGD77Companion.Tests
             Check(r.Link.Mode(RadioSettings.NextMode(radio().ModeText)) && answered(2) && sets[1] == "MODE DMR ok", "FMN to DMR: " + all());
             Check(r.RunUntil(() => radio().ModeText == "DMR" && !radio().HasSquelch, 500), "INFO says DMR, and no squelch: " + radio().Text);
             Equal(Connection.OnDmrText, r.Link.StatusLine, "the status line says APRS needs an FM channel");
-            Check(r.Link.Mode(RadioSettings.NextMode(radio().ModeText)) && answered(3) && sets[2] == "MODE FM ok", "DMR to FM: " + all());
-            Check(r.RunUntil(() => radio().ModeText == "FM" && radio().Squelch == 10, 500), "INFO says FM, and the squelch again: " + radio().Text);
+            Check(r.Link.Mode(RadioSettings.NextMode(radio().ModeText)) && answered(3) && sets[2] == "MODE FMW ok", "DMR to FM: " + all());
+            Check(r.RunUntil(() => radio().ModeText == "FMW" && radio().Squelch == 10, 500), "INFO says FM, and the squelch again: " + radio().Text);
             Check(radio().Channel == 1 && radio().ChannelName == "APRS", "the radio is on the same channel all the while");
             Check(details.Contains("The radio did as asked: MODE DMR."), "Details has what was asked");
             Check(!r.Link.Mode("AM") && !r.Link.Mode("fm") && !r.Link.Mode(null), "what is not a mode is not sent");
@@ -1453,7 +1512,7 @@ namespace OpenGD77Companion.Tests
             r.Link.Squelch(5);
             Check(answered(8) && sets[7] == "SQUELCH 5 DMR", "the squelch on a DMR channel: " + all());
             r.Link.Mode("FM");
-            Check(answered(9) && sets[8] == "MODE FM ok" && r.RunUntil(() => radio().ModeText == "FM", 500), "and FM again");
+            Check(answered(9) && sets[8] == "MODE FMW ok" && r.RunUntil(() => radio().ModeText == "FMW", 500), "and FM again");
 
             // A packet of ours waiting for a busy channel goes first, in the
             // mode it was written for. What is asked after the mode keeps its
@@ -1467,7 +1526,7 @@ namespace OpenGD77Companion.Tests
             r.Link.Mode("DMR");
             r.Link.Power(10000);
             r.Run(2000);
-            Check(sets.Count == 0 && radio().ModeText == "FM" && r.Link.Meter.PowerMilliwatts == 25000, "the mode waits while a packet of ours waits, and the power behind it: " + all());
+            Check(sets.Count == 0 && radio().ModeText == "FMW" && r.Link.Meter.PowerMilliwatts == 25000, "the mode waits while a packet of ours waits, and the power behind it: " + all());
             r.Sim.Set("busy=0");
             Check(answered(2) && sets[0] == "MODE DMR ok" && sets[1] == "POWER 10000 ok", "then both are done, in the order they were asked: " + all());
             Check(r.Finished.Count == 1 && r.Finished[0].Value == "ok", "and the packet went first: " + (r.Finished.Count > 0 ? r.Finished[0].Value : "no answer"));
@@ -1523,7 +1582,7 @@ namespace OpenGD77Companion.Tests
             Check(r.RunUntil(() => r.Finished.Count == 1, 10000) && r.Finished[0].Value == "ok", "and the packet goes when the channel is free");
             sets.Clear();
             r.Link.Power(25000);
-            Check(answered(1) && r.RunUntil(() => radio().ModeText == "FM" && r.Link.Meter.PowerMilliwatts == 25000, 1000), "FM and 25 W again");
+            Check(answered(1) && r.RunUntil(() => radio().ModeText == "FMW" && r.Link.Meter.PowerMilliwatts == 25000, 1000), "FM and 25 W again");
 
             // The radio does not answer: asked again, and three times is as good as once.
             sets.Clear();
@@ -1546,7 +1605,7 @@ namespace OpenGD77Companion.Tests
             Check(r.RunUntil(() => r.Link.State == LinkPhase.Connected && r.Link.Meter != null, 5000), "connected again");
             r.Link.Power(25000);
             r.Link.Select(0, 1);
-            Check(r.RunUntil(() => r.Link.StatusLine == home && r.Link.Meter.PowerMilliwatts == 25000 && radio().ModeText == "FM", 5000), "and home on the APRS channel, FM, 25 W: " + r.Link.StatusLine);
+            Check(r.RunUntil(() => r.Link.StatusLine == home && r.Link.Meter.PowerMilliwatts == 25000 && radio().ModeText == "FMW", 5000), "and home on the APRS channel, FM, 25 W: " + r.Link.StatusLine);
         }
 
         private static void MessageConversation(SimRig r)

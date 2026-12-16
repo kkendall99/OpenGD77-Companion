@@ -1380,7 +1380,7 @@ namespace OpenGD77Companion.Tests
             }
             Check(pcm.Count >= 6400 && Math.Abs(Strength(pcm, 1600, 4000, 700.0) - 6000) < 600, "and the call's sound: " + ((pcm.Count >= 6400) ? Strength(pcm, 1600, 4000, 700.0).ToString("0") : "none"));
             r.Sim.Set("mode=FM");
-            Check(r.RunUntil(() => radio().ModeText == "FM", 3000), "back on FM");
+            Check(r.RunUntil(() => radio().ModeText == "FMW", 3000), "back on FM");
 
             // Everything else goes on beside the sound: a packet, the meter,
             // a change of squelch.

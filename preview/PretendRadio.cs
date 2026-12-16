@@ -15,6 +15,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
 using System.IO;
 using System.Text;
 using OpenGD77Companion.Core;
@@ -43,6 +44,9 @@ namespace OpenGD77Companion.Preview
     {
         public const string Call = "KD7YCX";
         public int Ssid = 7;
+        public bool DcOn;                                       // starts when its DC supply comes back (link 16)
+        public bool Latch;                                      // the PTT latch (link 19)
+        public int TimeOut = 300;                               // the radio's own time-out timer, in seconds (link 19)
 
         private readonly object gate = new object();
         private readonly Stopwatch watch = Stopwatch.StartNew();
@@ -71,6 +75,8 @@ namespace OpenGD77Companion.Preview
         public const int Floor = -119;                          // what its meter reads with nobody on the frequency
 
         public Pretend State = Pretend.Working;
+        private bool reversed;                                  // reverse repeater is on (INPUT, link version 18)
+        private bool scanDown;                                  // the scan goes downwards (SCAN down)
         public int LinkVersion = 8;                             // 6: firmware that does not take the PC's sound for PTT; 5: nor sends its sound that does not send its sound; 4: nor sets its channel for the PC; 3: nor scans for it; 2: from before the lights and the meter
         public bool Talking;                                    // somebody is on the frequency: a radio asked for its sound sends it
         private float[] heardSound;
@@ -85,10 +91,12 @@ namespace OpenGD77Companion.Preview
         private long soundSample;
         public string SignalOn;                                 // the name of a channel with somebody on it: a scan stops there
         public int PowerMilliwatts = 25000;
+        public int Temperature = 312;                           // tenths of a degree Celsius (link 20)
         public bool MenuOpen;                                   // SELECT is refused: "menu open"
         public int WatchChannel;                                // Channel Watch's channel (link 13), 0: none
         public bool WatchOn;
         public int WatchScan;                                   // its tone scans wanted: 1 output, 2 input
+        public int MyDmrId = 3186234;                           // the radio's own DMR ID, said in INFO on DMR (link 14)
         public readonly HashSet<string> Answering = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // stations that acknowledge a message
 
         public PretendRadio()
@@ -224,6 +232,10 @@ namespace OpenGD77Companion.Preview
                     else if (f.IsPacket)
                     {
                         Transmit(f.Data);
+                    }
+                    else if (f.IsDmrSend && LinkVersion >= 15)
+                    {
+                        TransmitDmr(f.Data);
                     }
                 }
             }
@@ -452,10 +464,14 @@ namespace OpenGD77Companion.Preview
                    ((LinkVersion >= 8 && !vfo) ? " num=" + (channelsOf[zone].IndexOf(c) + 1).ToString(CultureInfo.InvariantCulture) : "") +
                    ((LinkVersion >= 5 && mode != "DMR") ? " sq=" + squelch.ToString(CultureInfo.InvariantCulture) : "") +
                    ((LinkVersion >= 6) ? " au=" + (sound ? "1" : "0") : "") +
+                   ((LinkVersion >= 16 && DcOn) ? " dcon=1" : "") +
+                   ((LinkVersion >= 19) ? " tot=" + TimeOut.ToString(CultureInfo.InvariantCulture) + (Latch ? " latch=1" : "") : "") +
                    ((LinkVersion >= 11 && (vfo ? vfoTx : c.Tx) != (vfo ? vfoHz : c.Rx)) ? " tx=" + (vfo ? vfoTx : c.Tx).ToString(CultureInfo.InvariantCulture) : "") +
                    ((LinkVersion >= 11 && mode != "DMR" && (vfo ? vfoRxTone : c.RxTone) != "0") ? " rxtone=" + (vfo ? vfoRxTone : c.RxTone) : "") +
                    ((LinkVersion >= 11 && mode != "DMR" && (vfo ? vfoTxTone : c.TxTone) != "0") ? " txtone=" + (vfo ? vfoTxTone : c.TxTone) : "") +
+                   ((LinkVersion >= 18 && reversed) ? " rev=1" : "") +
                    ((LinkVersion >= 11 && vfo && toneScan) ? " tscan=1" : "") +
+                   ((LinkVersion >= 14 && mode == "DMR") ? " cc=1 myid=" + MyDmrId.ToString(CultureInfo.InvariantCulture) : "") +
                    ((LinkVersion >= 13 && WatchChannel != 0) ? " watch=" + WatchChannel.ToString(CultureInfo.InvariantCulture) + " watchon=" + (WatchOn ? "1" : "0") + ((WatchScan != 0) ? " watchscan=" + WatchScan.ToString(CultureInfo.InvariantCulture) : "") : "") +
                    " lat=33.448400 lon=-112.074000 name=" + (vfo ? "VFO A" : c.Name);
         }
@@ -699,6 +715,37 @@ namespace OpenGD77Companion.Preview
                     SayLights(100);
                 }
             }
+            else if (text.StartsWith("TRACK ", StringComparison.Ordinal) && LinkVersion >= 17)
+            {
+                // The VFO moved for a satellite's Doppler shift, and nothing else:
+                // obeyed with a menu open; INFO only when something changed.
+                long rx = Field(text, "rx"), tx = Field(text, "tx");
+                string tone = null;
+                foreach (string part in text.Split(' '))
+                {
+                    if (part.StartsWith("txtone=", StringComparison.Ordinal))
+                    {
+                        tone = part.Substring(7);
+                    }
+                }
+                string why = (rx <= 0 || tx <= 0) ? "bad request" : (vfoHz <= 0) ? "not VFO" : (ModeNow == "DMR") ? "not FM" : (scan != 0) ? "scanning" : null;
+                if (why == null)
+                {
+                    bool changed = rx != vfoHz || tx != vfoTx || (tone != null && tone != vfoTxTone);
+                    vfoHz = rx;
+                    vfoTx = tx;
+                    vfoTxTone = tone ?? vfoTxTone;
+                    Say("TRACK ok", 60);
+                    if (changed)
+                    {
+                        Say(Info(), 70);
+                    }
+                }
+                else
+                {
+                    Say("TRACK no " + why, 60);
+                }
+            }
             else if (text.StartsWith("SSID ", StringComparison.Ordinal) && LinkVersion >= 9)
             {
                 int n = Field(text, "ssid");
@@ -710,6 +757,46 @@ namespace OpenGD77Companion.Preview
                 {
                     Ssid = n;
                     Say("SSID ok", 100);
+                    Say(Info(), 110);
+                }
+            }
+            else if (text.StartsWith("LATCH ", StringComparison.Ordinal) && LinkVersion >= 19)
+            {
+                if (text != "LATCH on" && text != "LATCH off")
+                {
+                    Say("LATCH no bad request", 100);
+                }
+                else
+                {
+                    Latch = text == "LATCH on";
+                    Say("LATCH ok", 100);
+                    Say(Info(), 110);
+                }
+            }
+            else if (text.StartsWith("TOT s=", StringComparison.Ordinal) && LinkVersion >= 19)
+            {
+                int seconds;
+                if (!int.TryParse(text.Substring(6), NumberStyles.None, CultureInfo.InvariantCulture, out seconds) || Array.IndexOf(Connection.TimeOutChoices, seconds) < 0)
+                {
+                    Say("TOT no bad request", 100);
+                }
+                else
+                {
+                    TimeOut = seconds;
+                    Say("TOT ok", 100);
+                    Say(Info(), 110);
+                }
+            }
+            else if (text.StartsWith("DCON ", StringComparison.Ordinal) && LinkVersion >= 16)
+            {
+                if (text != "DCON on" && text != "DCON off")
+                {
+                    Say("DCON no bad request", 100);
+                }
+                else
+                {
+                    DcOn = text == "DCON on";
+                    Say("DCON ok", 100);
                     Say(Info(), 110);
                 }
             }
@@ -802,6 +889,24 @@ namespace OpenGD77Companion.Preview
                     Say("SWEEP ok", 60);
                 }
             }
+            else if (text.StartsWith("INPUT ", StringComparison.Ordinal) && LinkVersion >= 18)
+            {
+                // Reverse repeater: the radio on the channel's input.
+                PretendChannel c = Current;
+                bool on = text == "INPUT on";
+                if (on && vfoHz == 0 && c.Tx == c.Rx)
+                {
+                    Say("INPUT no simplex", 100);
+                }
+                else
+                {
+                    scan = 0;
+                    reversed = on;
+                    Say("INPUT ok", 100);
+                    Say(Info(), 110);
+                    SayLights(120);
+                }
+            }
             else if (text.StartsWith("SCAN ", StringComparison.Ordinal) && LinkVersion >= 4)
             {
                 string what = text.Substring(5);
@@ -858,6 +963,20 @@ namespace OpenGD77Companion.Preview
                 {
                     Say("SCAN no not scanning", 100);
                 }
+                else if ((what == "up" || what == "down") && LinkVersion >= 18)
+                {
+                    // The way the scan goes; stopped on a channel, it goes on.
+                    scanDown = what == "down";
+                    if (scan == 2)
+                    {
+                        scan = 1;
+                        squelchOpen = false;
+                        signal = Floor;
+                        scanStepAt = watch.ElapsedMilliseconds + 60;
+                    }
+                    Say("SCAN ok", 50);
+                    SayLights(55);
+                }
                 else if (scan != 2)
                 {
                     Say("SCAN no not stopped", 100);
@@ -895,6 +1014,103 @@ namespace OpenGD77Companion.Preview
             {
                 Ax25Frame ack = Frame(m.Addressee, "APRS", "WIDE1-1*,WIDE2-1", Aprs.BuildAck(frame.Source.ToString(), m.Id));
                 later.Add(new KeyValuePair<long, byte[]>(watch.ElapsedMilliseconds + 2600, Kiss.Encode(Kiss.CommandData, ack.Encode())));
+            }
+        }
+
+        // DMR data to send (link 15), in parts: when the last has come, the
+        // bursts "go out", 60ms each, and DMRTX ok. A text to a station in
+        // DmrAnswering that asks Motorola's receipt is answered two seconds on.
+        public readonly HashSet<int> DmrAnswering = new HashSet<int>();
+        private readonly List<byte> dmrJob = new List<byte>();
+        private int dmrNumber;
+        private int dmrSlot;
+
+        private void TransmitDmr(byte[] data)
+        {
+            if (data.Length < 2)
+            {
+                return;
+            }
+            if ((data[1] & 0x7F) == 0)
+            {
+                dmrJob.Clear();
+                dmrJob.AddRange(data.Skip(3));
+            }
+            else
+            {
+                dmrJob.AddRange(data.Skip(2));
+            }
+            if ((data[1] & 0x80) == 0)
+            {
+                return;
+            }
+            var bursts = new List<DmrOutBurst>();
+            byte[] body = dmrJob.ToArray();
+            for (int at = 0; at + 2 <= body.Length;)
+            {
+                int reg = body[at], len = body[at + 1];
+                int kind = (reg == 0x30) ? DmrKind.Control : (reg == 0x60) ? DmrKind.Header : (reg == 0x70) ? DmrKind.HalfRate : (reg == 0x80) ? DmrKind.ThreeQuarter : DmrKind.Terminator;
+                var bytes = new byte[DmrKind.Length(kind)];
+                Array.Copy(body, at + 2, bytes, 0, Math.Min(len, bytes.Length));
+                if (len == 10)
+                {
+                    DmrData.SetHeaderChecksum(bytes, (kind == DmrKind.Control) ? DmrData.MaskControl : DmrData.MaskDataHeader);
+                }
+                bursts.Add(new DmrOutBurst { Kind = kind, Bytes = bytes });
+                at += 2 + len;
+            }
+            int ms = 300 + 60 * bursts.Count;
+            keyed = true;
+            SayLights(250);
+            keyed = false;
+            SayLights(ms);
+            Say("DMRTX ok id=" + data[0].ToString(CultureInfo.InvariantCulture) + " n=" + bursts.Count.ToString(CultureInfo.InvariantCulture) + " spi=0", ms + 50);
+
+            // The text, as the other radio puts it together.
+            var a = new DmrAssembler();
+            DmrPacket got = null;
+            a.Finished += p => got = p;
+            int n = 0;
+            foreach (DmrOutBurst b in bursts)
+            {
+                a.Take(new DmrBurst { Number = n & 0xFF, Kind = b.Kind, SlotCount = (n * 2) & 0xFF, Bytes = b.Bytes }, n * 60);
+                n++;
+            }
+            a.Tick(n * 60 + 5000);
+            DmrTextRead r = (got != null) ? DmrText.Read(got) : null;
+            if (r != null && r.Text != null && r.MotorolaReceiptWanted && DmrAnswering.Contains(r.To))
+            {
+                byte[] receipt = DmrText.WriteMotorolaReceipt(r.To, r.From, r.MotorolaSequence, 7);
+                List<DmrOutBurst> back = DmrData.Bursts(new DmrDataHeader { Format = DmrFormat.Unconfirmed, Sap = 4, To = r.From, From = r.To }, receipt, DmrKind.HalfRate, 2);
+                HearDmr(back, ms + 2000);
+            }
+        }
+
+        // A DMR text from another station (link 15): Motorola's form, half rate.
+        public void HearDmrText(int from, int to, bool group, string text)
+        {
+            lock (gate)
+            {
+                byte[] payload = DmrText.Write(DmrTextForm.Motorola, from, to, group, text, 20 + dmrNumber % 10, !group);
+                List<DmrOutBurst> bursts = DmrData.Bursts(new DmrDataHeader { Format = DmrFormat.Unconfirmed, Sap = 4, Group = group, To = to, From = from }, payload, DmrKind.HalfRate, 4);
+                HearDmr(bursts, 0);
+            }
+        }
+
+        private void HearDmr(List<DmrOutBurst> bursts, int afterMs)
+        {
+            if (!open || LinkVersion < 15)
+            {
+                return;
+            }
+            long at = watch.ElapsedMilliseconds + afterMs;
+            foreach (DmrOutBurst b in bursts)
+            {
+                var f = new List<byte> { (byte)(dmrNumber++ & 0xFF), (byte)((b.Kind << 4) | 0x05), (byte)(dmrSlot & 0xFF) };
+                dmrSlot += 2;
+                f.AddRange(b.Bytes);
+                later.Add(new KeyValuePair<long, byte[]>(at, Kiss.Encode(Kiss.CommandDmrHeard, f.ToArray())));
+                at += 60;
             }
         }
 
@@ -961,7 +1177,9 @@ namespace OpenGD77Companion.Preview
             }
             Say("STAT rx=" + (squelchOpen && !keyed ? "1" : "0") + " tx=" + (keyed ? "1" : "0") +
                 " s=" + signal.ToString(CultureInfo.InvariantCulture) + " pw=" + PowerMilliwatts.ToString(CultureInfo.InvariantCulture) +
-                (LinkVersion >= 4 ? " scan=" + scan.ToString(CultureInfo.InvariantCulture) : ""), afterMs);
+                (LinkVersion >= 4 ? " scan=" + scan.ToString(CultureInfo.InvariantCulture) : "") +
+                ((LinkVersion >= 18 && scan != 0 && scanDown) ? " dir=-1" : "") +
+                ((LinkVersion >= 20) ? " t=" + Temperature.ToString(CultureInfo.InvariantCulture) : ""), afterMs);
         }
 
         // A signal on the frequency that stays until told otherwise: for the
@@ -1007,6 +1225,39 @@ namespace OpenGD77Companion.Preview
                     OnChannel();
                     Say(Info());
                     SayLights(0);
+                }
+            }
+        }
+
+        // A station talks on DMR (link 14): the radio says who, and its green
+        // light and meter as for any signal. to: the talk group, or the ID a
+        // private call is for. name: the radio's name for them, "" for none.
+        public void Talker(int id, int to, bool privateCall, int slotNow, string name, int dbm)
+        {
+            lock (gate)
+            {
+                signal = dbm;
+                squelchOpen = true;
+                if (open)
+                {
+                    Say("CALL id=" + id.ToString(CultureInfo.InvariantCulture) + (privateCall ? " pc=" : " tg=") + to.ToString(CultureInfo.InvariantCulture) +
+                        " ts=" + slotNow.ToString(CultureInfo.InvariantCulture) + ((name.Length > 0) ? " name=" + name : ""));
+                    SayLights(0);
+                }
+            }
+        }
+
+        // They stop: CALL end, a second after their voice as the radio says it.
+        public void TalkerGone()
+        {
+            lock (gate)
+            {
+                signal = Floor;
+                squelchOpen = false;
+                if (open)
+                {
+                    SayLights(0);
+                    Say("CALL end", 1200);
                 }
             }
         }

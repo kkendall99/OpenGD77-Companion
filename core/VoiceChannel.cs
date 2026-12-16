@@ -143,7 +143,7 @@ namespace OpenGD77Companion.Core
 
         public long ShiftHz { get { return TxHz - RxHz; } }
 
-        public string Mode { get { return Dmr ? "DMR" : Narrow ? "FMN" : "FM"; } }
+        public string Mode { get { return Dmr ? "DMR" : Narrow ? "FMN" : "FMW"; } }
 
         // For TUNE: "0" for none, "1072", "D023".
         public string TxTone
@@ -232,7 +232,7 @@ namespace OpenGD77Companion.Core
             }
         }
 
-        // "145.310 MHz FM, -600 kHz, tone 107.2 Hz", "447.500 MHz DMR, -5 MHz, CC1, TS1"
+        // "145.310 MHz FMW, -600 kHz, tone 107.2 Hz", "447.500 MHz DMR, -5 MHz, CC1, TS1"
         public string Text
         {
             get { return FrequencyText + " MHz " + Mode + ", " + SettingsText; }

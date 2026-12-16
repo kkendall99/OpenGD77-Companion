@@ -15,7 +15,7 @@ namespace OpenGD77Companion
     {
         None,
         // The pages.
-        Tower, Chat, Stack, Radio, Sliders, Pulse, Speaker, Map, Picture, Bars,
+        Tower, Chat, Stack, Radio, Sliders, Pulse, Speaker, Map, Picture, Bars, Satellite,
         // Things to press.
         Search, Download, Plus, Minus, Send, Refresh, Check, Warning, Folder, Copy, ChevronDown, ChevronUp, Close, Trash, Play, Pause, Loop, Pencil, Filter, Back,
         // What a station is.
@@ -211,6 +211,17 @@ namespace OpenGD77Companion
                     Lines(g, pen, 10, 16.2f, 10, 5);
                     Lines(g, pen, 14, 16.2f, 14, 10.5f);
                     Lines(g, pen, 18, 16.2f, 18, 8);
+                    break;
+
+                case Glyph.Satellite:
+                    // A body with a solar panel either side, and its signal.
+                    Closed(g, pen, 12, 8.6f, 15.4f, 12, 12, 15.4f, 8.6f, 12);
+                    Closed(g, pen, 3.2f, 7.4f, 7.4f, 3.2f, 10.4f, 6.2f, 6.2f, 10.4f);
+                    Closed(g, pen, 13.6f, 17.8f, 17.8f, 13.6f, 20.8f, 16.6f, 16.6f, 20.8f);
+                    Lines(g, pen, 8.3f, 8.3f, 10.3f, 10.3f);
+                    Lines(g, pen, 13.7f, 13.7f, 15.7f, 15.7f);
+                    Arc(g, pen, 9.5f, 14.5f, 4.2f, 100, 70);
+                    Arc(g, pen, 9.5f, 14.5f, 7.6f, 100, 70);
                     break;
 
                 case Glyph.Speaker:

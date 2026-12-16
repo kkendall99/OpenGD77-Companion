@@ -697,6 +697,12 @@ namespace OpenGD77Companion
             {
                 return "The radio is not connected.";
             }
+            // The radio's own time-out timer would cut a longer picture off part way.
+            if (s.Radio.KnowsTimeOut && s.Radio.TimeOutSeconds > 0 && mode.Seconds + 2 > s.Radio.TimeOutSeconds)
+            {
+                return mode.Name + " takes " + ((int)Math.Ceiling(mode.Seconds)).ToString(CultureInfo.InvariantCulture) + " seconds, and the radio's time-out timer ends a transmission after " +
+                       TimeOutWord(s.Radio.TimeOutSeconds) + ". Pick a shorter mode, or a longer time-out on the Settings page.";
+            }
             Bitmap prepared;
             try
             {

@@ -3,7 +3,12 @@
 //
 // Talking on the radio from this PC: the PTT key at the far right of the
 // radio's panel in the band, held to talk, and the Settings card that says
-// where the sound comes from. The microphone is chosen by name ("The one
+// where the sound comes from. With the radio's PTT latch on (the Transmitting
+// group, MainForm.Transmit.cs) the key is pressed once to talk and once more
+// to stop, as the radio's own PTT then is: letting go of it, or the window
+// going behind another, ends nothing, and the transmission lasts until the
+// next press, the end of the sound file, a key on the radio, or the radio's
+// time-out timer. The microphone is chosen by name ("The one
 // Windows uses" unless another is picked), and a sound file, MP3 or WAV,
 // takes its place when one is chosen: PTT then plays the file from its start
 // and the radio stops at its end, or when PTT is let go. The level is the
@@ -70,6 +75,7 @@ namespace OpenGD77Companion
         private int talkPressesAsked;       // presses of PTT sent to the link
         private string talkProblemSaid;     // the problem last said, for the press it belongs to
         private bool talkPressedHere;       // PTT is down and its press went to the link
+        private bool talkLatched;           // that press latched: it lasts until the next press, or until the transmission ends by itself
 
         // The header's PTT key, and the window letting go when it goes behind
         // another.
@@ -85,7 +91,7 @@ namespace OpenGD77Companion
 
         private SettingGroup BuildTalkGroup()
         {
-            SettingGroup group = SettingsGroup("Talking on the radio from this PC");
+            SettingGroup group = SettingsGroup("Microphone");
 
             talkMicChoice = new ChoiceButton { AccessibleName = "Microphone for PTT", Compact = true };
             FillMicChoices();
@@ -192,7 +198,8 @@ namespace OpenGD77Companion
                 Middle(talkLevelSlider, x, y);
                 talkLevelText.SetBounds(talkLevelSlider.Right + S(10), y, talkLevelText.Width, SettingWords);
             }));
-            group.Lines.Add(NoteLine("Hold PTT, at the far right of the radio's panel, to talk, or to play the sound file. FM channels only; " +
+            group.Lines.Add(NoteLine("Hold PTT, at the far right of the radio's panel, to talk, or to play the sound file; with the PTT latched " +
+                                     "(Transmitting, below), press it once and once more to stop. FM channels only; " +
                                      "a key pressed on the radio ends it. It needs firmware " + Connection.FirmwareForPtt + ". " +
                                      "Test shows how loud the microphone is, and puts nothing on the air."));
 
@@ -542,6 +549,14 @@ namespace OpenGD77Companion
 
         private void OnPttPressed()
         {
+            if (talkLatched)
+            {
+                // The second press of a latched PTT: it stops.
+                talkLatched = false;
+                talkPressedHere = false;
+                worker?.TalkRelease();
+                return;
+            }
             StopMicTest();   // the microphone goes on the air now
             talkPressedHere = false;
             LinkSnapshot s = (worker != null) ? worker.Snapshot() : null;
@@ -573,12 +588,13 @@ namespace OpenGD77Companion
             talkPressesAsked++;
             talkProblemSaid = null;
             talkPressedHere = true;
+            talkLatched = PttLatches();
             worker.TalkPress(settings.TalkMicrophone, file);
         }
 
         private void OnPttReleased()
         {
-            if (!talkPressedHere)
+            if (!talkPressedHere || talkLatched)
             {
                 return;
             }
@@ -591,11 +607,19 @@ namespace OpenGD77Companion
         private void ShowTalk(LinkSnapshot s, bool connected)
         {
             ShowMicTest();
+            // A latched press is over when its transmission is: let go by the
+            // radio (its time-out timer, a key on it), at the sound file's
+            // end, or never taken.
+            if (talkLatched && (s == null || (s.TalkPresses >= talkPressesAsked && !s.TalkHeld)))
+            {
+                talkLatched = false;
+                talkPressedHere = false;
+            }
             bool can = connected && s.Radio.KnowsPtt;
             string from = !string.IsNullOrEmpty(settings.TalkFile) ? "the sound file " + Path.GetFileName(settings.TalkFile)
                         : string.IsNullOrEmpty(settings.TalkMicrophone) ? "the microphone Windows uses"
                         : "the microphone " + settings.TalkMicrophone;
-            header.SetTalk(can, connected && s.TalkOnAir, from);
+            header.SetTalk(can, connected && s.TalkOnAir, from, connected && (talkLatched || (!talkPressedHere && PttLatches())));
             if (s != null && s.TalkPresses == talkPressesAsked && s.TalkProblem != null && s.TalkProblem != talkProblemSaid)
             {
                 talkProblemSaid = s.TalkProblem;

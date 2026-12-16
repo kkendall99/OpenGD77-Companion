@@ -27,6 +27,7 @@ namespace OpenGD77Companion.Tests
         public readonly List<byte> ToRadio = new List<byte>();    // everything the PC has written to the radio
         public readonly List<string> Errors = new List<string>();
         public readonly List<string> Played = new List<string>();  // each time the radio stopped playing the PC's sound into its transmitter: "samples=n cycles=c peak=p"
+        public readonly List<byte[]> DmrOnAir = new List<byte[]>(); // each DMR data transmission the radio made: its bursts as the 0B frame gives them (register 0x50 value, length, bytes)
 
         public RadioSim(string binary)
         {
@@ -96,6 +97,19 @@ namespace OpenGD77Companion.Tests
             Command(dmr ? 'D' : 'N', Encoding.ASCII.GetBytes(text));
         }
 
+        // DMR data bursts on the air, heard by the radio one every 60ms: each
+        // the kind as the chip names it, the flags of the 0A frame's byte 1,
+        // and its 12, 18 or 24 bytes.
+        public void Bursts(IEnumerable<byte[]> bursts)
+        {
+            var all = new List<byte>();
+            foreach (byte[] b in bursts)
+            {
+                all.AddRange(b);
+            }
+            Command('B', all.ToArray());
+        }
+
         private void Command(char type, byte[] data)
         {
             byte[] head = { (byte)type, (byte)(data.Length & 0xFF), (byte)(data.Length >> 8) };
@@ -122,6 +136,9 @@ namespace OpenGD77Companion.Tests
                         break;
                     case 'P':
                         Played.Add(Encoding.ASCII.GetString(body));
+                        break;
+                    case 'M':
+                        DmrOnAir.Add(body);
                         break;
                     case 'K':
                         Clock = BitConverter.ToUInt32(body, 0);

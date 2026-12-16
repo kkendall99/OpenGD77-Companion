@@ -35,6 +35,7 @@ namespace OpenGD77Companion
         public string Tip;       // a Button column's tip: what its key does
         public bool Tick;        // its cells are tick boxes (Cell.Ticked), its heading a box that ticks them all (DataList.HeadingTick); a click on either raises CellClicked or HeadingClicked
         public string HeadTip;   // the tip over its heading
+        public bool PlainHead;   // a Tick column whose heading is its title, not a box that ticks them all
     }
 
     internal struct Cell
@@ -505,7 +506,7 @@ namespace OpenGD77Companion
         // says how it stands (HeadingTick); otherwise it is the column's title.
         private bool HeadingBox(int column)
         {
-            return columns[column].Tick && HeadingTick != null;
+            return columns[column].Tick && HeadingTick != null && !columns[column].PlainHead;
         }
 
         protected override void OnMouseUp(MouseEventArgs e)

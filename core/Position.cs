@@ -72,14 +72,17 @@ namespace OpenGD77Companion.Core
 
         // One line for a person: "30 °F, wind S 5 mph gusting 12, humidity 76%,
         // 1021.5 mb". Rain and sunlight are mentioned only when there is some, so
-        // that a dry night stays short. "" when nothing is known.
-        public string Summary(bool metric)
+        // that a dry night stays short. "" when nothing is known. celsius: the
+        // temperature's own unit, set apart from the rest; left out, it follows
+        // metric.
+        public string Summary(bool metric, bool? celsius = null)
         {
             var parts = new List<string>();
             if (TempF.HasValue)
             {
-                double t = metric ? (TempF.Value - 32.0) * 5.0 / 9.0 : TempF.Value;
-                parts.Add(Whole(t) + (metric ? " °C" : " °F"));
+                bool c = celsius ?? metric;
+                double t = c ? (TempF.Value - 32.0) * 5.0 / 9.0 : TempF.Value;
+                parts.Add(Whole(t) + (c ? " °C" : " °F"));
             }
 
             bool gusty = GustMph.HasValue && GustMph.Value >= 0.5;

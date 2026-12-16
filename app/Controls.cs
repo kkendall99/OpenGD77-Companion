@@ -1218,6 +1218,13 @@ namespace OpenGD77Companion
             get { return selected; }
         }
 
+        public int Count { get { return choices.Length; } }
+
+        public string TextAt(int index)
+        {
+            return (index >= 0 && index < choices.Length) ? choices[index] : "";
+        }
+
         // A line in the menu under this choice; -1 for none.
         public int RuleAfter { get; set; } = -1;
 

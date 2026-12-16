@@ -62,8 +62,7 @@ namespace OpenGD77Companion
         private readonly InputBox channelName, rxBox, offsetBox;
         private readonly ChoiceButton inZone;
         private readonly Segmented offset;
-        private readonly TextLabel txToneLegend, rxToneLegend, toneNote, widthLegend;
-        private readonly Segmented channelWidth;
+        private readonly TextLabel txToneLegend, rxToneLegend, toneNote;
         private readonly InputBox txTone, rxTone;
         private readonly FlatButton scanKey;  // the radio finds the tone (editing an FM channel the radio is on); null otherwise
         private readonly ToneScanner scanner;
@@ -212,7 +211,10 @@ namespace OpenGD77Companion
             // A channel: its mode first.
             modeLegend = Words.Legend("Mode");
             mode = new Segmented { AccessibleName = "Mode" };
-            mode.SetChoices(new[] { "FM", "DMR" }, (radioMode == "DMR") ? 1 : 0);
+            // FMW, FMN, DMR, as the radio's display names them: the width is
+            // in the mode's name, not a choice of its own (the user, 16
+            // December 2026: "FM by itself is ambigious").
+            mode.SetChoices(RadioSettings.Modes, Math.Max(0, Array.IndexOf(RadioSettings.Modes, RadioSettings.ModeWord(radioMode))));
             modeNote = Words.Line("", Theme.Small, Theme.TextSoft);
 
             nameLegend = Words.Legend("Channel name");
@@ -277,9 +279,6 @@ namespace OpenGD77Companion
                     inputTick.FitWidth();
                 }
             }
-            widthLegend = Words.Legend("Channel width");
-            channelWidth = new Segmented { AccessibleName = "Channel width" };
-            channelWidth.SetChoices(new[] { "Wide (25 kHz)", "Narrow (12.5 kHz)" }, (radioMode == "FMN") ? 1 : 0);
 
             // DMR: colour code, time slot, talk group, TG list.
             ccLegend = Words.Legend("Colour code");
@@ -370,7 +369,7 @@ namespace OpenGD77Companion
                 modeLegend, mode, modeNote,
                 nameLegend, nameCount, channelName, inZoneLegend, inZone,
                 rxLegend, rxBox, offsetLegend, offset, offsetBox, freqNote, powerLegend, power, powerNote,
-                txToneLegend, txTone, rxToneLegend, rxTone, toneNote, widthLegend, channelWidth,
+                txToneLegend, txTone, rxToneLegend, rxTone, toneNote,
                 ccLegend, colourCode, slotLegend, slot, tgLegend, talkGroup, listLegend, tgList, dmrNote,
                 tgRows, tgName, addTg, copyList, shareNote, share,
                 notice,
@@ -395,7 +394,7 @@ namespace OpenGD77Companion
             Controls.Add(saveKey);
 
             int tab = 0;
-            foreach (Control c in new Control[] { watchChoice, activeTick, kind, mode, zoneName, channelName, inZone, rxBox, offset, offsetBox, power, txTone, rxTone, scanKey, inTick, outTick, channelWidth, colourCode, slot, copyList, talkGroup, tgName, addTg, share, tgList, saveKey, cancel })
+            foreach (Control c in new Control[] { watchChoice, activeTick, kind, mode, zoneName, channelName, inZone, rxBox, offset, offsetBox, power, txTone, rxTone, scanKey, inTick, outTick, colourCode, slot, copyList, talkGroup, tgName, addTg, share, tgList, saveKey, cancel })
             {
                 if (c != null)
                 {
@@ -405,7 +404,6 @@ namespace OpenGD77Companion
 
             kind.SelectedIndexChanged += (s, e) => Changed();
             mode.SelectedIndexChanged += (s, e) => Changed();
-            channelWidth.SelectedIndexChanged += (s, e) => Changed();
             power.SelectedIndexChanged += (s, e) => Changed();
             offset.SelectedIndexChanged += (s, e) =>
             {
@@ -509,8 +507,7 @@ namespace OpenGD77Companion
             kind.SelectedIndex = KindChannel;
             channelName.Text = c.Name;
             bool dmr = !c.IsFm;
-            mode.SelectedIndex = dmr ? 1 : 0;
-            channelWidth.SelectedIndex = (c.ModeText == "FMN") ? 1 : 0;
+            mode.SelectedIndex = Math.Max(0, Array.IndexOf(RadioSettings.Modes, c.ModeText));
             rxBox.Text = RadioSettings.FrequencyText(c.RxHz);
             long tx = (c.TxHz > 0) ? c.TxHz : c.RxHz;
             offset.SelectedIndex = (tx == c.RxHz) ? OffsetSimplex : (tx > c.RxHz) ? OffsetUp : OffsetDown;
@@ -675,8 +672,8 @@ namespace OpenGD77Companion
 
         private bool IsZone { get { return kind.SelectedIndex != KindChannel; } }
 
-        // As the radio's link says it: FM, FMN (FM, narrow) or DMR.
-        private string Mode { get { return (mode.SelectedIndex == 1) ? "DMR" : (channelWidth.SelectedIndex == 1) ? "FMN" : "FM"; } }
+        // FMW, FMN or DMR (RadioSettings.Modes).
+        private string Mode { get { return RadioSettings.Modes[Math.Max(0, mode.SelectedIndex)]; } }
 
         // The radio's TG lists, or null when it could not send them.
         public void SetTgLists(List<RadioTgList> found)
@@ -1029,7 +1026,7 @@ namespace OpenGD77Companion
 
         // Scan: the window closes and the radio scans, which can take a long
         // time; the Channel page tells how it goes and what it found, and
-        // the display's STOP ends it. What was typed is saved first, if
+        // the display's lit SCAN key ends it. What was typed is saved first, if
         // anything was changed: the tone found is written into the channel
         // as the radio holds it.
         // (Channel Watch's window has no Scan key: its ticks ask the radio to
@@ -1128,7 +1125,9 @@ namespace OpenGD77Companion
             int zoneLength = NewChannel.CleanName(zoneName.Text).Length;
             zoneNameCount.Text = zoneLength.ToString(CultureInfo.InvariantCulture) + " / 16";
             nameCount.Text = NewChannel.CleanName(channelName.Text).Length.ToString(CultureInfo.InvariantCulture) + " / 16";
-            modeNote.Text = (Mode == "DMR") ? "Digital: a DMR repeater or hotspot." : "Analogue: repeaters, simplex, GMRS.";
+            modeNote.Text = (Mode == "DMR") ? "Digital: a DMR repeater or hotspot."
+                          : (Mode == "FMN") ? "Analogue, 12.5 kHz wide."
+                          : "Analogue, 25 kHz wide.";
             if (watch != null)
             {
                 watchNote.Text = activeTick.Checked ? "Jumps to it on a signal." : "Off. The channel is kept.";
@@ -1515,7 +1514,7 @@ namespace OpenGD77Companion
             {
                 c.Visible = !zone && knowsPower;
             }
-            foreach (Control c in new Control[] { txToneLegend, txTone, rxToneLegend, rxTone, toneNote, widthLegend, channelWidth })
+            foreach (Control c in new Control[] { txToneLegend, txTone, rxToneLegend, rxTone, toneNote })
             {
                 c.Visible = fm;
             }
@@ -1648,10 +1647,6 @@ namespace OpenGD77Companion
                     }
                     toneNote.SetBounds(pad, y, width, toneNote.Height);
                     y += toneNote.Height + S(16);
-                    widthLegend.SetBounds(pad, y, width, widthLegend.Height);
-                    y += widthLegend.Height + S(4);
-                    channelWidth.Location = new Point(pad, y);
-                    y += channelWidth.Height + S(16);
                 }
                 else
                 {

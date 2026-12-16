@@ -38,6 +38,12 @@ namespace OpenGD77Companion
         private readonly Timer fade;
         private readonly Timer lights;
         private readonly Panel scanNoteHost;   // under the band: why a key on the radio's panel did nothing
+        private readonly FlatButton scanNoteKey;   // at its right, when the sentence offers something
+        private readonly Panel scanNoteKeyHost;    // holds it at a key's height, in the middle of the strip
+        private Action scanNoteAction;
+        private string scanNotePendingKey;
+        private Action scanNotePendingAction;
+        private int scanNotePendingMs = 12000;
         private readonly Notice scanNote;
         private readonly Timer scanNoteTimer;
         private RadioStatus bandRadio;         // what the band was last told the radio is on
@@ -56,6 +62,8 @@ namespace OpenGD77Companion
         private readonly Settings settings;
         private readonly Messenger messenger;
         private readonly MessageFile messageFile = new MessageFile(Program.DataFolder);
+        private readonly DmrMessages dmrMessages;
+        private readonly DmrMessageFile dmrMessageFile = new DmrMessageFile(Program.DataFolder);
         private readonly StopwatchClock uiClock = new StopwatchClock();
         private readonly Dictionary<string, StationForm> stationForms = new Dictionary<string, StationForm>(StringComparer.OrdinalIgnoreCase);
 
@@ -92,6 +100,20 @@ namespace OpenGD77Companion
                         worker.Withdraw(frame);
                     }
                 });
+            dmrMessages = new DmrMessages(uiClock, (job, first) => worker != null && worker.DmrSend(job, first),
+                job =>
+                {
+                    if (worker != null)
+                    {
+                        worker.DmrWithdraw(job);
+                    }
+                })
+            {
+                AskReceipt = settings.DmrAskReceipt,
+                ShowOthers = settings.DmrShowOtherTexts,
+                NewForm = (DmrTextForm)settings.DmrTextForm,
+                IdsForCall = DmrIdsFor,
+            };
 
             Text = Program.Name + " " + Program.Version;
             Font = Theme.Body;
@@ -110,9 +132,11 @@ namespace OpenGD77Companion
             AddPage(BuildMapPage(), "Maps", Glyph.Map);
             AddPage(BuildMessagesPage(), "Messages", Glyph.Chat);
             AddPage(BuildChannelPage(), "Channel", Glyph.Radio);
+            AddPage(BuildDmrPage(), "DMR", Glyph.Person);
             AddPage(BuildAudioPage(), "Audio", Glyph.Speaker);
             AddPage(BuildPicturesPage(), "SSTV", Glyph.Picture);
             AddPage(BuildWaterfallPage(), "Waterfall", Glyph.Bars);
+            AddPage(BuildSatellitesPage(), "Satellites", Glyph.Satellite);
             AddPage(BuildSettingsPage(), "Settings", Glyph.Sliders);
             // Packets (a key on the APRS page) and Details (a key on Settings)
             // open in windows of their own.
@@ -123,6 +147,9 @@ namespace OpenGD77Companion
             header.StepAsked += OnStepAsked;
             header.ListenAsked += OnListenAsked;
             header.VolumeTurned += SetVolume;
+            header.InputAsked += OnInputAsked;
+            header.SquelchKeyAsked += OnSquelchKeyAsked;
+            header.SquelchTurned += OnSquelchTurned;
             header.SetVolume(settings.Volume);
             header.ModeAsked += OnModeAsked;
             header.PowerAsked += OnPowerAsked;
@@ -141,6 +168,20 @@ namespace OpenGD77Companion
             scanNote = new Notice { Dock = DockStyle.Top };
             scanNoteHost = new Panel { Dock = DockStyle.Top, BackColor = Theme.Page, Padding = new Padding(S(18), S(14), S(18), 0), Height = S(58), Visible = false };
             scanNoteHost.Controls.Add(scanNote);
+            // A key at its right, for a sentence that offers something (a
+            // satellite about to rise: the radio put on it).
+            scanNoteKey = new FlatButton { Text = "", Height = S(28), Compact = true };
+            scanNoteKeyHost = new Panel { Dock = DockStyle.Right, BackColor = Theme.Page, Width = S(8), Visible = false };
+            scanNoteKeyHost.Controls.Add(scanNoteKey);
+            scanNoteKeyHost.Resize += (s, e) => scanNoteKey.Location = new Point(S(8), Math.Max(0, (scanNoteKeyHost.Height - scanNoteKey.Height) / 2));
+            scanNoteKey.Click += (s, e) =>
+            {
+                Action act = scanNoteAction;
+                scanNoteAction = null;
+                SayScan(null);
+                act?.Invoke();
+            };
+            scanNoteHost.Controls.Add(scanNoteKeyHost);
             Resize += (s, e) => FitScanNote();
             scanNoteTimer = new Timer { Interval = 12000 };
             scanNoteTimer.Tick += (s, e) => SayScan(null);
@@ -289,7 +330,7 @@ namespace OpenGD77Companion
 
         // A key on the radio's panel was clicked and has done its work, or is
         // leaving the band: the keyboard goes back to what had it before, so
-        // that someone half way through writing a message clicks STOP and
+        // that someone half way through writing a message clicks the Scan key and
         // types on. To the page's main thing when that has gone.
         private void GiveKeyboardBack()
         {
@@ -389,6 +430,9 @@ namespace OpenGD77Companion
             messenger.Changed += OnMessageChanged;
             messenger.Arrived += OnMessageArrived;
             messenger.Detail += AddDetail;
+            dmrMessages.Changed += OnMessageChanged;
+            dmrMessages.Arrived += OnMessageArrived;
+            dmrMessages.Detail += AddDetail;
 
             worker = new LinkWorker(this);
             worker.StatusChanged += ShowStatus;
@@ -398,7 +442,10 @@ namespace OpenGD77Companion
             {
                 messenger.OnSendFinished(frame, result);
                 OnBeaconFinished(frame, result);
+                SatSendFinished(frame, result);
             };
+            worker.DmrPacketReceived += dmrMessages.OnPacket;
+            worker.DmrSendFinished += dmrMessages.OnSendFinished;
             worker.ZonesListed += OnZonesListed;
             worker.ChannelsListed += OnChannelsListed;
             worker.TgListsListed += list => newForm?.SetTgLists(list);
@@ -418,6 +465,8 @@ namespace OpenGD77Companion
             worker.PictureReceived += OnPictureReceived;
             worker.Pictures(settings.PicturesReceive);
             TellRecorder();
+            StartDmr();
+            StartSatellites();
             worker.Start();
             ApiBegin();
             clock.Start();
@@ -437,16 +486,21 @@ namespace OpenGD77Companion
             if (connected && bandRadio != null && !ReferenceEquals(s.Radio, bandRadio))
             {
                 bandRadio = s.Radio;
-                header.SetRadio(s.Radio);
+                header.SetRadio(SatNamed(s.Radio));
                 // The Channel page follows at once as well: a channel clicked
                 // there is marked as the one the radio is on when the radio
                 // says so, not at the next second.
                 snapshot = s;
                 UpdateChannelHeader();
             }
+            header.SetCelsius(settings.RadioCelsius);
             header.SetMeter(connected ? s.Meter : null);
+            SatLights(connected ? s : null);
+            SatArmTick();
             ShowListen(s, connected);
+            ShowSquelch(s, connected);
             ShowAudio(s, connected);
+            ShowDmr(s, connected);
             ShowTalk(s, connected);
             ShowPictures(s, connected);
             SettleFigures(s, connected);
@@ -483,7 +537,8 @@ namespace OpenGD77Companion
         }
 
         // ------------------------------------------------------------------
-        // The keys on the radio's panel: Scan, Nuisance, Continue
+        // The keys on the radio's panel: Scan, Skip (which the link calls
+        // nuisance), Input
 
         // True when the press went to the radio; false when all it did was
         // raise a sentence (the band then does not count it as a press that
@@ -502,20 +557,25 @@ namespace OpenGD77Companion
             }
             else if (moveOn && s.Radio.IsVfo)
             {
-                SayScan("The radio is in VFO mode. Nuisance and Continue work on a scan of channels.");
+                SayScan("The radio is in VFO mode. Skip works on a scan of channels.");
             }
             else if (moveOn && (s.Meter == null || !s.Meter.Scanning))
             {
-                SayScan("The radio is not scanning. Press Scan first: Nuisance and Continue are for when the scan has stopped on a channel.");
+                SayScan("The radio is not scanning. Press Scan first: Skip is for when the scan has stopped on a channel.");
             }
             else if (moveOn && !s.Meter.ScanStopped)
             {
-                SayScan("The scan is moving. Nuisance and Continue are for when it has stopped on a channel.");
+                SayScan("The scan is moving. Skip is for when it has stopped on a channel.");
             }
             else
             {
                 if (what == Connection.ScanStart)
                 {
+                    // The zone scanned is the one picked on the Channel page.
+                    if (!GoToPickedZoneForScan(s.Radio))
+                    {
+                        return false;
+                    }
                     scanStartAsked = true;
                     scanStartAskedAt = Clock.Now;
                 }
@@ -523,6 +583,56 @@ namespace OpenGD77Companion
                 return true;
             }
             return false;
+        }
+
+        // The Input key: the radio's own reverse repeater, on or off again.
+        // It listens on the frequency it transmits on, the repeater's input,
+        // and transmits on the one it listened on. True when the press went
+        // to the radio.
+        private bool OnInputAsked()
+        {
+            LinkSnapshot s = (worker != null) ? worker.Snapshot() : null;
+            if (s == null || s.State != LinkPhase.Connected || s.Radio == null)
+            {
+                return false;
+            }
+            if (!s.Radio.KnowsInput)
+            {
+                SayScan("Listening on a repeater's input from this program needs newer firmware on the radio: " + Connection.FirmwareForInput + ".");
+                return false;
+            }
+            if (!s.Radio.Reversed && s.Radio.ShiftHz == 0)
+            {
+                SayScan("The radio listens and transmits on one frequency here. Input is for a channel with an offset, a repeater.");
+                return false;
+            }
+            worker.Input(!s.Radio.Reversed);
+            return true;
+        }
+
+        private void OnInputFinished(string value, string result)
+        {
+            switch (result)
+            {
+                case "ok":
+                    SayScan(null);
+                    break;
+                case "simplex":
+                    SayScan("The radio listens and transmits on one frequency here. Input is for a channel with an offset, a repeater.");
+                    break;
+                case "menu open":
+                    SayScan("The radio has a menu open. Press Back on the radio until it shows the channel, then try again.");
+                    break;
+                case "transmitting":
+                    SayScan("The radio is transmitting. Try again when it has finished.");
+                    break;
+                case "link lost":
+                    SayScan("The radio is not connected.");
+                    break;
+                default:
+                    SayScan("The radio said no: " + result + ".");
+                    break;
+            }
         }
 
         // ------------------------------------------------------------------
@@ -627,7 +737,7 @@ namespace OpenGD77Companion
                 case "VFO mode":
                     SayScan(start
                         ? "The radio is in VFO mode, and this program scans channels. Put the radio on a channel (the Channel page does it), then press Scan again."
-                        : "The radio is in VFO mode. Nuisance and Continue work on a scan of channels.");
+                        : "The radio is in VFO mode. Skip works on a scan of channels.");
                     break;
                 case "too few channels":
                     SayScan("The zone the radio is on has fewer than two channels to scan. Channels set to skip in the CPS do not count. " +
@@ -638,6 +748,9 @@ namespace OpenGD77Companion
                     break;
                 case "not stopped":
                     SayScan("The scan had already moved on.");
+                    break;
+                case "no direction":
+                    SayScan("This scan of the VFO's has no way to go: the dual watch and the sweep run as they are.");
                     break;
                 case "link lost":
                     SayScan("The radio is not connected.");
@@ -661,7 +774,11 @@ namespace OpenGD77Companion
         // the pointer is elsewhere, as it is after a click on a key, and
         // otherwise when the pointer has rested. A sentence does not wait for
         // that longer than two and a half seconds.
-        private void SayScan(string text)
+        //
+        // keyText and keyAction: a key at the sentence's right and what it
+        // does; the sentence goes when it is pressed. forMs: how long the
+        // sentence stays.
+        private void SayScan(string text, string keyText = null, Action keyAction = null, int forMs = 12000)
         {
             ApiHears(text);
             if (string.IsNullOrEmpty(text))
@@ -677,6 +794,9 @@ namespace OpenGD77Companion
                 // wait. It starts again when they are shown.
                 scanNoteTimer.Stop();
                 scanNotePending = text;
+                scanNotePendingKey = (keyAction != null) ? keyText : null;
+                scanNotePendingAction = keyAction;
+                scanNotePendingMs = Math.Max(1000, forMs);
                 scanNotePendingSince = Clock.Now;
                 scanNoteGoing = false;
             }
@@ -693,9 +813,18 @@ namespace OpenGD77Companion
                 bool still = scanNoteHost.Visible && scanNote.HeightFor(scanNotePending) == scanNote.Height;
                 if (still || PageMayMove(800) || Clock.Now - scanNotePendingSince >= 2500)
                 {
+                    scanNoteAction = scanNotePendingAction;
+                    if (scanNotePendingKey != null)
+                    {
+                        scanNoteKey.Text = scanNotePendingKey;
+                        scanNoteKey.FitWidth();
+                        scanNoteKeyHost.Width = scanNoteKey.Width + S(8);
+                    }
+                    scanNoteKeyHost.Visible = scanNotePendingKey != null;
                     scanNote.Say(scanNotePending, Tone.Amber);
                     scanNotePending = null;
                     scanNoteTimer.Stop();
+                    scanNoteTimer.Interval = scanNotePendingMs;
                     scanNoteTimer.Start();
                     if (!scanNoteHost.Visible)
                     {
@@ -761,6 +890,8 @@ namespace OpenGD77Companion
                 talkTest.Stop();    // its thread lets the microphone go
                 talkTest = null;
             }
+            EndDmr();
+            EndSatellites();
             if (worker != null)
             {
                 worker.Dispose();
@@ -784,7 +915,7 @@ namespace OpenGD77Companion
             if (connected)
             {
                 messenger.Me = s.Radio.Address;
-                messenger.Path = s.Radio.Path;
+                messenger.Path = SatPathNow() ?? s.Radio.Path;   // through a satellite while the radio is on its digipeater
                 string call = s.Radio.HasCall ? s.Radio.CallWithSsid.ToUpperInvariant() : null;
                 if (call != myCall)
                 {
@@ -815,9 +946,10 @@ namespace OpenGD77Companion
 
             bandRadio = connected ? s.Radio : null;
             header.SetModel((connected && s.Identity != null) ? s.Identity.ModelName : null);
-            header.SetRadio(bandRadio);
+            header.SetRadio(SatNamed(bandRadio));
             OnLights();
             messenger.Tick();
+            DmrMessagesTick(s, connected);
             CatchUpLists();
             UpdateActivity();
             UpdateSummary();
@@ -831,11 +963,18 @@ namespace OpenGD77Companion
             UpdateMessagesHeader();
             UpdateSettingsPlace();
             UpdateSettingsSsid();
+            UpdateSettingsPower();
+            UpdateSettingsTransmit();
+            SatTick();
         }
 
         private void OnTabChanged()
         {
             WaterShown(currentPage == waterPage);
+            if (currentPage == satPage)
+            {
+                SatTick();
+            }
             if (currentPage == messagesPage)
             {
                 MarkConversationRead();
@@ -864,6 +1003,13 @@ namespace OpenGD77Companion
                 if (recordingsStale && !Holding(recordingsView))
                 {
                     RefreshRecordingsNow();
+                }
+            }
+            else if (currentPage == dmrPage)
+            {
+                if (dmrStale && !Holding(dmrView))
+                {
+                    RefreshDmrNow();
                 }
             }
         }
@@ -1026,6 +1172,7 @@ namespace OpenGD77Companion
             }
             messenger.OnPacket(frame);
             OnBeaconHeard(frame);
+            SatHeard(frame);
             lastPacketTick = Clock.Now;
             header.Pulse();
             fade.Start();
@@ -1101,6 +1248,14 @@ namespace OpenGD77Companion
             {
                 AddDetail("Messages could not be read from " + messageFile.FilePath + ": " + e.Message);
             }
+            try
+            {
+                dmrMessages.Load(dmrMessageFile.Load());
+            }
+            catch (Exception e)
+            {
+                AddDetail("DMR messages could not be read from " + dmrMessageFile.FilePath + ": " + e.Message);
+            }
             RefreshConversations();
         }
 
@@ -1113,6 +1268,14 @@ namespace OpenGD77Companion
             catch (Exception e)
             {
                 AddDetail("Messages could not be saved to " + messageFile.FilePath + ": " + e.Message);
+            }
+            try
+            {
+                dmrMessageFile.Save(dmrMessages.All);
+            }
+            catch (Exception e)
+            {
+                AddDetail("DMR messages could not be saved to " + dmrMessageFile.FilePath + ": " + e.Message);
             }
         }
 
@@ -1223,7 +1386,7 @@ namespace OpenGD77Companion
         {
             double lat, lon;
             MyLocation(out lat, out lon);
-            f.Fill(stations.Find(f.Call), stations.PacketsFrom(f.Call), lat, lon, settings.Metric);
+            f.Fill(stations.Find(f.Call), stations.PacketsFrom(f.Call), lat, lon, settings.Metric, settings.WeatherCelsius);
         }
 
         private void SaveStationCsv(string call)
@@ -1232,7 +1395,7 @@ namespace OpenGD77Companion
             MyLocation(out lat, out lon);
             List<PacketRecord> list = stations.PacketsFrom(call);
             list.Reverse(); // oldest first, as a log is read
-            SaveCsv("APRS " + call, Count(list.Count, "packet", "packets") + " from " + call, () => Csv.Packets(list, lat, lon, settings.Metric));
+            SaveCsv("APRS " + call, Count(list.Count, "packet", "packets") + " from " + call, () => Csv.Packets(list, lat, lon, settings.Metric, settings.WeatherCelsius));
         }
 
         // ------------------------------------------------------------------

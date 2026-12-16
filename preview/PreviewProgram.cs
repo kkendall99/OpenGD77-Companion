@@ -158,6 +158,8 @@ namespace OpenGD77Companion.Preview
             Directory.CreateDirectory(Program.DataFolder);
             SeedHistory();
             SeedMessages();
+            SeedDmr();
+            SeedSatellites();
 
             radio = new PretendRadio { State = Pretend.Unplugged };
             radio.Answering.Add("W7ABC-9");
@@ -240,7 +242,120 @@ namespace OpenGD77Companion.Preview
             return stations[0];
         }
 
+        // Satellites: orbit data for ten of them, fetched just now so that the
+        // preview never asks CelesTrak; for the Satellites walk, a typed place
+        // in north Phoenix.
+        private static readonly string[] satOrbits =
+        {
+            "ISS (ZARYA),1998-067A,2026-12-15T20:06:22.086432,15.49886674,.00070697,51.6313,121.0569,132.6454,227.5132,0,U,25544,999,59991,.96993912E-4,.5063E-4,0",
+            "SAUDISAT 1C (SO-50),2002-058C,2026-12-15T06:11:10.915008,14.83403491,.0065333,64.5528,288.6148,228.7991,130.7472,0,U,27607,999,29131,.85368E-4,.572E-5,0",
+            "ASRTU-1 (AO-123),2024-199AY,2026-12-15T22:44:28.897152,15.38285862,.00137807,97.2711,216.9766,22.0566,338.1270,0,U,61781,999,16184,.19052296E-3,.7128E-4,0",
+            "PCSAT (NO-44),2001-043C,2026-12-15T19:45:55.591776,14.32013916,.00066442,67.0494,134.4533,278.0926,81.9422,0,U,26931,999,31645,.59930648E-4,.78E-6,0",
+            "FUNCUBE-1 (AO-73),2013-066AE,2026-12-15T11:45:31.407840,15.11756302,.00332113,97.8506,325.2624,308.1003,51.7233,0,U,39444,999,70703,.32856852E-3,.5606E-4,0",
+            "LILACSAT-2,2015-049K,2026-12-15T22:31:41.422368,15.57692227,.00046219,97.4404,34.2213,318.1274,41.9627,0,U,40908,999,62398,.23720906E-3,.17476E-3,0",
+            "RADFXSAT (FOX-1B),2017-073E,2026-12-15T13:44:14.337024,15.15226372,.0145137,97.4417,213.0827,61.1227,300.4480,0,U,43017,999,49283,.24199E-3,.5866E-4,0",
+            "DIWATA-2B,2018-084H,2026-12-15T22:12:28.302912,15.01063631,.00106479,98.1207,194.1490,293.4355,66.5748,0,U,43678,999,44347,.16666269E-3,.2067E-4,0",
+            "SONATE-2,2024-043Q,2026-12-15T16:23:48.035040,15.79450172,.00039018,97.5604,153.8099,249.1556,110.9293,0,U,59112,999,15631,.5814091E-3,.105864E-2,0",
+            "TEVEL2-1,2025-052H,2026-12-15T17:05:45.867552,15.40120741,.00023694,97.3686,246.2257,134.0641,226.0800,0,U,63217,999,9797,.46001519E-3,.18365E-3,0",
+        };
+
+        private static void SeedSatellites()
+        {
+            string folder = Path.Combine(Program.DataFolder, SatelliteList.FolderName);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, OrbitStore.FileName),
+                              OrbitFile.CsvHeading + "\r\n" + string.Join("\r\n", satOrbits) + "\r\n");
+            string now = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+            string lines = "SatOrbitsFetchedUtc=" + now + "\r\nSatOrbitsAskedUtc=" + now + "\r\n";
+            if (only == "sat")
+            {
+                lines += "MyLatitude=33.652200\r\nMyLongitude=-112.098200\r\n";
+            }
+            File.AppendAllText(Path.Combine(Program.DataFolder, Settings.FileName), lines);
+        }
+
+        private static void SetSatClock(DateTime utc)
+        {
+            typeof(MainForm).GetField("satClock", Hidden).SetValue(form, (Func<DateTime>)(() => utc));
+            Do("SatWorkOut", true);
+            Do("SatTick");
+        }
+
+        private static SatelliteForm OpenSatForm()
+        {
+            foreach (Form f in Application.OpenForms)
+            {
+                var m = f as SatelliteForm;
+                if (m != null)
+                {
+                    return m;
+                }
+            }
+            throw new InvalidOperationException("no My satellites window is open");
+        }
+
         // What the program finds in its files when it starts: an afternoon of packets.
+        // DMR: a small names list in RadioID.net's form, looked for just now so
+        // that the preview never fetches the real one; the calls of the last
+        // hour in dmr.log; and recordings of two of them.
+        private static void SeedDmr()
+        {
+            DateTime now = DateTime.UtcNow;
+            File.WriteAllText(Path.Combine(Program.DataFolder, Settings.FileName),
+                              "DmrIdsCheckedUtc=" + now.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture) + "\r\n");
+            var ids = new DmrIds(Program.DataFolder);
+            Directory.CreateDirectory(ids.Folder);
+            File.WriteAllText(ids.ListPath, DmrIds.Heading + "\n" +
+                "3104123,W7ABC,Kevin,Jones,Phoenix,Arizona,United States\n" +
+                "3104124,W7ABC,Kevin,Jones,Phoenix,Arizona,United States\n" +
+                "3104555,KF7QRS,Linda,Ortiz,Mesa,Arizona,United States\n" +
+                "3021234,VA3BOC,Hans,Becker,Cornwall,Ontario,Canada\n" +
+                "3106789,N7XYZ,Dave,Miller,Prescott Valley,Arizona,United States\n" +
+                "2348012,G4ABC,Peter,Hughes,Leeds,England,United Kingdom\n" +
+                "3104999,KE7TUV,Maria,Lopez,Tucson,Arizona,United States\n" +
+                "5051234,VK3XYZ,Bruce,Taylor,Melbourne,Victoria,Australia\n");
+            File.SetLastWriteTimeUtc(ids.ListPath, now.Date.AddHours(5));
+
+            Func<double, int, int, string, int, int, string, int, DmrCall> call = (minutesAgo, ms, id, tg, to, dbm, name, slotOf) =>
+                new DmrCall
+                {
+                    StartUtc = now.AddMinutes(-minutesAgo), Ms = ms, Id = id, To = to, Private = tg != "tg", ForMe = tg == "pcme", Slot = slotOf, ColourCode = 1,
+                    FrequencyHz = 449625000, Channel = (to == 9) ? "Local 9" : "AZ Statewide", RadioName = name, Dbm = dbm,
+                };
+            var calls = new List<DmrCall>
+            {
+                call(58, 41000, 3021234, "tg", 93, -98, "", 1),
+                call(51, 22000, 3104123, "tg", 3104, -74, "W7ABC Kevin", 1),
+                call(50, 17000, 3104555, "tg", 3104, -81, "", 1),
+                call(44, 63000, 2348012, "tg", 91, -103, "G4ABC Peter", 1),
+                call(37, 9000, 3106789, "tg", 3104, -88, "", 1),
+                call(31, 12000, 3104555, "pcme", 3186234, -79, "", 1),
+                call(22, 28000, 3104999, "tg", 9, -92, "", 2),
+                call(14, 35000, 5051234, "tg", 91, -110, "", 1),
+                call(9, 19000, 3104123, "tg", 3104, -73, "W7ABC Kevin", 1),
+                call(6, 7000, 3187654, "tg", 3104, -95, "Net Control", 1),
+                call(3, 26000, 3021234, "tg", 3100, -97, "VA3BOC Hans", 1),
+            };
+            foreach (DmrCall c in calls)
+            {
+                DmrCallList.Append(Program.DataFolder, c);
+            }
+            string recordings = Path.Combine(Program.DataFolder, RecordingList.FolderName);
+            Directory.CreateDirectory(recordings);
+            foreach (DmrCall c in new[] { calls[8], calls[10] })
+            {
+                var r = new Recording
+                {
+                    File = c.StartUtc.ToLocalTime().ToString("yyyy-MM-dd HHmmss", System.Globalization.CultureInfo.InvariantCulture) + " AZ Statewide.wav",
+                    StartUtc = c.StartUtc, FrequencyHz = c.FrequencyHz, Mode = "DMR", Ms = c.Ms, Channel = c.Channel,
+                };
+                r.SetCaller(DmrTalker.Make(c.Id, c.To, c.Private, c.Slot, c.RadioName));
+                var samples = new short[8000];
+                Wav.Write(Path.Combine(recordings, r.File), samples, samples.Length);
+                RecordingList.Append(recordings, r);
+            }
+        }
+
         private static void SeedHistory()
         {
             var log = new PacketLog(Program.DataFolder);
@@ -464,6 +579,96 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "sat")
+            {
+                // The Satellites page over north Phoenix on 16 Dec 2026: before
+                // the ISS's 88-degree pass, then during it; My satellites, a
+                // search for one to add, and the ISS's frequencies to change.
+                After(300, () => SetSatClock(new DateTime(2026, 12, 16, 11, 34, 0, DateTimeKind.Utc)));
+                After(300, () => Page("satPage"));
+                After(800, () => Shot("sat-01-before"));
+                After(100, () => SetSatClock(new DateTime(2026, 12, 16, 11, 46, 40, DateTimeKind.Utc)));
+                After(800, () => Shot("sat-02-up"));
+                // A radio connected, and a click on the ISS's pass: the radio on it.
+                After(100, () =>
+                {
+                    radio.LinkVersion = 17;
+                    radio.State = Pretend.Working;
+                });
+                After(5000, () => Do("SatRowClicked", 0));
+                After(1600, () => Do("SatTick"));
+                After(300, () => Shot("sat-02b-radio"));
+                // Its APRS pair: two stations heard through it, a beacon sent and come back.
+                After(100, () =>
+                {
+                    Get<ChoiceButton>("satPairChoice").SetChoices(SatRadio.PairNames, SatRadio.Aprs);
+                    Do("SatPairChosen");
+                });
+                After(2500, () => Do("SatTick"));
+                After(100, () =>
+                {
+                    Func<string, int, string, Ax25Frame> through = (call, ssid, info) => new Ax25Frame(Ax25Address.Parse(Aprs.ToCall), new Ax25Address(call, ssid),
+                        new List<Ax25Address> { new Ax25Address("RS0ISS", 0, true) }, System.Text.Encoding.ASCII.GetBytes(info));
+                    radio.Hear(through("W6ABC", 7, "=3407.50N/11822.30W-Hello via ISS"));
+                    radio.Hear(through("KG7XYZ", 0, ":KD7YCX-7 :QSL and 73 via ISS"));
+                    radio.Hear(new Ax25Frame(Ax25Address.Parse("CQ"), new Ax25Address("RS0ISS", 0), new List<Ax25Address>(), System.Text.Encoding.ASCII.GetBytes(">ARISS - International Space Station")));
+                });
+                After(600, () => Do("SatSendBeacon"));
+                After(1500, () =>
+                {
+                    string info = (string)typeof(MainForm).GetField("satBeaconInfo", Hidden).GetValue(form);
+                    radio.Hear(new Ax25Frame(Ax25Address.Parse(Aprs.ToCall), new Ax25Address(PretendRadio.Call, radio.Ssid),
+                        new List<Ax25Address> { new Ax25Address("RS0ISS", 0, true) }, System.Text.Encoding.ASCII.GetBytes(info ?? "")));
+                });
+                After(1200, () => Do("SatTick"));
+                After(300, () => Shot("sat-02c-aprs"));
+                // SO-50's next pass, its voice pair: armed.
+                After(100, () =>
+                {
+                    Get<ChoiceButton>("satPairChoice").SetChoices(SatRadio.PairNames, SatRadio.Voice);
+                    Do("SatPairChosen");
+                });
+                After(2500, () =>
+                {
+                    var rows = (List<SatellitePass>)typeof(MainForm).GetField("satRows", Hidden).GetValue(form);
+                    Do("SatRowClicked", rows.FindIndex(x => x.Satellite.Name == "SO-50"));
+                });
+                After(2500, () => Do("SatTick"));
+                After(300, () => Shot("sat-02d-so50"));
+                After(100, () => Do("SatArm"));
+                After(5500, () => Do("SatTick"));
+                After(500, () => Shot("sat-02e-armed"));
+                // Told a minute before a satellite rises: the line under the band, with its key.
+                After(100, () =>
+                {
+                    var rows = (List<SatellitePass>)typeof(MainForm).GetField("satRows", Hidden).GetValue(form);
+                    DateTime now = new DateTime(2026, 12, 16, 11, 46, 40, DateTimeKind.Utc);
+                    SatellitePass next = rows.Find(x => x.Pass.Rise > now && x.Satellite.Name != "SO-50");
+                    next.Satellite.Alarm = true;
+                    SetSatClock(next.Pass.Rise.AddSeconds(-40));
+                });
+                After(3500, () => Shot("sat-02f-told"));
+                After(100, () => Do("SayScan", null, null, null, 12000));
+                After(300, () => SetSatClock(new DateTime(2026, 12, 16, 11, 46, 40, DateTimeKind.Utc)));
+                After(100, () => form.BeginInvoke((Action)(() => Do("OpenMySatellites"))));
+                After(1000, () => Shot("sat-03-mine"));
+                After(100, () =>
+                {
+                    SatelliteForm f = OpenSatForm();
+                    typeof(SatelliteForm).GetMethod("ShowAdd", Hidden).Invoke(f, null);
+                    ((InputBox)typeof(SatelliteForm).GetField("search", Hidden).GetValue(f)).Text = "tevel";
+                });
+                After(700, () => Shot("sat-04-add"));
+                After(100, () =>
+                {
+                    SatelliteForm f = OpenSatForm();
+                    var list = (SatelliteList)typeof(SatelliteForm).GetField("list", Hidden).GetValue(f);
+                    typeof(SatelliteForm).GetMethod("ShowEdit", Hidden).Invoke(f, new object[] { list.Items[0] });
+                });
+                After(700, () => Shot("sat-05-change"));
+                Run();
+                return;
+            }
             if (only == "travel")
             {
                 // How stations move: the arrows on the map, a moving car's card
@@ -656,6 +861,32 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "power")
+            {
+                // The Radio power group on the Settings page, ticked from here.
+                radio.LinkVersion = 16;
+                After(300, () => radio.State = Pretend.Working);
+                After(5200, () => Page("settingsPage"));
+                After(400, () => Shot("power-settings"));
+                After(100, () => Do("AskDcOn", true));
+                After(1500, () => Shot("power-ticked"));
+                Run();
+                return;
+            }
+            if (only == "transmit")
+            {
+                // The Transmitting group on the Settings page: the PTT latch
+                // ticked and the time-out set to three minutes from here.
+                radio.LinkVersion = 19;
+                After(300, () => radio.State = Pretend.Working);
+                After(5200, () => Page("settingsPage"));
+                After(400, () => Shot("transmit-settings"));
+                After(100, () => Do("AskLatch", true));
+                After(600, () => Do("AskTimeOut", 2));
+                After(1500, () => Shot("transmit-latched-3min"));
+                Run();
+                return;
+            }
             if (only == "ssid")
             {
                 // The SSID card on the Settings page, set from here to -9.
@@ -762,12 +993,155 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "dmr")
+            {
+                // Who is talking on DMR (link 14): the page with calls, a
+                // station talking on the display and in the top row, a
+                // private call, the caller's window, the Settings group, the
+                // Audio page's Caller column, and older firmware.
+                radio.LinkVersion = 14;
+                After(300, () => radio.State = Pretend.Working);
+                After(5000, () => radio.GoTo("Phoenix DMR", "AZ Statewide"));
+                After(1500, () => Page("dmrPage"));
+                After(800, () => Shot("dmr-01-list"));
+                After(100, () => radio.Talker(3104123, 3104, false, 1, "", -73));
+                After(2500, () => Shot("dmr-02-talking"));
+                After(100, () => radio.TalkerGone());
+                After(2500, () => radio.Talker(3104555, 3186234, true, 1, "", -79));
+                After(1500, () => Shot("dmr-03-private-call"));
+                After(100, () => radio.TalkerGone());
+                After(2500, () => radio.Talker(3187654, 3104, false, 2, "Net Control", -95));
+                After(1500, () => Shot("dmr-04-radio-name"));
+                After(100, () => radio.TalkerGone());
+                After(2500, () => Shot("dmr-05-ended"));
+                After(100, () => Do("ShowCaller", Get<List<DmrCall>>("dmrRows").Find(c => c.Id == 3104123)));
+                After(1200, () => Shot("dmr-06-caller"));
+                After(100, () =>
+                {
+                    foreach (Form f in new List<Form>(Enumerate()))
+                    {
+                        if (f is CallerForm)
+                        {
+                            f.Close();
+                        }
+                    }
+                });
+                After(300, () => Page("settingsPage"));
+                After(300, () => Get<FlatButton>("dmrFetchNow").Focus()); // the page scrolls down to the DMR group
+                After(800, () => Shot("dmr-07-settings"));
+                After(100, () => Page("audioPage"));
+                After(800, () => Shot("dmr-08-audio"));
+                After(100, () =>
+                {
+                    radio.LinkVersion = 13;
+                    radio.GoTo("Phoenix DMR", "Local 9");
+                });
+                After(1500, () => Page("dmrPage"));
+                After(800, () => Shot("dmr-09-old-firmware"));
+                After(100, () => form.Close());
+                Run();
+                return;
+            }
+            if (only == "dmrmsg" || only == "dmrmsgnew" || only == "dmrmsgold" || only == "dmrmsgother")
+            {
+                // DMR text messages (link 15). dmrmsg: a text arrives while
+                // the page shows APRS (the DMR key's number), the conversation
+                // on DMR, a reply delivered, a talk group's. dmrmsgnew: New
+                // message to a callsign with two IDs, the list to pick from.
+                // dmrmsgold: firmware of link 14. dmrmsgother: texts between
+                // other stations, ticked in Settings: the list, their
+                // conversation, the tick.
+                radio.LinkVersion = (only == "dmrmsgold") ? 14 : 15;
+                Action settingsAtDmrTexts = () =>
+                {
+                    Control tick = Get<Control>("dmrReceiptTick");
+                    for (Control c = tick.Parent; c != null; c = c.Parent)
+                    {
+                        if (c.GetType().Name == "ScrollArea")
+                        {
+                            object bar = c.GetType().GetField("bar", Hidden).GetValue(c);
+                            bar.GetType().GetProperty("Value").SetValue(bar, 400);
+                            break;
+                        }
+                    }
+                };
+                radio.DmrAnswering.Add(3104123);
+                After(300, () => radio.State = Pretend.Working);
+                After(5000, () => radio.GoTo("Phoenix DMR", "AZ Statewide"));
+                After(1500, () => Page("messagesPage"));
+                if (only == "dmrmsgold")
+                {
+                    After(300, () => Do("SetMessagesKind", true));
+                    After(800, () => Shot("dmrmsgold-01"));
+                    After(100, () => Do("StartDmrMessageTo", 3104123));
+                    After(800, () => Shot("dmrmsgold-02-conversation"));
+                    After(100, () => form.Close());
+                    Run();
+                    return;
+                }
+                if (only == "dmrmsgnew")
+                {
+                    After(300, () => Do("SetMessagesKind", true));
+                    After(300, () => Do("StartMessageTo", (string)null));
+                    After(300, () =>
+                    {
+                        Get<InputBox>("messageTo").Text = "W7ABC";
+                        Get<InputBox>("messageText").Text = "Which radio are you on?";
+                    });
+                    After(500, () => Shot("dmrmsgnew-01-written"));
+                    After(100, () => form.BeginInvoke((Action)(() => Do("SendMessageNow"))));
+                    After(1000, () => Shot("dmrmsgnew-02-pick"));
+                    After(100, () => form.Close());
+                    Run();
+                    return;
+                }
+                if (only == "dmrmsgother")
+                {
+                    After(300, () => Do("SetMessagesKind", true));
+                    After(300, () => typeof(TickLabel).GetMethod("Flip", Hidden).Invoke(Get<TickLabel>("dmrOthersTick"), null)); // as a click does: the setter alone tells nobody
+                    After(300, () => radio.HearDmrText(3104123, radio.MyDmrId, false, "Are you on the repeater tonight?"));
+                    After(2500, () => radio.HearDmrText(3106789, 3104123, false, "Kevin, the net moved to 7 tonight"));
+                    After(2500, () => radio.HearDmrText(3104123, 3106789, false, "Thanks, I will be there"));
+                    After(2500, () => Shot("dmrmsgother-01-list"));
+                    After(100, () => Get<DataList>("conversations").SelectedIndex = 0);
+                    After(800, () => Shot("dmrmsgother-02-open"));
+                    After(300, () => Page("settingsPage"));
+                    After(300, settingsAtDmrTexts);
+                    After(800, () => Shot("dmrmsgother-03-settings"));
+                    After(100, () => form.Close());
+                    Run();
+                    return;
+                }
+                After(300, () => radio.HearDmrText(3104123, radio.MyDmrId, false, "Are you on the repeater tonight?"));
+                After(2500, () => Shot("dmrmsg-01-arrived-on-aprs"));
+                After(100, () => Do("SetMessagesKind", true));
+                After(300, () => Get<DataList>("conversations").SelectedIndex = 0);
+                After(800, () => Shot("dmrmsg-02-conversation"));
+                After(100, () =>
+                {
+                    Get<InputBox>("messageText").Text = "Yes, on Mingus now";
+                    Do("SendMessageNow");
+                });
+                After(1200, () => Shot("dmrmsg-03-sending"));
+                After(4500, () => Shot("dmrmsg-04-delivered"));
+                After(100, () => radio.HearDmrText(3106789, 3104, true, "Net at 7 tonight on 3104, all welcome"));
+                After(2500, () => Shot("dmrmsg-05-talk-group"));
+                After(100, () => Get<DataList>("conversations").SelectedIndex = 0);
+                After(800, () => Shot("dmrmsg-06-talk-group-open"));
+                After(300, () => Page("settingsPage"));
+                After(300, settingsAtDmrTexts);
+                After(800, () => Shot("dmrmsg-07-settings"));
+                After(100, () => form.Close());
+                Run();
+                return;
+            }
             if (only == "display")
             {
                 // The README's four pictures of the radio's display, with the
-                // firmware of today (link 11): on a repeater channel, so the
-                // offset and the tone show between the frequency and the signal.
-                radio.LinkVersion = 11;
+                // firmware of today (link 20, so the temperature and the INPUT
+                // key show): on a repeater channel, so the offset and the tone
+                // show between the frequency and the signal.
+                radio.LinkVersion = 20;
                 After(300, () => radio.State = Pretend.Working);
                 After(5000, () => Page("channelPage"));
                 After(2500, () => Do("SwitchToRow", 3));
@@ -797,6 +1171,71 @@ namespace OpenGD77Companion.Preview
                     radio.Signal(-82, true);
                 });
                 After(900, () => Shot("display-listening"));
+                After(100, () => form.Close());
+                Run();
+                return;
+            }
+            if (only == "heat")
+            {
+                // The radio's temperature on the glass (link 20), on a
+                // repeater channel: as it stands, with a signal, transmitting,
+                // and hot, where the glass turns red; then in Celsius and in
+                // a short window.
+                radio.LinkVersion = 20;
+                After(300, () => radio.State = Pretend.Working);
+                After(5000, () => Page("channelPage"));
+                After(2500, () => Do("SwitchToRow", 3));
+                After(1500, () => radio.Signal(-71, true));
+                After(900, () => Shot("heat-01-receiving"));
+                After(100, () => radio.Signal(PretendRadio.Floor, false));
+                After(900, () => radio.Temperature = 524);
+                After(100, () => radio.Signal(-96, true));
+                After(12000, () => Shot("heat-02-hot"));   // the figure is a mean of the last seconds
+                After(100, () =>
+                {
+                    Get<Settings>("settings").Metric = true;
+                    radio.Signal(-95, true);
+                });
+                After(900, () => Shot("heat-03-hot-celsius"));
+                After(100, () => form.Size = new Size(Theme.S(1300), Theme.S(640)));
+                After(900, () => Shot("heat-04-hot-short-window"));
+                After(100, () =>
+                {
+                    radio.Temperature = 361;
+                    Get<Settings>("settings").Metric = false;
+                });
+                After(100, () => radio.Signal(PretendRadio.Floor, false));
+                After(15000, () => Shot("heat-05-short-window"));
+                After(100, () => form.Close());
+                Run();
+                return;
+            }
+            if (only == "keys")
+            {
+                // The panel's keys and knobs with firmware of link 18, on a
+                // repeater channel: as it stands with Listen on; on the
+                // repeater's input; scanning downwards; the squelch knob turned.
+                radio.LinkVersion = 18;
+                After(300, () => radio.State = Pretend.Working);
+                After(5000, () => Page("channelPage"));
+                After(2500, () => Do("SwitchToRow", 3));
+                After(1500, () => PressKey(RadioDisplay.KeyListen));
+                After(900, () => radio.Signal(-71, true));
+                After(900, () => Shot("keys-01-listening"));
+                After(100, () => radio.Signal(PretendRadio.Floor, false));
+                After(300, () => PressKey(RadioDisplay.KeyInput));
+                After(1500, () => Shot("keys-02-on-the-input"));
+                After(100, () => PressKey(RadioDisplay.KeyInput));
+                // Another zone clicked, then Scan: that zone is the one scanned.
+                After(1200, () => Get<DataList>("zoneList").SelectedIndex = 2);
+                After(1200, () => PressKey(0));
+                After(1500, () => PressKey(RadioDisplay.KeyDown));
+                After(1500, () => Shot("keys-03-scanning-downwards"));
+                After(100, () => PressKey(0));
+                After(1500, () => SquelchKnob().Step(4));
+                After(400, () => Shot("keys-04-squelch-turned"));
+                After(1800, () => PressKey(RadioDisplay.KeySquelch));
+                After(1500, () => Shot("keys-05-squelch-open"));
                 After(100, () => form.Close());
                 Run();
                 return;
@@ -1175,8 +1614,7 @@ namespace OpenGD77Companion.Preview
             });
 
             // Scan: the flag on the glass blinks while the channels go by
-            // (both halves of the blink are pictured), and the key reads STOP
-            // with its lamp lit.
+            // (both halves of the blink are pictured), and the Scan key is lit.
             After(4500, () => PressKey(0));
             After(1200, () => ShotWithFlag(true, "29-scan-moving"));
             After(100, () => ShotWithFlag(false, "30-scan-moving-blink"));
@@ -1888,7 +2326,7 @@ namespace OpenGD77Companion.Preview
             timer.Start();
         }
 
-        // The keys on the radio's panel in the band: 0 Scan, 1 Nuisance, 2 Continue,
+        // The keys on the radio's panel in the band: 0 Scan, 1 Skip, 2 Input, 7 SQL,
         // RadioDisplay.KeyUp and KeyDown for the channel, KeyListen for the sound.
         private static RadioKey Key(int which)
         {
@@ -1911,6 +2349,13 @@ namespace OpenGD77Companion.Preview
                 throw new InvalidOperationException("HeaderBar has no field knob");
             }
             return (VolumeKnob)f.GetValue(band);
+        }
+
+        // The squelch knob over the SQL key.
+        private static VolumeKnob SquelchKnob()
+        {
+            HeaderBar band = Get<HeaderBar>("header");
+            return (VolumeKnob)typeof(HeaderBar).GetField("squelchKnob", Hidden).GetValue(band);
         }
 
         // A drag on the knob through its own mouse handling, as Windows would

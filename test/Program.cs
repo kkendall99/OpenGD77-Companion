@@ -27,6 +27,18 @@ namespace OpenGD77Companion.Tests
 
         public static int Main(string[] args)
         {
+            // dotnet run -c Release -- sat: the Satellites section alone.
+            if (args.Length > 0 && args[0] == "sat")
+            {
+                showPassed = args.Length > 1 && args[1] == "show";
+                Section("13. Satellites: the orbit model, passes, the sky, Doppler, the radio's own figures, the list");
+                SatChecks(FindRoot());
+                Console.WriteLine();
+                Console.WriteLine(checks + " checks.");
+                Console.WriteLine((failures == 0) ? "ALL PASSED (0 failures)" : (failures + " FAILED"));
+                return (failures == 0) ? 0 : 1;
+            }
+
             // dotnet run -c Release -- api: the API's section alone.
             if (args.Length > 0 && args[0] == "api")
             {
@@ -64,8 +76,14 @@ namespace OpenGD77Companion.Tests
             TalkChecks();
             Section("10b. SSTV pictures: every mode sent and received, and what the air and the link do to them");
             SstvTests.Run();
+            Section("10c. Who is talking on DMR: the radio's CALL, the calls, the names list, a recording's caller");
+            DmrChecks();
+            Section("10d. DMR text messages: the captures, the three forms, putting a message together, the tries and receipts, the file");
+            DmrTextChecks();
             Section("12. The API: its web server, networks and JSON");
             ApiTests.Run();
+            Section("13. Satellites: the orbit model, passes, the sky, Doppler, the radio's own figures, the list");
+            SatChecks(FindRoot());
 
             // The firmware's source: beside this repository in the maintainer's
             // workspace, or where OPENGD77_FIRMWARE says (a clone of
@@ -128,9 +146,15 @@ namespace OpenGD77Companion.Tests
             Check(z == 10, "Phoenix and its suburbs fit 1000 by 600 pixels at zoom 10 (got " + z + ")");
         }
 
+        private static bool showPassed;   // "sat show": every check's line, passed or not
+
         internal static void Check(bool ok, string what)
         {
             checks++;
+            if (ok && showPassed)
+            {
+                Console.WriteLine("  ok: " + what);
+            }
             if (!ok)
             {
                 failures++;
@@ -821,6 +845,9 @@ namespace OpenGD77Companion.Tests
                 SoundConversation(r);
                 TalkConversation(r);
                 SweepConversation(r);
+                SatConversation(r);
+                DmrConversation(r);
+                DmrTextConversation(r);
                 MeterConversation(r); // the last: it ends by closing the program's end of the link
 
                 Check(r.Sim.Errors.Count == 0, "no errors inside the simulated radio: " + string.Join("; ", r.Sim.Errors) + "\n" + r.Sim.Stderr);

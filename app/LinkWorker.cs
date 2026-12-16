@@ -68,6 +68,7 @@ namespace OpenGD77Companion
         public int PictureRows;       // its rows so far
         public int[] PicturePixels;   // a copy of it, renewed a few times a second; never changed once given
         public int TalkPresses;       // the presses of PTT the link has taken, so that a problem is known to be the last one's
+        public DmrCall DmrCall;       // the DMR station talking now, a copy; null when nobody is (firmware v1.9 and later)
     }
 
     public sealed class LinkWorker : IDisposable
@@ -78,6 +79,7 @@ namespace OpenGD77Companion
         private readonly Connection link;
         private readonly SoundPlayer player;
         private readonly SoundRecorder recorder;
+        private readonly DmrCallTracker calls;
         private readonly ClipPlayer clip;
         private readonly Talker talker;
         private readonly IClock time;
@@ -115,6 +117,11 @@ namespace OpenGD77Companion
         public event Action<Recording> RecordingMade;
         public event Action<string> ClipEnded;
         public event Action<SstvPicture, HeardOn> PictureReceived;
+        public event Action<DmrCall> DmrCallBegan;    // a DMR station began talking
+        public event Action<DmrCall> DmrCallChanged;  // its name came, a second in
+        public event Action<DmrCall> DmrCallEnded;    // it stopped, and is written in dmr.log
+        public event Action<DmrPacket, bool> DmrPacketReceived; // a DMR message put together, and whether its receipt was sent (firmware with link version 15)
+        public event Action<DmrJob, string> DmrSendFinished;    // what became of a DMR transmission: "ok", or why not
 
         // The PC's serial ports, given where to report how it found their
         // names. The preview (companion/preview) puts a pretend radio here, so
@@ -154,7 +161,7 @@ namespace OpenGD77Companion
                 {
                     player.Take(frame);
                 }
-                recorder.Take(frame, link.Radio);
+                recorder.Take(frame, link.Radio, link.Call);
                 sstv.Take(frame, time.NowMs);
                 GiveApiSound(frame);
             };
@@ -164,6 +171,13 @@ namespace OpenGD77Companion
                 Post(() => PictureReceived?.Invoke(picture, on));
             };
             link.PacketReceived += (frame, bytes) => recorder.PacketHeard();
+            calls = new DmrCallTracker(Program.DataFolder, time);
+            calls.Began += call => Post(() => DmrCallBegan?.Invoke(call));
+            calls.Changed += call => Post(() => DmrCallChanged?.Invoke(call));
+            calls.Ended += call => Post(() => DmrCallEnded?.Invoke(call));
+            calls.Detail += text => Post(() => Detail?.Invoke(text));
+            link.CallChanged += talker => calls.OnCall(talker, link.Radio, link.Meter);
+            link.MeterChanged += meter => calls.OnMeter(meter);
 
             link.Detail += text => Post(() => Detail?.Invoke(text));
             link.StatusChanged += () =>
@@ -178,6 +192,8 @@ namespace OpenGD77Companion
                 Post(() => PacketReceived?.Invoke(frame, bytes, when, on));
             };
             link.SendFinished += (frame, result) => Post(() => SendFinished?.Invoke(frame, result));
+            link.DmrPacketReceived += (packet, receipt) => Post(() => DmrPacketReceived?.Invoke(packet, receipt));
+            link.DmrSendFinished += (job, result) => Post(() => DmrSendFinished?.Invoke(job, result));
             link.ZonesListed += zones => Post(() => ZonesListed?.Invoke(zones));
             link.ChannelsListed += (zone, list) => Post(() => ChannelsListed?.Invoke(zone, list));
             link.TgListsListed += list => Post(() => TgListsListed?.Invoke(list));
@@ -225,6 +241,29 @@ namespace OpenGD77Companion
         public void Withdraw(Ax25Frame frame)
         {
             Do(() => link.Withdraw(frame));
+        }
+
+        // A DMR transmission for the radio (Connection.DmrSend), as Send.
+        public bool DmrSend(DmrJob job, bool first)
+        {
+            LinkSnapshot s = latest;
+            if (s == null || s.State != LinkPhase.Connected)
+            {
+                return false;
+            }
+            Do(() =>
+            {
+                if (!link.DmrSend(job, first))
+                {
+                    Post(() => DmrSendFinished?.Invoke(job, "link lost"));
+                }
+            });
+            return true;
+        }
+
+        public void DmrWithdraw(DmrJob job)
+        {
+            Do(() => link.DmrWithdraw(job));
         }
 
         public void RequestZones()
@@ -454,6 +493,51 @@ namespace OpenGD77Companion
             });
         }
 
+        public void DcOn(bool on)
+        {
+            Do(() =>
+            {
+                if (!link.DcOn(on))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetDcOn, on ? "on" : "off", "link lost"));
+                }
+            });
+        }
+
+        public void TimeOut(int seconds)
+        {
+            Do(() =>
+            {
+                if (!link.TimeOut(seconds))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetTimeOut, seconds.ToString(CultureInfo.InvariantCulture), "link lost"));
+                }
+            });
+        }
+
+        public void PttLatch(bool on)
+        {
+            Do(() =>
+            {
+                if (!link.PttLatch(on))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetLatch, on ? "on" : "off", "link lost"));
+                }
+            });
+        }
+
+        // Reverse repeater on or off: the panel's Input key.
+        public void Input(bool on)
+        {
+            Do(() =>
+            {
+                if (!link.Input(on))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetInput, on ? "on" : "off", "link lost"));
+                }
+            });
+        }
+
         public void Skip(int channel, bool skip)
         {
             Do(() =>
@@ -507,6 +591,35 @@ namespace OpenGD77Companion
                     Post(() => SetFinished?.Invoke(Connection.SetTune, was.FrequencyHz.ToString(CultureInfo.InvariantCulture), "link lost"));
                 }
             });
+        }
+
+        // The VFO the radio is on moved to a satellite's frequencies of the
+        // moment, and nothing else about it (TRACK, firmware with link
+        // version 17); txTone as the link says a tone, null to leave it.
+        public void Track(long rxHz, long txHz, string txTone = null)
+        {
+            Do(() =>
+            {
+                if (!link.Track(rxHz, txHz, txTone))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetTrack, Connection.TrackValue(rxHz, txHz), "link lost"));
+                }
+            });
+        }
+
+        // How readily a packet of ours that waits takes a free slot (KISS's
+        // persistence): at once through a satellite, the usual one in four
+        // otherwise.
+        public void Persistence(bool atOnce)
+        {
+            Do(() => link.Persistence(atOnce ? Connection.PersistenceAtOnce : Connection.PersistenceDefault));
+        }
+
+        // What a recording made on the VFO is named: the satellite the radio
+        // is kept on; null for "VFO A" again.
+        public void NameVfo(string name)
+        {
+            recorder.VfoName = string.IsNullOrEmpty(name) ? null : name;
         }
 
         // Whether the radio's sound is played on this PC: the radio is asked
@@ -694,6 +807,7 @@ namespace OpenGD77Companion
                 PictureMode = sstv.Decoder.Receiving ? sstv.Decoder.Mode : null,
                 PictureRows = sstv.Decoder.Receiving ? sstv.Decoder.RowsDone : 0,
                 PicturePixels = sstv.Decoder.Receiving ? PictureCopy() : null,
+                DmrCall = calls.Current,
             };
         }
 
@@ -726,6 +840,8 @@ namespace OpenGD77Companion
                             command();
                         }
                         link.Tick();
+                        calls.OnRadio(link.Radio); // another channel ends the call; the CALL that came with it, if any, has begun the next
+                        calls.Tick();
                         talker.Tick();
                         if (link.State != LinkPhase.Connected)
                         {

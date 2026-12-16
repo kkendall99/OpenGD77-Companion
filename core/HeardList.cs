@@ -412,7 +412,7 @@ namespace OpenGD77Companion.Core
 
         // What a packet says, in words: a weather report, an object and what it
         // says, the comment, the message.
-        public static string DetailsText(AprsDecoded d, bool metric)
+        public static string DetailsText(AprsDecoded d, bool metric, bool? celsius = null)
         {
             if (d == null)
             {
@@ -421,7 +421,7 @@ namespace OpenGD77Companion.Core
             string text = d.Comment ?? "";
             if (d.Weather != null)
             {
-                string w = d.Weather.Summary(metric);
+                string w = d.Weather.Summary(metric, celsius);
                 if (w.Length > 0)
                 {
                     text = (text.Length > 0) ? w + ". " + text : w;
@@ -436,9 +436,9 @@ namespace OpenGD77Companion.Core
 
         // What a packet says, as the Packets page and its CSV file show it: a
         // message also says whom it is for.
-        public static string PacketText(AprsDecoded d, bool metric)
+        public static string PacketText(AprsDecoded d, bool metric, bool? celsius = null)
         {
-            string text = DetailsText(d, metric);
+            string text = DetailsText(d, metric, celsius);
             if (d != null && d.Kind == "Message" && !string.IsNullOrEmpty(d.Addressee))
             {
                 text = "To " + d.Addressee + ": " + text;

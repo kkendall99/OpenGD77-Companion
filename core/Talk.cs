@@ -766,7 +766,7 @@ namespace OpenGD77Companion.Core
         {
             switch (why)
             {
-                case "time out": return "The channel's time-out timer ended the transmission.";
+                case "time out": return "The time-out timer ended the transmission.";
                 case "no sound": return "The radio stopped transmitting: no sound came from this PC for a second and a half.";
                 case "radio": return "A key on the radio was pressed, so it stopped transmitting for this PC.";
                 case "not keyed": return "The radio did not start transmitting. Close any menu open on the radio (Radio Setup keeps PTT for itself), then press PTT again.";

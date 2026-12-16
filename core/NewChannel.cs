@@ -30,7 +30,7 @@ namespace OpenGD77Companion.Core
         public int Zone;                // RadioZone.Number; All Channels (the last) for no zone of its own
         public long RxHz;
         public long TxHz;               // RxHz when simplex
-        public string Mode = "FM";      // FM, FMN or DMR
+        public string Mode = "FMW";     // FMW, FMN or DMR (RadioSettings.Modes)
         public string RxTone = "0";     // FM: as TUNE says them, "0" none, "1000" (100.0 Hz), "D023", "D023I"
         public string TxTone = "0";
         public int ColourCode = 1;      // DMR: 0 to 15
@@ -55,7 +55,7 @@ namespace OpenGD77Companion.Core
             }
             if (!RadioSettings.IsMode(Mode))
             {
-                return "Pick FM, FMN or DMR.";
+                return "Pick FMW, FMN or DMR.";
             }
             if (!RadioSettings.CanTune(RxHz))
             {
@@ -89,7 +89,7 @@ namespace OpenGD77Companion.Core
             b.Append((Editing ? Number : Zone).ToString(CultureInfo.InvariantCulture));
             b.Append(" rx=").Append(RxHz.ToString(CultureInfo.InvariantCulture));
             b.Append(" tx=").Append(TxHz.ToString(CultureInfo.InvariantCulture));
-            b.Append(" mode=").Append(Mode);
+            b.Append(" mode=").Append(RadioSettings.LinkMode(Mode));
             if (Dmr)
             {
                 b.Append(" cc=").Append(ColourCode.ToString(CultureInfo.InvariantCulture));

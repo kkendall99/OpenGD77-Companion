@@ -43,7 +43,20 @@ namespace OpenGD77Companion.Core
         public int Tries { get; internal set; }         // times it went on the air
         public string Note { get; internal set; } = ""; // why it was not delivered, or why it is waiting
 
+        // DMR (DmrMessages.cs): the conversation is with a DMR ID ("3104123") or
+        // a talk group ("TG 3104"); in a talk group's, who sent each message.
+        // "Other stations" holds the texts heard between two other stations.
+        public bool IsDmr { get; internal set; }
+        public int Sender { get; internal set; }
+        public string Way { get; internal set; } = "";  // how it went or came: DmrWay's code
+        public string Via { get; internal set; } = "";  // the channel it went out on, or was heard on
+        public int To { get; internal set; }            // a text between two other stations ("Other stations"): who it was to
+
         internal long NextTryAt;
+        internal DmrJob Job;           // DMR: handed to the radio, no answer yet
+        internal long AnswerBy;        // DMR: a receipt is waited for until then
+        internal int TryIndex;         // DMR: which of the ways is being tried
+        internal int Resends;          // DMR: this try sent again for bursts the chip did not take
         internal Ax25Frame InFlight;   // handed to the radio, no answer yet
         internal int Refusals;         // the radio would not send it, in a row
         internal bool Stopped;         // given up by the person, not by the count of tries
@@ -52,7 +65,7 @@ namespace OpenGD77Companion.Core
         // next try. Only such a message can be stopped.
         public bool GoingOut
         {
-            get { return Outgoing && (State == MessageState.Waiting || State == MessageState.Sent); }
+            get { return Outgoing && (State == MessageState.Waiting || (State == MessageState.Sent && (!IsDmr || AnswerBy > 0))); }
         }
 
         // A few words for the window: "Delivered", "Sent 2 times, waiting for an answer".
@@ -60,6 +73,10 @@ namespace OpenGD77Companion.Core
         {
             get
             {
+                if (IsDmr)
+                {
+                    return DmrMessages.StateText(this);
+                }
                 switch (State)
                 {
                     case MessageState.Received:
@@ -79,7 +96,20 @@ namespace OpenGD77Companion.Core
         }
     }
 
-    public sealed class Messenger
+    // What the Messages page asks of a messenger, APRS's or DMR's: the page's
+    // two keys change which one it looks at, and nothing else.
+    public interface IConversations
+    {
+        IList<ChatMessage> All { get; }
+        List<string> Peers();
+        List<ChatMessage> With(string peer);
+        bool Stop(ChatMessage m);
+        int Remove(string peer, ICollection<ChatMessage> only = null);
+        event Action<ChatMessage> Changed;
+        event Action<ChatMessage> Arrived;
+    }
+
+    public sealed class Messenger : IConversations
     {
         // After each time on the air, the wait for an acknowledgement before the
         // next: half a minute, then doubling. Five times in all, over about eight

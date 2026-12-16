@@ -10,7 +10,8 @@
 // choices (Skip APRS, Shortest), Download as, a key to download those ticked
 // joined into one file (oldest first), a key to delete them and a key to
 // open the folder; a narrow window puts the two choices on a second row; in it
-// a tick box, when, the channel, the frequency, the mode and how long, then a
+// a tick box, when, the channel, on DMR the caller, the frequency, the mode
+// and how long (each DMR caller a recording of their own), then a
 // key to download a copy and a key to delete it (after asking). The box in
 // the heading ticks every recording the filter shows; Shift+click ticks a run
 // of them; Space ticks the one picked. A double-click plays one; the Delete
@@ -41,7 +42,7 @@ namespace OpenGD77Companion
 {
     public sealed partial class MainForm
     {
-        private enum RecordingColumn { Tick, When, Channel, Frequency, Mode, Length, Download, Delete }
+        private enum RecordingColumn { Tick, When, Channel, Caller, Frequency, Mode, Length, Download, Delete }
 
         private static readonly int[] ShortestChoicesSeconds = { 1, 2, 3, 5, 10, 15, 20, 30 };
         private static readonly string[] ShortestChoicesText = { "1 second", "2 seconds", "3 seconds", "5 seconds", "10 seconds", "15 seconds", "20 seconds", "30 seconds" };
@@ -233,6 +234,7 @@ namespace OpenGD77Companion
                                              : (ticked.Count >= recordingRows.Count) ? CheckState.Checked : CheckState.Indeterminate;
             recordingsView.Add("When", S(190), sortable: true).Keep = true;
             recordingsView.Add("Channel", S(230), sortable: true).Keep = true;
+            recordingsView.Add("Caller", S(170), sortable: true);
             recordingsView.Add("Frequency", S(150), sortable: true);
             recordingsView.Add("Mode", S(110), sortable: true);
             recordingsView.Add("Length", S(110), fill: true, sortable: true);
@@ -357,6 +359,8 @@ namespace OpenGD77Companion
                     return new Cell { Text = WhenText(r.StartUtc), Bold = playing };
                 case RecordingColumn.Channel:
                     return new Cell { Text = (r.Channel.Length > 0) ? r.Channel : "Unknown", Bold = true, Chip = playing ? Glyph.Play : Glyph.Speaker, ChipTone = playing ? Tone.Lit : Tone.Grey, Bare = true };
+                case RecordingColumn.Caller:
+                    return new Cell { Text = RecordingCaller(r) };
                 case RecordingColumn.Frequency:
                     return new Cell { Text = (r.FrequencyHz > 0) ? Recording.FrequencyText(r.FrequencyHz) + " MHz" : "", Soft = !playing };
                 case RecordingColumn.Mode:
@@ -368,6 +372,12 @@ namespace OpenGD77Companion
                 default:
                     return new Cell { Text = Recording.LengthText(r.Ms), Bold = playing };
             }
+        }
+
+        // "W7ABC Kevin" on a DMR recording whose caller the radio said; "" otherwise.
+        private string RecordingCaller(Recording r)
+        {
+            return r.HasCaller ? DmrNaming.Caller(DmrFind(r.CallerId), r.CallerName, r.CallerId) : "";
         }
 
         private Recording RecordingAt(int row)
@@ -415,6 +425,9 @@ namespace OpenGD77Companion
             {
                 case RecordingColumn.Channel:
                     order = (a, b) => string.Compare(a.Channel, b.Channel, StringComparison.OrdinalIgnoreCase);
+                    break;
+                case RecordingColumn.Caller:
+                    order = (a, b) => string.Compare(RecordingCaller(a), RecordingCaller(b), StringComparison.OrdinalIgnoreCase);
                     break;
                 case RecordingColumn.Frequency:
                     order = (a, b) => a.FrequencyHz.CompareTo(b.FrequencyHz);
@@ -711,6 +724,11 @@ namespace OpenGD77Companion
         {
             recordings.Add(r);
             RefreshRecordings();
+            if (r.HasCaller)
+            {
+                RefreshDmr(); // its call's Play key
+                RefreshCallerForm(r.CallerId);
+            }
         }
 
         // ------------------------------------------------------------------

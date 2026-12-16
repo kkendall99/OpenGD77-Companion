@@ -106,12 +106,15 @@ namespace OpenGD77Companion
             // Over the list and under it, a strip each: the key that starts a
             // message and the search; the key that saves.
             int pad = S(10);
-            var over = new Panel { Dock = DockStyle.Top, Height = pad + newMessage.Height + pad + messageSearch.Height + pad, BackColor = Theme.Legend, Padding = new Padding(pad) };
+            Panel kindKeys = BuildMessageKindKeys();
+            var over = new Panel { Dock = DockStyle.Top, Height = pad + kindKeys.Height + pad + newMessage.Height + pad + messageSearch.Height + pad, BackColor = Theme.Legend, Padding = new Padding(pad) };
             over.Paint += (s, e) => Theme.Hairline(e.Graphics, Theme.LineStrong, 0, over.Height - Theme.EdgeWidth, over.Width);
             over.Resize += (s, e) => over.Invalidate();
             over.Controls.Add(messageSearch);
             over.Controls.Add(new Panel { Dock = DockStyle.Top, Height = pad, BackColor = Theme.Legend });
             over.Controls.Add(newMessage);
+            over.Controls.Add(new Panel { Dock = DockStyle.Top, Height = pad, BackColor = Theme.Legend });
+            over.Controls.Add(kindKeys);
             var under = new Panel { Dock = DockStyle.Bottom, Height = pad + S(40) + pad, BackColor = Theme.Legend, Padding = new Padding(pad) };
             under.Paint += (s, e) => Theme.Hairline(e.Graphics, Theme.LineStrong, 0, 0, under.Width);
             under.Resize += (s, e) => under.Invalidate();
@@ -119,7 +122,7 @@ namespace OpenGD77Companion
             left.Controls.Add(conversations);
             left.Controls.Add(over);
             left.Controls.Add(under);
-            TabOrder(newMessage, messageSearch);
+            TabOrder(aprsKey, dmrKey, newMessage, messageSearch);
             TabOrder(over, conversations, under);
 
             // Right: the conversation, and the box to write in.
@@ -129,12 +132,25 @@ namespace OpenGD77Companion
             conversationTitle = Words.Line("Pick a conversation on the left, or press New message.", Theme.Heading, Theme.Text);
             deleteConversation = new FlatButton { Text = "Delete conversation", Kind = ButtonKind.Quiet, Icon = Glyph.Trash, Height = S(38), Visible = false };
             deleteConversation.Click += (s, e) => AskDeleteConversation(currentPeer);
+            conversationSub = Words.Line("", Theme.Small, Theme.TextMuted);
             titleBar.Controls.Add(conversationTitle);
+            titleBar.Controls.Add(conversationSub);
             titleBar.Controls.Add(deleteConversation);
             titleBar.Resize += (s, e) => PlaceConversationTitle();
             titleBar.Paint += (s, e) => Theme.Hairline(e.Graphics, Theme.LineStrong, 0, titleBar.Height - Theme.EdgeWidth, titleBar.Width);
             conversation = new ChatView { Dock = DockStyle.Fill, EmptyGlyph = Glyph.Chat };
-            conversation.ActionClicked += b => StopMessage(b.Tag as ChatMessage);
+            conversation.ActionClicked += b =>
+            {
+                var m = b.Tag as ChatMessage;
+                if (m != null && m.IsDmr && m.State == MessageState.Failed)
+                {
+                    SendDmrAgain(m);
+                }
+                else
+                {
+                    StopMessage(m);
+                }
+            };
             // What the menu is about is taken when it opens: by the time an
             // item is pressed the conversation may have been shown again (a
             // message acknowledged), and what was pointed at forgotten.
@@ -149,6 +165,16 @@ namespace OpenGD77Companion
                 }
             });
             ToolStripMenuItem stopItem = Menus.Add(messageMenu, "Stop trying to send it", () => StopMessage(toStop));
+            // A text somebody else sent to a talk group or to another station:
+            // one to its sender, in that station's own conversation.
+            int toWrite = 0;
+            ToolStripMenuItem writeItem = Menus.Add(messageMenu, "Send a text to its sender", () =>
+            {
+                if (toWrite != 0)
+                {
+                    StartDmrMessageTo(toWrite);
+                }
+            });
             messageMenu.Opening += (s, e) =>
             {
                 Bubble pointed = conversation.Pointed;
@@ -156,6 +182,12 @@ namespace OpenGD77Companion
                 var message = (pointed != null) ? pointed.Tag as ChatMessage : null;
                 toStop = (message != null && message.GoingOut) ? message : null;
                 stopItem.Visible = toStop != null;
+                toWrite = DmrHasSender(message) ? message.Sender : 0;
+                writeItem.Visible = toWrite != 0;
+                if (toWrite != 0)
+                {
+                    writeItem.Text = "Send a text to " + DmrSenderName(toWrite);
+                }
                 e.Cancel = toCopy == null;
             };
             conversation.ContextMenuStrip = messageMenu;
@@ -174,7 +206,7 @@ namespace OpenGD77Companion
             messageText.Box.KeyPress += (s, e) =>
             {
                 // Characters APRS does not allow in a message: Aprs.CleanText.
-                if (e.KeyChar == '|' || e.KeyChar == '~' || e.KeyChar == '{')
+                if (!dmrShown && (e.KeyChar == '|' || e.KeyChar == '~' || e.KeyChar == '{'))
                 {
                     e.Handled = true;
                 }
@@ -220,7 +252,7 @@ namespace OpenGD77Companion
             write.Controls.Add(messageTo);
             write.Controls.Add(messageText);
             write.Controls.Add(messageSend);
-            ShowCharactersLeft();
+            ApplyMessageKind();
 
             right.Controls.Add(conversation);
             right.Controls.Add(titleBar);
@@ -264,7 +296,20 @@ namespace OpenGD77Companion
                 deleteConversation.Location = new Point(bar.Width - S(8) - deleteConversation.Width, (bar.Height - S(2) - deleteConversation.Height) / 2);
                 right = deleteConversation.Left - S(8);
             }
-            conversationTitle.SetBounds(S(16), 0, Math.Max(0, right - S(16)), bar.Height - S(2));
+            if (conversationSub.Text.Length > 0)
+            {
+                // Two lines: the name, and under it the ID and the town.
+                int titleHeight = Theme.Heading.Height + S(2), subHeight = Theme.Small.Height + S(2);
+                int top = (bar.Height - S(2) - titleHeight - subHeight) / 2;
+                conversationTitle.SetBounds(S(16), top, Math.Max(0, right - S(16)), titleHeight);
+                conversationSub.SetBounds(S(16), top + titleHeight, Math.Max(0, right - S(16)), subHeight);
+                conversationSub.Visible = true;
+            }
+            else
+            {
+                conversationTitle.SetBounds(S(16), 0, Math.Max(0, right - S(16)), bar.Height - S(2));
+                conversationSub.Visible = false;
+            }
             bar.Invalidate(); // the line under it is as wide as the bar
         }
 
@@ -276,7 +321,7 @@ namespace OpenGD77Companion
 
         private void ShowCharactersLeft()
         {
-            int left = Aprs.MaxMessageText - messageText.Box.TextLength;
+            int left = (dmrShown ? DmrText.MaxLetters : Aprs.MaxMessageText) - messageText.Box.TextLength;
             messageLeft.Text = left.ToString(CultureInfo.InvariantCulture) + ((left == 1) ? " letter left" : " letters left");
             messageLeft.ForeColor = (left <= 10) ? Theme.AmberInk : Theme.TextMuted;
         }
@@ -291,7 +336,12 @@ namespace OpenGD77Companion
             }
             string peer = peerRows[row];
             int n = UnreadFrom(peer);
-            List<ChatMessage> with = messenger.With(peer);
+            List<ChatMessage> with = ShownMessages.With(peer);
+            string title = MessagePeerTitle(peer);
+            bool group;
+            DmrMessages.PeerNumber(peer, out group);
+            group = group && dmrShown;
+            bool others = dmrShown && peer == DmrMessages.OtherPeer;
             ChatMessage last = (with.Count > 0) ? with[with.Count - 1] : null;
 
             // Searching: the newest message that has it stands in for the last
@@ -303,7 +353,7 @@ namespace OpenGD77Companion
             }
 
             int side = S(38);
-            Icons.DrawChip(g, Glyph.Person, (n > 0) ? Tone.Amber : Tone.Blue, new RectangleF(r.X + S(12), r.Y + (r.Height - side) / 2f, side, side));
+            Icons.DrawChip(g, others ? Glyph.Tower : group ? Glyph.Radio : Glyph.Person, (n > 0) ? Tone.Amber : Tone.Blue, new RectangleF(r.X + S(12), r.Y + (r.Height - side) / 2f, side, side));
             int x = r.X + S(12) + side + S(12), right = r.Right - S(12);
             int top = r.Y + S(10), lineHeight = Theme.BodyBold.Height;
 
@@ -316,8 +366,8 @@ namespace OpenGD77Companion
             int whenWidth = Theme.Measure(when, Theme.Small).Width;
             Theme.DrawRight(g, when, Theme.Small, new Rectangle(right - whenWidth - S(2), top, whenWidth + S(2), lineHeight), Theme.TextMuted);
             var callBox = new Rectangle(x, top, Math.Max(0, right - whenWidth - S(10) - x), lineHeight);
-            MarkFound(g, peer, Theme.BodyBold, callBox);
-            Theme.Draw(g, peer, Theme.BodyBold, callBox, Theme.Text);
+            MarkFound(g, title, Theme.BodyBold, callBox);
+            Theme.Draw(g, title, Theme.BodyBold, callBox, Theme.Text);
 
             int tagWidth = 0;
             var second = new Rectangle(x, top + lineHeight + S(1), right - x, Theme.Small.Height + S(4));
@@ -339,7 +389,7 @@ namespace OpenGD77Companion
             }
             Font font = (n > 0) ? Theme.SmallBold : Theme.Small;
             var previewBox = new Rectangle(second.X, second.Y, Math.Max(0, second.Width - tagWidth), second.Height);
-            string said = (last != null && last.Outgoing) ? "You: " : "";
+            string said = (last != null && last.Outgoing) ? "You: " : (last != null && (group || others) && last.Sender != 0) ? DmrSenderName(last.Sender) + ": " : "";
             string preview = (last == null) ? "New message" : said + last.Text;
             if (found.Count > 0)
             {
@@ -422,7 +472,7 @@ namespace OpenGD77Companion
             int n = 0;
             foreach (ChatMessage m in unread)
             {
-                if (string.Equals(m.Peer, peer, StringComparison.OrdinalIgnoreCase))
+                if (m.IsDmr == dmrShown && string.Equals(m.Peer, peer, StringComparison.OrdinalIgnoreCase))
                 {
                     n++;
                 }
@@ -438,7 +488,7 @@ namespace OpenGD77Companion
             {
                 return;
             }
-            List<string> peers = messenger.Peers();
+            List<string> peers = ShownMessages.Peers();
             if (currentPeer != null && !peers.Exists(p => string.Equals(p, currentPeer, StringComparison.OrdinalIgnoreCase)))
             {
                 peers.Insert(0, currentPeer);
@@ -449,7 +499,7 @@ namespace OpenGD77Companion
                 // stays open on the right whether it has or not.
                 // A conversation with a message not yet seen stays too: the
                 // sound and the tab have said there is one.
-                peers = peers.FindAll(p => MessageSearch.Keeps(p, messenger.With(p), messageFind) || UnreadFrom(p) > 0);
+                peers = peers.FindAll(p => MessageSearch.Keeps(MessagePeerTitle(p) + " " + p, ShownMessages.With(p), messageFind) || UnreadFrom(p) > 0);
             }
             conversations.EmptyText = (messageFind.Length == 0) ? "No conversations yet."
                 : (MessageSearch.Words(messageFind).Count > 1) ? "No conversation has all of the words \u201C" + messageFind + "\u201D."
@@ -475,7 +525,7 @@ namespace OpenGD77Companion
             currentPeer = peer;
             if (peer != null)
             {
-                messageTo.Text = peer;
+                messageTo.Text = dmrShown ? DmrToText(peer) : peer;
             }
             FillConversation(true);
             MarkConversationRead();
@@ -511,17 +561,32 @@ namespace OpenGD77Companion
                 deleteConversation.Visible = deleteOffered;
                 PlaceConversationTitle();
             }
+            string old = dmrShown ? dmrTextOldFirmware : null;
             if (currentPeer == null)
             {
-                conversationTitle.Text = "Pick a conversation on the left, or press New message.";
-                conversation.EmptyText = "Messages you send and receive are shown here.";
+                SetConversationSub("");
+                conversationTitle.Text = old ?? "Pick a conversation on the left, or press New message.";
+                conversationTitle.ForeColor = (old != null) ? Theme.AmberInk : Theme.Text;
+                conversation.EmptyText = dmrShown ? "DMR text messages you send and receive are shown here." : "Messages you send and receive are shown here.";
                 conversation.SetItems(bubbles);
                 return;
             }
-            List<ChatMessage> list = messenger.With(currentPeer);
+            List<ChatMessage> list = ShownMessages.With(currentPeer);
             int foundHere = MessageSearch.Matching(list, messageFind).Count;
-            conversationTitle.Text = ((list.Count == 0) ? "New message to " + currentPeer : "Messages with " + currentPeer) +
-                ((foundHere > 0) ? "  \u00B7  " + foundHere.ToString(CultureInfo.CurrentCulture) + " found" : "");
+            string who = MessagePeerTitle(currentPeer);
+            string found = (foundHere > 0) ? "  \u00B7  " + foundHere.ToString(CultureInfo.CurrentCulture) + " found" : "";
+            conversationTitle.ForeColor = Theme.Text;
+            if (dmrShown)
+            {
+                conversationTitle.Text = who + found;
+                SetConversationSub(old ?? MessagePeerSub(currentPeer));
+                conversationSub.ForeColor = (old != null) ? Theme.AmberInk : Theme.TextMuted;
+            }
+            else
+            {
+                SetConversationSub("");
+                conversationTitle.Text = ((list.Count == 0) ? "New message to " + who : "Messages with " + who) + found;
+            }
             Bubble newestFound = null;
             conversation.EmptyText = "Nothing said yet. Write the message below, then press Enter.";
             DateTime today = DateTime.Now.Date;
@@ -533,9 +598,10 @@ namespace OpenGD77Companion
                 {
                     Text = m.Text ?? "",
                     Mine = m.Outgoing,
-                    Meta = local.ToString("HH:mm", CultureInfo.CurrentCulture) + (m.Outgoing ? "  \u00B7  " + m.StateText : ""),
+                    Meta = (DmrHasSender(m) ? DmrSaidBy(m) + "  \u00B7  " : "") +
+                           local.ToString("HH:mm", CultureInfo.CurrentCulture) + (m.Outgoing ? "  \u00B7  " + m.StateText : ""),
                     Fresh = !m.Outgoing && unread.Contains(m),
-                    Action = m.GoingOut ? "Stop trying" : null,
+                    Action = m.GoingOut ? "Stop trying" : (m.IsDmr && m.Outgoing && m.State == MessageState.Failed) ? "Send again" : null,
                     Tag = m,
                 };
                 if (MessageSearch.Has(m.Text, messageFind))
@@ -578,13 +644,18 @@ namespace OpenGD77Companion
             // A search left in the box would leave the station out of the
             // list, and open its conversation at an old message.
             messageSearch.Text = "";
+            if (dmrShown && call != null)
+            {
+                SetMessagesKind(false); // a station heard on APRS is written to on APRS
+            }
             string peer = Messenger.CleanAddressee(call);
             if (peer == null)
             {
                 currentPeer = null;
                 RefreshConversations();
                 FillConversation();
-                conversationTitle.Text = "New message: type the station's callsign in To, then the message.";
+                conversationTitle.Text = dmrShown ? "New DMR message: type a callsign, a DMR ID, or TG and a talk group in To, then the message."
+                                                  : "New message: type the station's callsign in To, then the message.";
                 messageTo.Text = "";
                 messageTo.Box.Focus();
                 return;
@@ -606,13 +677,34 @@ namespace OpenGD77Companion
                 return;
             }
             string problem;
-            ChatMessage m = messenger.Send(messageTo.Text, messageText.Text, out problem);
+            ChatMessage m;
+            if (dmrShown)
+            {
+                List<int> ids;
+                if (dmrMessages.ResolveTo(messageTo.Text, out problem, out ids) == null)
+                {
+                    if (ids != null)
+                    {
+                        DmrPickFrom(ids);
+                    }
+                    else
+                    {
+                        MessageBox.Show(this, problem, "Not sent", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                    return;
+                }
+                m = dmrMessages.Send(messageTo.Text, messageText.Text, out problem);
+            }
+            else
+            {
+                m = messenger.Send(messageTo.Text, messageText.Text, out problem);
+            }
             if (m == null)
             {
                 MessageBox.Show(this, problem, "Not sent", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            AddDetail("Message " + m.Id + " to " + m.Peer + ": " + m.Text);
+            AddDetail((m.IsDmr ? "DMR text " : "Message ") + m.Id + " to " + m.Peer + ": " + m.Text);
             messageText.Text = "";
             currentPeer = m.Peer;
             RefreshConversations();
@@ -631,9 +723,9 @@ namespace OpenGD77Companion
             // The button goes with the stop. If it had the keyboard, the
             // conversation takes it (ChatView): not the box to write in, where
             // an Enter still held down would send whatever is written there.
-            if (messenger.Stop(m))
+            if (m.IsDmr ? dmrMessages.Stop(m) : messenger.Stop(m))
             {
-                AddDetail("Message " + m.Id + " to " + m.Peer + " stopped by you: it is not sent again.");
+                AddDetail((m.IsDmr ? "DMR text " : "Message ") + m.Id + " to " + m.Peer + " stopped by you: it is not sent again.");
             }
         }
 
@@ -645,15 +737,16 @@ namespace OpenGD77Companion
             {
                 return;
             }
-            List<ChatMessage> with = messenger.With(peer);
+            List<ChatMessage> with = ShownMessages.With(peer);
+            string who = MessagePeerTitle(peer);
             if (with.Count > 0)
             {
-                string text = "Delete the conversation with " + peer + "?\r\n\r\n" +
+                string text = ((dmrShown && peer == DmrMessages.OtherPeer) ? "Delete the texts heard between other stations?" : "Delete the conversation with " + who + "?") + "\r\n\r\n" +
                     ((with.Count == 1) ? "Its one message is" : "Its " + with.Count.ToString(CultureInfo.CurrentCulture) + " messages are") +
                     " removed from the Messages page and cannot be brought back.";
                 if (with.Exists(m => m.GoingOut))
                 {
-                    text += "\r\n\r\nA message to " + peer + " is still being sent. It will be stopped.";
+                    text += "\r\n\r\nA message to " + who + " is still being sent. It will be stopped.";
                 }
                 if (MessageBox.Show(this, text, "Delete conversation", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                         MessageBoxDefaultButton.Button2) != DialogResult.Yes)
@@ -671,19 +764,19 @@ namespace OpenGD77Companion
         private void DeleteConversationNow(string peer, List<ChatMessage> asked)
         {
             bool fromButton = deleteConversation.Focused;
-            int removed = messenger.Remove(peer, asked);
-            var left = new HashSet<ChatMessage>(messenger.With(peer));
-            unread.RemoveWhere(m => string.Equals(m.Peer, peer, StringComparison.OrdinalIgnoreCase) && !left.Contains(m));
+            int removed = ShownMessages.Remove(peer, asked);
+            var left = new HashSet<ChatMessage>(ShownMessages.With(peer));
+            unread.RemoveWhere(m => m.IsDmr == dmrShown && string.Equals(m.Peer, peer, StringComparison.OrdinalIgnoreCase) && !left.Contains(m));
             if (removed > 0)
             {
-                AddDetail("Conversation with " + peer + " deleted: " + Count(removed, "message", "messages") + "." +
+                AddDetail("Conversation with " + MessagePeerTitle(peer) + " deleted: " + Count(removed, "message", "messages") + "." +
                     ((left.Count > 0) ? " " + Count(left.Count, "message", "messages") + " that came in meanwhile " + ((left.Count == 1) ? "is" : "are") + " kept." : ""));
                 SaveMessages();
             }
             if (left.Count == 0 && string.Equals(currentPeer, peer, StringComparison.OrdinalIgnoreCase))
             {
                 currentPeer = null;
-                if (string.Equals(messageTo.Text.Trim(), peer, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(messageTo.Text.Trim(), peer, StringComparison.OrdinalIgnoreCase) || (dmrShown && messageTo.Text.Trim() == DmrToText(peer)))
                 {
                     messageTo.Text = "";
                 }
@@ -700,6 +793,10 @@ namespace OpenGD77Companion
         private void OnMessageChanged(ChatMessage m)
         {
             SaveMessages();
+            if (m.IsDmr != dmrShown)
+            {
+                return; // the other kind's list is not on show
+            }
             RefreshConversations();
             if (currentPeer != null && string.Equals(m.Peer, currentPeer, StringComparison.OrdinalIgnoreCase))
             {
@@ -709,14 +806,28 @@ namespace OpenGD77Companion
 
         private void OnMessageArrived(ChatMessage m)
         {
-            AddDetail("Message from " + m.Peer + ": " + m.Text);
+            AddDetail((m.IsDmr ? "DMR text from " : "Message from ") + m.Peer + ": " + m.Text);
             unread.Add(m);
             bool front = Form.ActiveForm == this;
+            if (m.IsDmr != dmrShown)
+            {
+                // The other kind: the page stays as it is; its key's number goes up.
+                UpdateMessagesHeader();
+                if (settings.SoundOnMessage)
+                {
+                    SystemSounds.Exclamation.Play();
+                }
+                if (settings.FlashOnMessage && !front)
+                {
+                    NativeMethods.Flash(this);
+                }
+                return;
+            }
             if (currentPeer == null && messageTo.Text.Trim().Length == 0 && messageText.Box.TextLength == 0)
             {
                 // Nothing picked and nothing being written: show this one, ready for a reply.
                 currentPeer = m.Peer;
-                messageTo.Text = m.Peer;
+                messageTo.Text = m.IsDmr ? DmrToText(m.Peer) : m.Peer;
             }
             RefreshConversations();
             if (currentPeer != null && string.Equals(m.Peer, currentPeer, StringComparison.OrdinalIgnoreCase))
@@ -744,7 +855,7 @@ namespace OpenGD77Companion
                 return;
             }
             int before = unread.Count;
-            unread.RemoveWhere(m => string.Equals(m.Peer, currentPeer, StringComparison.OrdinalIgnoreCase));
+            unread.RemoveWhere(m => m.IsDmr == dmrShown && string.Equals(m.Peer, currentPeer, StringComparison.OrdinalIgnoreCase));
             if (unread.Count != before)
             {
                 conversations.Invalidate();
@@ -760,13 +871,24 @@ namespace OpenGD77Companion
                 return;
             }
             SetBadge(messagesPage, (unread.Count > 0) ? unread.Count.ToString(CultureInfo.InvariantCulture) + " new" : "", Tone.Amber);
+            UpdateKindKeys();
+        }
+
+        private void SetConversationSub(string text)
+        {
+            if (conversationSub.Text != text)
+            {
+                conversationSub.Text = text;
+                PlaceConversationTitle();
+            }
         }
 
         private void SaveMessagesCsv()
         {
-            var list = new List<ChatMessage>(messenger.All);
+            var list = new List<ChatMessage>(ShownMessages.All);
             list.Sort((a, b) => a.WhenUtc.CompareTo(b.WhenUtc));
-            SaveCsv("APRS messages", "all " + Count(list.Count, "message", "messages"), () => Csv.Messages(list));
+            bool dmr = dmrShown;
+            SaveCsv(dmr ? "DMR messages" : "APRS messages", "all " + Count(list.Count, "message", "messages"), () => Csv.Messages(list, dmr));
         }
     }
 }

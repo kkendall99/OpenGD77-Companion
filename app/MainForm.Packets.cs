@@ -147,7 +147,7 @@ namespace OpenGD77Companion
                         return new Cell { Text = WhereText((p.Decoded != null) ? p.Decoded.Position : null, lat, lon, settings.Metric) };
                     }
                 default:
-                    return new Cell { Text = PacketDetails(p.Decoded, settings.Metric) };
+                    return new Cell { Text = PacketDetails(p.Decoded, settings.Metric, settings.WeatherCelsius) };
             }
         }
 
@@ -175,9 +175,9 @@ namespace OpenGD77Companion
         }
 
         // What a packet says; a message says whom it is for.
-        internal static string PacketDetails(AprsDecoded d, bool metric)
+        internal static string PacketDetails(AprsDecoded d, bool metric, bool celsius)
         {
-            return HeardList.PacketText(d, metric);
+            return HeardList.PacketText(d, metric, celsius);
         }
 
         private void OnPacketAdded()
@@ -214,7 +214,7 @@ namespace OpenGD77Companion
             {
                 PacketRecord p = all[i];
                 if (find.Length > 0 && !Has(p.From, find) && !Has(p.Via, find) &&
-                    !Has((p.Decoded != null) ? p.Decoded.Kind : "", find) && !Has(PacketDetails(p.Decoded, metric), find) &&
+                    !Has((p.Decoded != null) ? p.Decoded.Kind : "", find) && !Has(PacketDetails(p.Decoded, metric, settings.WeatherCelsius), find) &&
                     !Has(p.Frame.InfoText, find))
                 {
                     continue;
@@ -250,7 +250,7 @@ namespace OpenGD77Companion
             MyLocation(out lat, out lon);
             var list = new List<PacketRecord>(packetRows);
             list.Reverse(); // oldest first, as a log is read
-            SaveCsv("APRS packets", "the " + Count(list.Count, "packet", "packets") + " shown in the list", () => Csv.Packets(list, lat, lon, settings.Metric));
+            SaveCsv("APRS packets", "the " + Count(list.Count, "packet", "packets") + " shown in the list", () => Csv.Packets(list, lat, lon, settings.Metric, settings.WeatherCelsius));
         }
     }
 }

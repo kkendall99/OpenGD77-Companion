@@ -25,6 +25,7 @@ namespace OpenGD77Companion.Tests
         public static void Run()
         {
             JsonChecks();
+            DmrJsonChecks();
             NetworkChecks();
             ServerChecks();
         }
@@ -74,6 +75,34 @@ namespace OpenGD77Companion.Tests
             Check(!q.TryLong("n", out l, ref problem) && problem != null, "a number in quotes is not taken as a number");
             problem = null;
             Check(q.TryLong("m", out l, ref problem) && l == 7, "7.0 is the whole number 7");
+        }
+
+        // A DMR call and a caller as GET /api/dmr/calls and /api/dmr/callers give them.
+        private static void DmrJsonChecks()
+        {
+            var known = new DmrIdRecord { Id = 3104123, Callsign = "W7ABC", FirstName = "Kevin", LastName = "Jones", City = "Phoenix", State = "Arizona", Country = "United States" };
+            var c = new DmrCall
+            {
+                StartUtc = new DateTime(2026, 12, 13, 21, 2, 11, 250, DateTimeKind.Utc), Ms = 14000, Id = 3104123, To = 3104, Slot = 1, ColourCode = 1,
+                FrequencyHz = 449625000, Channel = "AZ Statewide", RadioName = "", Dbm = -73,
+            };
+            var o = Json.Parse(Json.Write(DmrJson.Call(c, known, "", "a.wav"))) as JsonObject;
+            Check(o != null && o.Text("key") == "20261213210211250-3104123" && o.Text("callsign") == "W7ABC" && o.Text("name") == "Kevin" &&
+                  o.Text("caller") == "W7ABC Kevin" && o.Text("from") == "Phoenix, Arizona" && o.Text("talkGroupName") == "Arizona" &&
+                  o.Text("channel") == "AZ Statewide" && o.Text("recording") == "a.wav" && o.Text("start") == "2026-12-13T21:02:11.250Z",
+                  "a DMR call in JSON: " + Json.Write(o));
+            Check(o != null && Convert.ToInt64(o["talkGroup"]) == 3104 && Convert.ToInt64(o["dbm"]) == -73 && Convert.ToInt64(o["slot"]) == 1 &&
+                  Equals(o["private"], false) && Equals(o["talking"], false), "its numbers and flags");
+            c.Private = c.ForMe = true;
+            c.To = 3104555;
+            c.Dbm = DmrCall.NoSignal;
+            o = Json.Parse(Json.Write(DmrJson.Call(c, null, "", null))) as JsonObject;
+            Check(o != null && o["talkGroup"] == null && Convert.ToInt64(o["to"]) == 3104555 && Equals(o["forMe"], true) && o["dbm"] == null &&
+                  o["callsign"] == null && o.Text("caller") == "ID 3104123" && o["recording"] == null, "a private call to me, nobody known: " + Json.Write(o));
+            o = Json.Parse(Json.Write(DmrJson.Caller(3104123, known))) as JsonObject;
+            Check(o != null && Equals(o["known"], true) && o.Text("lastName") == "Jones" && o.Text("country") == "United States", "a caller the list knows");
+            o = Json.Parse(Json.Write(DmrJson.Caller(1, null))) as JsonObject;
+            Check(o != null && Equals(o["known"], false) && o["callsign"] == null && o.Text("from") == "", "one it does not");
         }
 
         // ------------------------------------------------------------------

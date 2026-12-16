@@ -12,8 +12,10 @@
 // nothing after, for EndAfterMs. The radio numbers the frames it makes, so a
 // gap with no frames missing is the squelch closing, not sound lost on the
 // way; and a gap whose frames then arrive in a bunch and catch up was sound
-// held up on the way, and stays one recording. Three things here, none of
-// which knows about Windows:
+// held up on the way, and stays one recording. On DMR each caller is a
+// recording of their own (the radio's CALL, link version 14): two stations
+// who follow each other without a pause are two recordings, each with its
+// caller. Three things here, none of which knows about Windows:
 //
 //   SoundRecorder  frames to recordings, on the link's thread. While Hold is
 //                  on it takes the frames with recording off too, so that the
@@ -44,8 +46,28 @@ namespace OpenGD77Companion.Core
         public DateTime StartUtc;
         public string Channel = "";     // the channel's name as the radio said it, or VFO A / VFO B
         public long FrequencyHz;
-        public string Mode = "";        // FM, FMN or DMR
+        public string Mode = "";        // FMW, FMN or DMR
         public int Ms;                  // how long
+        public int CallerId;            // on DMR, who was talking (the radio's CALL); 0 when not known
+        public int CallerTo;            // the talk group, or the ID a private call was for
+        public bool CallerPrivate;
+        public string CallerName = "";  // the radio's name for the caller; "" when it had only the number
+
+        public bool HasCaller { get { return CallerId > 0; } }
+
+        // Takes the caller of a DMR call.
+        public void SetCaller(DmrTalker talker)
+        {
+            CallerId = talker.Id;
+            CallerTo = talker.To;
+            CallerPrivate = talker.Private;
+            CallerName = talker.Name;
+        }
+
+        public bool IsCaller(DmrTalker talker)
+        {
+            return talker != null && talker.Id == CallerId && talker.To == CallerTo && talker.Private == CallerPrivate;
+        }
 
         // "0:07", "12:40", "1:02:03".
         public static string LengthText(int ms)
@@ -459,14 +481,35 @@ namespace OpenGD77Companion.Core
 
         public long FrequencyHz { get { return going ? current.FrequencyHz : 0; } }
 
-        // A frame from the radio, and where the radio is.
-        public void Take(SoundFrame frame, RadioStatus radio)
+        // A frame from the radio, where the radio is, and on DMR who is
+        // talking as the radio last said it (null: nobody, or not known).
+        public void Take(SoundFrame frame, RadioStatus radio, DmrTalker caller = null)
         {
             if (!(on || hold) || frame == null)
             {
                 return;
             }
             long now = clock.NowMs;
+            if (frame.Source != SoundSource.Dmr)
+            {
+                caller = null;
+            }
+            if (going && caller != null)
+            {
+                Recording latest = gap ? after : current;
+                if (!latest.HasCaller || (!latest.IsCaller(caller) && (gap || Ms < RelabelMs)))
+                {
+                    latest.SetCaller(caller); // the caller is told a moment after their sound begins: a recording just begun, or begun at a pause, is theirs
+                }
+                else if (!latest.IsCaller(caller))
+                {
+                    Finish(); // another station: a recording of their own, from this frame
+                }
+                else
+                {
+                    latest.CallerName = caller.Name; // the name their radio sends, come a second in
+                }
+            }
             if (going && gap)
             {
                 // How far ahead of a steady flow from the first frame after the
@@ -505,6 +548,10 @@ namespace OpenGD77Companion.Core
                 count = 0;
                 current = new Recording { StartUtc = DateTime.UtcNow };
                 Label(current, frame, radio);
+                if (caller != null)
+                {
+                    current.SetCaller(caller);
+                }
                 shaper.Start();
                 meterDb = peakDb = MeterFloorDb;
                 meterAt = peakAt = now;
@@ -531,6 +578,10 @@ namespace OpenGD77Companion.Core
                     gapNumber = frame.Number;
                     after = new Recording { StartUtc = DateTime.UtcNow };
                     Label(after, frame, radio);
+                    if (caller != null)
+                    {
+                        after.SetCaller(caller);
+                    }
                 }
             }
 
@@ -563,11 +614,16 @@ namespace OpenGD77Companion.Core
             }
         }
 
-        private static void Label(Recording r, SoundFrame frame, RadioStatus radio)
+        // What a recording made on the VFO is named in place of "VFO A": the
+        // satellite the radio is kept on (the Satellites page says). Null: none.
+        public volatile string VfoName;
+
+        private void Label(Recording r, SoundFrame frame, RadioStatus radio)
         {
+            string named = VfoName;
             r.FrequencyHz = (radio != null) ? radio.FrequencyHz : 0;
-            r.Channel = (radio != null) ? radio.ChannelName : "";
-            r.Mode = (frame.Source == SoundSource.Dmr) ? "DMR" : (radio != null && radio.IsFm) ? radio.ModeText : "FM";
+            r.Channel = (radio == null) ? "" : (named != null && radio.IsVfo) ? named : radio.ChannelName;
+            r.Mode = (frame.Source == SoundSource.Dmr) ? "DMR" : (radio != null && radio.IsFm) ? radio.ModeText : RadioSettings.Modes[0];
         }
 
         private void Silence(int n)
@@ -886,10 +942,12 @@ namespace OpenGD77Companion.Core
         }
 
         // The file, when it began (UTC), the frequency, the mode, how long,
-        // and last the channel's name, which may hold spaces.
+        // the channel's name, which may hold spaces; then, from 1.17, on DMR
+        // the caller's ID, tg or pc, the talk group or ID called and the
+        // radio's name for the caller, which older versions pass over.
         private static string Line(Recording r)
         {
-            return string.Join("\t", new[]
+            var f = new List<string>
             {
                 r.File,
                 r.StartUtc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture),
@@ -897,7 +955,15 @@ namespace OpenGD77Companion.Core
                 r.Mode,
                 r.Ms.ToString(CultureInfo.InvariantCulture),
                 (r.Channel ?? "").Replace('\t', ' '),
-            });
+            };
+            if (r.HasCaller)
+            {
+                f.Add(r.CallerId.ToString(CultureInfo.InvariantCulture));
+                f.Add(r.CallerPrivate ? "pc" : "tg");
+                f.Add(r.CallerTo.ToString(CultureInfo.InvariantCulture));
+                f.Add((r.CallerName ?? "").Replace('\t', ' '));
+            }
+            return string.Join("\t", f);
         }
 
         private static Recording Parse(string line)
@@ -913,7 +979,18 @@ namespace OpenGD77Companion.Core
             {
                 return null;
             }
-            return new Recording { File = f[0], StartUtc = start, FrequencyHz = hz, Mode = f[3], Ms = ms, Channel = f[5] };
+            // FM in a line written before 1.17 is FMW (RadioSettings.Modes).
+            var r = new Recording { File = f[0], StartUtc = start, FrequencyHz = hz, Mode = RadioSettings.ModeWord(f[3]), Ms = ms, Channel = f[5] };
+            int id, to;
+            if (f.Length >= 10 && int.TryParse(f[6], NumberStyles.None, CultureInfo.InvariantCulture, out id) && id > 0 && id <= DmrTalker.MaxId &&
+                (f[7] == "tg" || f[7] == "pc") && int.TryParse(f[8], NumberStyles.None, CultureInfo.InvariantCulture, out to) && to > 0 && to <= DmrTalker.MaxId)
+            {
+                r.CallerId = id;
+                r.CallerPrivate = f[7] == "pc";
+                r.CallerTo = to;
+                r.CallerName = f[9];
+            }
+            return r;
         }
     }
 

@@ -943,7 +943,7 @@ namespace OpenGD77Companion
             AddDetail("Waterfall: tune to " + RadioSettings.FrequencyText(hz) + " MHz: " + result + ".");
             if (ok)
             {
-                SayWater("The radio is on " + RadioSettings.FrequencyText(hz) + " MHz FM, on its VFO. Back returns it to where it was.", Tone.Green, false);
+                SayWater("The radio is on " + RadioSettings.FrequencyText(hz) + " MHz " + RadioSettings.Modes[0] + ", on its VFO. Back returns it to where it was.", Tone.Green, false);
             }
             else
             {

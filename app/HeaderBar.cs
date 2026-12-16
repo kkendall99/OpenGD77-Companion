@@ -5,9 +5,10 @@
 // the radio, in large type: connected (green; the callsign, and beside it the
 // radio's front panel: two lights and a display with the channel, the
 // frequency and the signal meter, RadioDisplay.cs, and beside the display
-// two keys for channel up and down, three that work the radio's scan and
-// one, Listen, that plays what the radio hears on this PC, RadioKey.cs, with
-// the volume knob for that sound over it, VolumeKnob.cs, and at the far right
+// two keys for channel up and down (while the radio scans, the way its scan
+// goes), Scan, Skip and Input, one, Listen, that plays what the radio hears on
+// this PC, RadioKey.cs, with the volume knob for that sound over it,
+// VolumeKnob.cs, SQL with the squelch knob over it, and at the far right
 // PTT, held to talk on the radio from this PC; the
 // mode and the power on the display are clicked to change them), looking for
 // the radio
@@ -68,14 +69,15 @@ namespace OpenGD77Companion
         private readonly RadioDisplay display = new RadioDisplay();
         private Rectangle displayBox;                      // where the radio's panel is drawn; empty when it is not
         private bool hoverDisplay;
-        private readonly RadioKey[] keys = new RadioKey[RadioDisplay.Keys];   // Scan, Nuisance, Continue, channel up and down, Listen: on the panel, beside its glass
+        private bool hoverHeat;                            // the pointer is on the glass's temperature
+        private readonly RadioKey[] keys = new RadioKey[RadioDisplay.Keys];   // Scan, Skip, Input, channel up and down, Listen, PTT, SQL: on the panel, beside its glass
         private bool keysShown;
         private string keysState;                          // what the keys were last drawn for; null before the first time
         private readonly long[] keyActedAt = { Clock.LongAgo, Clock.LongAgo, Clock.LongAgo }; // when each scan key's press last went to the radio
         private int hoverFlag;                             // what is clicked on the glass that the pointer is over: RadioDisplay.FlagMode, FlagPower, FlagName..., or none
         private int pressedFlag;                           // and the one the mouse's button went down on
         private long hoverFigure;                          // the figure of the frequency the pointer is over, by what it counts in Hz; 0 for none
-        private long keyTurnedAt = Clock.LongAgo;          // when the Scan key last changed between SCAN and STOP
+        private long keyTurnedAt = Clock.LongAgo;          // when the Scan key last went lit or dark
         private long listenActedAt = Clock.LongAgo;        // when a press of the Listen key last switched the sound
         private string listenState;                        // what the Listen key was last drawn for; null before the first time
         private readonly VolumeKnob knob = new VolumeKnob(); // the volume of the radio's sound on this PC, over the Listen key
@@ -83,6 +85,16 @@ namespace OpenGD77Companion
         private string talkState;                          // what SetTalk last showed
         private string knobTip;                            // what the knob's tip last said
         private long volumeUntil = Clock.LongAgo;          // the display shows the volume until then, and while the knob is held
+        private readonly VolumeKnob squelchKnob = new VolumeKnob(RadioDisplay.SquelchSteps)   // the radio's squelch, over the SQL key: 0 open, 20 steps of 5%
+        {
+            DotEvery = 2,
+            PitchAt100 = 4,
+            AccessibleName = "Squelch",
+            ValueWords = v => (v <= 0) ? "Open" : (v * 5).ToString(CultureInfo.InvariantCulture) + "%",
+        };
+        private long squelchUntil = Clock.LongAgo;         // the display shows the squelch until then, and while its knob is held
+        private string squelchState;                       // what SetSquelch last showed
+        private long squelchActedAt = Clock.LongAgo;       // when a press of the SQL key last went to the radio
         public const int VolumeShownMs = 1500;
         private int[] perMinute = new int[Minutes];
         private DateTime lastMinute = DateTime.MinValue;   // the minute the last bar stands for, local time
@@ -97,14 +109,26 @@ namespace OpenGD77Companion
         public event Action<int> TabSelected;
 
         // A key on the radio's panel was pressed: Connection.ScanStart or
-        // ScanStop (the Scan key, by whether the radio is scanning),
-        // ScanNuisance, ScanContinue. Raised for a dim key as well: the window
+        // ScanStop (the Scan key, by whether the radio is scanning), or
+        // ScanNuisance (the Skip key). Raised for a dim key as well: the window
         // then says why it does nothing. The answer is true when the press went
         // to the radio, false when it only raised a sentence.
         public event Func<string, bool> ScanAsked;
 
-        // The channel-up key (true) or the channel-down key was pressed.
+        // The channel-up key (true) or the channel-down key was pressed:
+        // while the radio scans, the way its scan is to go.
         public event Action<bool> StepAsked;
+
+        // The Input key was pressed: reverse repeater on, or off again.
+        // Raised for a dim key as well. True when the press went to the radio.
+        public event Func<bool> InputAsked;
+
+        // The SQL key was pressed: the squelch opened, or closed again.
+        // Raised for a dim key as well. True when the press went to the radio.
+        public event Func<bool> SquelchKeyAsked;
+
+        // The squelch knob was turned: 0 (open) to 20 (100%), 5% a step.
+        public event Action<int> SquelchTurned;
 
         // The Listen key was pressed. Raised for a dim key as well. The
         // answer is true when the press switched the sound on or off.
@@ -164,11 +188,12 @@ namespace OpenGD77Companion
                 bool step = i == RadioDisplay.KeyUp || i == RadioDisplay.KeyDown;
                 bool listen = i == RadioDisplay.KeyListen;
                 bool ptt = i == RadioDisplay.KeyPtt;
+                bool squelch = i == RadioDisplay.KeySquelch;
                 keys[i] = new RadioKey
                 {
                     Text = RadioDisplay.KeyWords[i],
                     AccessibleName = RadioDisplay.KeyNames[i],
-                    HasLamp = i == 0 || ptt,
+                    HasLamp = ptt,
                     RedLamp = ptt,
                     LampAbove = ptt,
                     HoldToUse = ptt,
@@ -176,9 +201,9 @@ namespace OpenGD77Companion
                     Arrow = (i == RadioDisplay.KeyUp) ? 1 : (i == RadioDisplay.KeyDown) ? -1 : 0,
                     EveryClick = step,
                     // Tab goes through them as they stand, left to right:
-                    // the two channel keys, the three for the scan, Listen,
-                    // the knob, PTT.
-                    TabIndex = step ? i - RadioDisplay.KeyUp : listen ? RadioDisplay.KeyListen : ptt ? RadioDisplay.Keys : i + 2,
+                    // the two channel keys, Scan, Skip and Input, Listen and
+                    // its knob, SQL and its knob, PTT.
+                    TabIndex = step ? i - RadioDisplay.KeyUp : listen ? 5 : squelch ? 7 : ptt ? 9 : i + 2,
                 };
                 if (ptt)
                 {
@@ -193,7 +218,7 @@ namespace OpenGD77Companion
                 HasTip(keys[i]);
                 Controls.Add(keys[i]);
             }
-            knob.TabIndex = RadioDisplay.KeyListen + 1; // after Listen, before PTT
+            knob.TabIndex = 6; // after Listen, before SQL
             knob.Turned += v =>
             {
                 ShowKnobTip();
@@ -202,17 +227,29 @@ namespace OpenGD77Companion
             knob.Touched += () =>
             {
                 volumeUntil = Clock.Now + VolumeShownMs;
+                squelchUntil = Clock.LongAgo; // the knob handled last has the display's row
                 ShowVolume();
             };
             knob.PointerPressed += () => KeyboardLeaving?.Invoke();
             HasTip(knob);
             Controls.Add(knob);
+            squelchKnob.TabIndex = 8; // after SQL, before PTT
+            squelchKnob.Turned += v => SquelchTurned?.Invoke(v);
+            squelchKnob.Touched += () =>
+            {
+                squelchUntil = Clock.Now + VolumeShownMs;
+                volumeUntil = Clock.LongAgo;
+                ShowVolume();
+            };
+            squelchKnob.PointerPressed += () => KeyboardLeaving?.Invoke();
+            HasTip(squelchKnob);
+            Controls.Add(squelchKnob);
             ShowKnobTip();
             SetTimer();
         }
 
         // A press of a key. A double-click is two presses to Windows, and the
-        // second would find the Scan key reading STOP and undo the first, or
+        // second would find the Scan key lit and undo the first, or
         // take a second channel out of the scan. The key itself drops the
         // press Windows calls the second of a double-click (RadioKey.OnClick).
         // Windows does not call it one when the pointer moved a few pixels
@@ -220,11 +257,10 @@ namespace OpenGD77Companion
         // longer than a double-click lasts after a press that went to the
         // radio, another press of that same key is passed over. Not of the
         // other keys, and not after a press that only raised a sentence:
-        // Nuisance a moment too early, then again when the scan has stopped,
+        // Skip a moment too early, then again when the scan has stopped,
         // is two presses that were both meant. A press of the Scan key in the
-        // moment after its word has changed under the finger (the scan ended
-        // by itself) is passed over too: it was meant for the word that was
-        // there.
+        // moment after it went lit or dark under the finger (the scan ended
+        // by itself) is passed over too: it was meant for the key as it was.
         //
         // The two channel keys are the other way about: every press is a
         // channel, two quick ones are two.
@@ -245,6 +281,19 @@ namespace OpenGD77Companion
                 }
                 return;
             }
+            if (which == RadioDisplay.KeySquelch)
+            {
+                // Open and closed again by a double-click would be nothing done.
+                if (now - squelchActedAt >= SystemInformation.DoubleClickTime + Theme.KeyRestMs)
+                {
+                    Func<bool> wanted = SquelchKeyAsked;
+                    if (wanted != null && wanted())
+                    {
+                        squelchActedAt = now;
+                    }
+                }
+                return;
+            }
             if (which >= RadioDisplay.ScanKeys)
             {
                 StepAsked?.Invoke(which == RadioDisplay.KeyUp);
@@ -254,12 +303,20 @@ namespace OpenGD77Companion
             {
                 return;
             }
+            if (which == RadioDisplay.KeyInput)
+            {
+                Func<bool> wanted = InputAsked;
+                if (wanted != null && wanted())
+                {
+                    keyActedAt[which] = now;
+                }
+                return;
+            }
             if (which == 0 && now - keyTurnedAt < Theme.KeyTurnMs)
             {
                 return;
             }
-            string what = (which == 1) ? Connection.ScanNuisance
-                        : (which == 2) ? Connection.ScanContinue
+            string what = (which == RadioDisplay.KeySkip) ? Connection.ScanNuisance
                         : display.Scanning ? Connection.ScanStop : Connection.ScanStart;
             Func<string, bool> asked = ScanAsked;
             if (asked != null && asked(what))
@@ -354,6 +411,21 @@ namespace OpenGD77Companion
             }
         }
 
+        // The DMR station talking, on the display (RadioDisplay.Caller); null
+        // for nobody.
+        public void SetCaller(DisplayCaller caller)
+        {
+            if ((caller == null) ? display.Caller == null : caller.Same(display.Caller))
+            {
+                return;
+            }
+            display.Caller = caller;
+            if (PanelShown)
+            {
+                Invalidate(displayBox);
+            }
+        }
+
         // The radio as it last described itself; null when not connected.
         // The frequency the figures on the glass were clicked to, shown until
         // the radio is on it; -1 for the radio's own.
@@ -394,6 +466,19 @@ namespace OpenGD77Companion
             ShowKeys();
         }
 
+        // The temperature's units: degrees Celsius, or Fahrenheit.
+        public void SetCelsius(bool celsius)
+        {
+            if (display.Celsius != celsius)
+            {
+                display.Celsius = celsius;
+                if (PanelShown)
+                {
+                    Invalidate(displayBox);
+                }
+            }
+        }
+
         // The radio's lights and signal meter as it last reported them; null
         // when it has not, or cannot. Called many times a second: nothing is
         // drawn unless the picture changes.
@@ -411,17 +496,25 @@ namespace OpenGD77Companion
             SetTimer();
         }
 
-        // The keys as the radio's scan stands: Scan lit, and reading STOP,
-        // while it scans; Nuisance and Continue bright while the scan is
-        // stopped on a channel. With firmware that does not scan for the PC
-        // all three are dim.
+        // The keys as the radio stands: Scan lit while it scans (it reads
+        // SCAN throughout: the user, 16 December 2026); Skip bright while the scan is stopped on a channel; the two
+        // channel keys, while it scans, the way the scan goes, the one it
+        // goes lit; Input bright on a channel or VFO with an offset, and lit
+        // while the radio listens on the input. With firmware that does not
+        // scan for the PC the scan's keys are dim.
         private void ShowKeys()
         {
             bool knows = radio != null && radio.KnowsScan;
             bool scanning = knows && display.Scanning;
             bool stopped = knows && display.ScanStopped && !radio.IsVfo;
             bool steps = radio != null && radio.KnowsChannels;
-            string state = (radio == null) ? "none" : "radio" + (knows ? "k" : "") + (scanning ? "s" : "") + (stopped ? "p" : "") + (radio.IsVfo ? "v" : "") + (steps ? "c" : "");
+            bool ways = scanning && radio.KnowsScanWay;
+            bool down = ways && display.ScanDown;
+            bool input = radio != null && radio.KnowsInput;
+            bool reversed = input && radio.Reversed;
+            bool shifted = radio != null && radio.ShiftHz != 0;
+            string state = (radio == null) ? "none" : "radio" + (knows ? "k" : "") + (scanning ? "s" : "") + (stopped ? "p" : "") + (radio.IsVfo ? "v" : "") + (steps ? "c" : "")
+                         + (ways ? "w" : "") + (down ? "d" : "") + (input ? "i" : "") + (reversed ? "r" : "") + (shifted ? "o" : "");
             if (state == keysState)
             {
                 return;
@@ -429,38 +522,76 @@ namespace OpenGD77Companion
             keysState = state;
             Invalidate(); // the word over the callsign says SCANNING while it does
 
-            string word = scanning ? RadioDisplay.KeyWordScanning : RadioDisplay.KeyWords[0];
-            if (keys[0].Text != word)
+            if (keys[0].Lit != scanning)
             {
                 keyTurnedAt = Clock.Now;
             }
             keys[0].Ready = knows;
             keys[0].Lit = scanning;
-            keys[0].Text = word;
             keys[0].AccessibleName = scanning ? "Stop the scan" : "Scan";
-            keys[1].Ready = stopped;
-            keys[2].Ready = stopped;
-            keys[RadioDisplay.KeyUp].Ready = steps;
-            keys[RadioDisplay.KeyDown].Ready = steps;
+            keys[RadioDisplay.KeySkip].Ready = stopped;
+            keys[RadioDisplay.KeyInput].Ready = input && (shifted || reversed);
+            keys[RadioDisplay.KeyInput].Lit = reversed;
+            keys[RadioDisplay.KeyInput].AccessibleName = reversed ? "Input: listening on the repeater's input. Go back" : "Input";
+            keys[RadioDisplay.KeyUp].Ready = steps || scanning;
+            keys[RadioDisplay.KeyDown].Ready = steps || scanning;
+            keys[RadioDisplay.KeyUp].Lit = ways && !down;
+            keys[RadioDisplay.KeyDown].Lit = ways && down;
+            keys[RadioDisplay.KeyUp].AccessibleName = scanning ? "Scan upwards" : "Channel up";
+            keys[RadioDisplay.KeyDown].AccessibleName = scanning ? "Scan downwards" : "Channel down";
             // One short line each: they are shown under the panel (PointAt).
             const string olderStep = "Changing channel from here needs newer firmware on the radio.";
-            SetKeyTip(keys[RadioDisplay.KeyUp], steps ? "Channel up, in the zone picked on the Channel page." : olderStep);
-            SetKeyTip(keys[RadioDisplay.KeyDown], steps ? "Channel down, in the zone picked on the Channel page." : olderStep);
+            const string olderWay = "Goes on with the scan when it has stopped. Its way needs newer firmware.";
+            SetKeyTip(keys[RadioDisplay.KeyUp], ways ? "Scan upwards. Stopped on a channel, the scan goes on from it."
+                : scanning ? olderWay
+                : steps ? "Channel up, in the zone picked on the Channel page." : olderStep);
+            SetKeyTip(keys[RadioDisplay.KeyDown], ways ? "Scan downwards. Stopped on a channel, the scan goes on from it."
+                : scanning ? olderWay
+                : steps ? "Channel down, in the zone picked on the Channel page." : olderStep);
 
             const string older = "Scanning from here needs newer firmware on the radio.";
             bool vfo = radio != null && radio.IsVfo;
-            const string onVfo = "Works on a scan of channels, not on the VFO.";
             SetKeyTip(keys[0], !knows ? older
                 : scanning ? "Stop the scan and stay on this channel."
-                : "Scan the zone the radio is on. It stops where it hears something.");
-            SetKeyTip(keys[1], !knows ? older
+                : "Scan the zone picked on the Channel page. It stops where it hears something.");
+            SetKeyTip(keys[RadioDisplay.KeySkip], !knows ? older
                 : stopped ? "Leave this channel out of this scan, and go on."
-                : vfo ? onVfo
+                : vfo ? "Works on a scan of channels, not on the VFO."
                 : "Leaves a channel out of the scan, once the scan has stopped on it.");
-            SetKeyTip(keys[2], !knows ? older
-                : stopped ? "Go on with the scan. This channel stays in it."
-                : vfo ? onVfo
-                : "Goes on with the scan, once it has stopped on a channel.");
+            SetKeyTip(keys[RadioDisplay.KeyInput], !input ? "Listening on a repeater's input from here needs newer firmware on the radio."
+                : reversed ? "Listening on the repeater's input, transmitting on its output. Press to go back."
+                : shifted ? "Listen on the repeater's input. Press again to go back."
+                : "For a channel with an offset: listens on the repeater's input.");
+        }
+
+        // The squelch as the radio has it. known: its firmware sets it for
+        // the PC; can: it has one now (FM); on: it is not open; steps: where
+        // the knob stands, 0 to 20, 5% a step (while the squelch is open, the
+        // place it goes back to). Called many times a second: nothing is
+        // drawn unless it changes.
+        public void SetSquelch(bool known, bool can, bool on, int steps)
+        {
+            string state = (known ? "k" : "") + (can ? "c" : "") + (on ? "o" : "") + steps.ToString(CultureInfo.InvariantCulture);
+            squelchKnob.Follow(steps); // not while it is held: the hand on it decides
+            if (state == squelchState)
+            {
+                return;
+            }
+            squelchState = state;
+            RadioKey key = keys[RadioDisplay.KeySquelch];
+            key.Ready = can;
+            key.Lit = can && on;
+            key.AccessibleName = !can ? "Squelch" : on ? "Squelch: on. Open it" : "Squelch: open. Close it";
+            const string older = "Setting the squelch from here needs newer firmware on the radio.";
+            const string dmr = "A DMR channel has no squelch. The squelch is for FMW and FMN.";
+            SetKeyTip(key, !known ? older : !can ? dmr
+                : on ? "Squelch on. Press to open it and hear everything."
+                : "Squelch open. Press to close it again.");
+            squelchKnob.Ready = can;
+            squelchKnob.Lit = can && on;
+            SetKeyTip(squelchKnob, !known ? older : !can ? dmr
+                : "Squelch: " + ((steps <= 0) ? "open" : (steps * 5).ToString(CultureInfo.InvariantCulture) + "%") + ". Drag it, or turn the mouse wheel.");
+            ShowVolume();
         }
 
         // The volume as set on the Settings page, or at the start: the knob
@@ -472,12 +603,15 @@ namespace OpenGD77Companion
             ShowVolume();
         }
 
-        // The display shows the volume while the knob is held and for a
-        // moment after it was last handled.
+        // The display shows the volume, or the squelch, while its knob is
+        // held and for a moment after it was last handled.
         private void ShowVolume()
         {
-            bool shown = knob.Held || Clock.Now < volumeUntil;
-            if (display.ShowVolume(knob.Value, shown) && PanelShown)
+            long now = Clock.Now;
+            bool squelchShown = squelchKnob.Held || now < squelchUntil;
+            bool changed = squelchShown ? display.ShowSquelch(squelchKnob.Value, true)
+                                        : display.ShowVolume(knob.Value, knob.Held || now < volumeUntil);
+            if (changed && PanelShown)
             {
                 Invalidate(displayBox);
             }
@@ -529,10 +663,11 @@ namespace OpenGD77Companion
         // The PTT key as things stand: can the radio's firmware take this PC's
         // sound (dim when not), is it on the air (the key lit red), and where
         // the sound comes from, for its tip. Called many times a second:
-        // nothing is drawn unless it changes.
-        public void SetTalk(bool can, bool onAir, string from)
+        // nothing is drawn unless it changes. latched: the radio's PTT latch is
+        // on, so one press starts it and the next stops it.
+        public void SetTalk(bool can, bool onAir, string from, bool latched = false)
         {
-            string state = (can ? "c" : "") + (onAir ? "o" : "") + "|" + (from ?? "");
+            string state = (can ? "c" : "") + (onAir ? "o" : "") + (latched ? "l" : "") + "|" + (from ?? "");
             if (state == talkState)
             {
                 return;
@@ -541,9 +676,11 @@ namespace OpenGD77Companion
             RadioKey key = keys[RadioDisplay.KeyPtt];
             key.Ready = can;
             key.Lit = can && onAir;
-            key.AccessibleName = (can && onAir) ? "PTT: on the air, let go to stop" : "PTT: hold to talk";
+            key.AccessibleName = (can && onAir) ? (latched ? "PTT: on the air, press to stop" : "PTT: on the air, let go to stop")
+                               : latched ? "PTT: press to talk, press again to stop" : "PTT: hold to talk";
             SetKeyTip(key, !can ? "Talking from this PC needs newer firmware on the radio."
-                : onAir ? "On the air with " + from + ". Let go to stop."
+                : onAir ? "On the air with " + from + (latched ? ". Press again to stop." : ". Let go to stop.")
+                : latched ? "Press to talk, and once more to stop. The radio sends " + from + "."
                 : "Hold to talk. The radio sends " + from + ".");
         }
 
@@ -581,6 +718,12 @@ namespace OpenGD77Companion
                     knob.Bounds = knobBox;
                 }
                 knob.Plate = displayBox;
+                Rectangle squelchBox = display.SquelchKnobBox(displayBox, compact);
+                if (squelchKnob.Bounds != squelchBox)
+                {
+                    squelchKnob.Bounds = squelchBox;
+                }
+                squelchKnob.Plate = displayBox;
             }
             if (show == keysShown)
             {
@@ -591,7 +734,7 @@ namespace OpenGD77Companion
             {
                 // A key that goes away with the keyboard would hand it to
                 // whatever comes first: the window says where it goes.
-                bool focused = knob.Focused;
+                bool focused = knob.Focused || squelchKnob.Focused;
                 foreach (RadioKey key in keys)
                 {
                     focused |= key.Focused;
@@ -606,6 +749,7 @@ namespace OpenGD77Companion
                 key.Visible = show;
             }
             knob.Visible = show;
+            squelchKnob.Visible = show;
         }
 
         // Where the panel and its keys are, worked out whenever something
@@ -636,7 +780,7 @@ namespace OpenGD77Companion
 
         private static string Described(RadioStatus r)
         {
-            return (r == null) ? "" : r.CallWithSsid + "|" + r.ChannelName + "|" + r.FrequencyText + "|" + r.ModeText + "|" + r.Slot + "|" + r.ColourCode + "|" + r.ChannelShown + "|" + r.OffsetText + "|" + r.ToneText + "|" + (r.ToneScanning ? r.RxTone : "") + "|" + (r.KnowsScan ? "s" : "") + (r.IsVfo ? "v" : "");
+            return (r == null) ? "" : r.CallWithSsid + "|" + r.ChannelName + "|" + r.FrequencyText + "|" + r.ModeText + "|" + r.Slot + "|" + r.ColourCode + "|" + r.ChannelShown + "|" + r.OffsetText + "|" + r.ToneText + "|" + (r.ToneScanning ? r.RxTone : "") + "|" + (r.KnowsScan ? "s" : "") + (r.IsVfo ? "v" : "") + (r.Reversed ? "r" : "");
         }
 
         // counts: packets in each of the last Minutes minutes, the newest last;
@@ -754,7 +898,7 @@ namespace OpenGD77Companion
                 case BandState.Connected:
                     // Which radio, in green: the dot says it is connected.
                     // While the radio scans the word says so, in the light of
-                    // the SCAN flag on its glass and the lamp of its Scan key.
+                    // the SCAN flag on its glass and of its lit Scan key.
                     bool scanning = radio != null && display.Scanning;
                     color = scanning ? RadioDisplay.Glow : Theme.GreenBright;
                     return scanning ? "SCANNING" : (model ?? "CONNECTED");
@@ -893,6 +1037,7 @@ namespace OpenGD77Companion
             bool onDisplay = PanelShown && displayBox.Contains(e.Location);
             int flag = onDisplay ? display.FlagAt(e.Location) : RadioDisplay.FlagNone;
             long figure = (onDisplay && flag == RadioDisplay.FlagNone && radio != null && radio.KnowsSettings) ? display.FigureAt(e.Location) : 0;
+            bool heat = onDisplay && flag == RadioDisplay.FlagNone && figure == 0 && display.HeatAt(e.Location);
             Cursor = (tab >= 0 || flag != RadioDisplay.FlagNone || figure != 0) ? Cursors.Hand : Cursors.Default;
             if (tab != hoverTab)
             {
@@ -900,12 +1045,13 @@ namespace OpenGD77Companion
                 Invalidate();
             }
 
-            if (onDisplay != hoverDisplay || flag != hoverFlag || (figure != 0) != (hoverFigure != 0))
+            if (onDisplay != hoverDisplay || flag != hoverFlag || (figure != 0) != (hoverFigure != 0) || heat != hoverHeat)
             {
                 hoverDisplay = onDisplay;
+                hoverHeat = heat;
                 PointAt(this, (flag == RadioDisplay.FlagMode) ? ModeTip : (flag == RadioDisplay.FlagPower) ? PowerTip : (flag == RadioDisplay.FlagSlot) ? SlotTip : (flag == RadioDisplay.FlagColour) ? ColourTip
                               : (flag == RadioDisplay.FlagOffset) ? OffsetTip : (flag == RadioDisplay.FlagTone) ? ToneTip : (flag == RadioDisplay.FlagName) ? NameTip
-                              : (figure != 0) ? FigureTip : onDisplay ? DisplayTip : null);
+                              : (figure != 0) ? FigureTip : heat ? HeatTip : onDisplay ? DisplayTip : null);
                 SetHoverFlag(flag);
             }
             SetHoverFigure(figure);
@@ -948,6 +1094,7 @@ namespace OpenGD77Companion
                 hoverTab = -1;
                 hoverBar = -1;
                 hoverDisplay = false;
+                hoverHeat = false;
                 tip.SetToolTip(this, null);
                 Cursor = Cursors.Default;
                 Invalidate();
@@ -964,6 +1111,17 @@ namespace OpenGD77Companion
                 return (radio != null && !display.HasMeter && !radio.KnowsMeter)
                     ? "The lights and the signal meter need firmware " + Connection.FirmwareNeeded + "."
                     : null;
+            }
+        }
+
+        // The temperature is not clicked, but a glass gone red has to say why.
+        private string HeatTip
+        {
+            get
+            {
+                string limit = RadioHeat.LimitText(display.Celsius);
+                return display.Hot ? "The radio is hot: over " + limit + ". The display is red until it has cooled."
+                                   : "The radio's temperature. The display turns red over " + limit + ".";
             }
         }
 
@@ -1052,7 +1210,7 @@ namespace OpenGD77Companion
             keyTips[key] = text;
             if (tipOn == key)
             {
-                // The key changed under the pointer (SCAN to STOP): what is
+                // The key changed under the pointer (Scan lit or dark): what is
                 // showing is no longer true, what was waiting says the new.
                 bool waiting = tipWait.Enabled;
                 DropTip();
@@ -1500,7 +1658,7 @@ namespace OpenGD77Companion
             int caption = Theme.LegendHeight + Theme.S(2), figure = Theme.Title.Height;
             int block = caption + Theme.S(6) + Theme.S(34);
             int y = Math.Max(Theme.S(10), (r.Height - block) / 2);
-            Theme.DrawLegend(g, "Packets heard, last 30 minutes", new Rectangle(r.X, y, r.Width, caption), Theme.OnInkMuted, 1);
+            Theme.DrawLegend(g, "APRS packets heard, last 30 minutes", new Rectangle(r.X, y, r.Width, caption), Theme.OnInkMuted, 1);
             y += caption + Theme.S(6);
 
             string count = total.ToString("N0", CultureInfo.CurrentCulture);

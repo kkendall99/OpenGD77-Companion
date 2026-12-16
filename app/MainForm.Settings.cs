@@ -30,7 +30,9 @@ namespace OpenGD77Companion
         private TickLabel listenSwitch;
         private Slider volumeSlider;      // the same volume as the knob over the Listen key
         private TextLabel volumeText;
-        private Segmented unitChoice;      // these four are moved by the API too (MainForm.Api.cs)
+        private Segmented unitChoice;      // these six are moved by the API too (MainForm.Api.cs)
+        private Segmented weatherChoice;
+        private Segmented radioHeatChoice;
         private TickLabel messageSoundTick;
         private TickLabel messageFlashTick;
         private TickLabel softenTick;
@@ -95,21 +97,40 @@ namespace OpenGD77Companion
             bar.Controls.Add(open);
             bar.Controls.Add(detailsKey);
 
-            // Distances and weather
-            SettingGroup units = SettingsGroup("Distances and weather");
-            unitChoice = new Segmented { Compact = true, AccessibleName = "Units" };
-            unitChoice.SetChoices(new[] { "Miles, mph, \u00B0F", "Kilometres, km/h, \u00B0C" }, settings.Metric ? 1 : 0);
+            // Distance and temperature: three choices, each on its own
+            SettingGroup units = SettingsGroup("Distance and temp");
+            unitChoice = new Segmented { Compact = true, AccessibleName = "Distance" };
+            unitChoice.SetChoices(new[] { "Miles, mph, feet", "Kilometres, km/h, metres" }, settings.Metric ? 1 : 0);
             unitChoice.SelectedIndexChanged += (s, e) =>
             {
                 settings.Metric = unitChoice.SelectedIndex == 1;
                 SaveSettings();
                 RefreshEverything();
             };
-            AddSettings(unitChoice);
-            units.Lines.Add(NamedLine("Units", (x, y, right) => Middle(unitChoice, x, y)));
+            weatherChoice = new Segmented { Compact = true, AccessibleName = "Weather temperature" };
+            weatherChoice.SetChoices(new[] { "Fahrenheit, \u00B0F", "Celsius, \u00B0C" }, settings.WeatherCelsius ? 1 : 0);
+            weatherChoice.SelectedIndexChanged += (s, e) =>
+            {
+                settings.WeatherCelsius = weatherChoice.SelectedIndex == 1;
+                SaveSettings();
+                RefreshEverything();
+            };
+            radioHeatChoice = new Segmented { Compact = true, AccessibleName = "Radio temperature" };
+            radioHeatChoice.SetChoices(new[] { "Fahrenheit, \u00B0F", "Celsius, \u00B0C" }, settings.RadioCelsius ? 1 : 0);
+            radioHeatChoice.SelectedIndexChanged += (s, e) =>
+            {
+                settings.RadioCelsius = radioHeatChoice.SelectedIndex == 1;
+                SaveSettings();
+                header.SetCelsius(settings.RadioCelsius);
+            };
+            AddSettings(unitChoice, weatherChoice, radioHeatChoice);
+            units.Lines.Add(NamedLine("Distance", (x, y, right) => Middle(unitChoice, x, y)));
+            units.Lines.Add(NamedLine("Weather", (x, y, right) => Middle(weatherChoice, x, y)));
+            units.Lines.Add(NamedLine("Radio", (x, y, right) => Middle(radioHeatChoice, x, y)));
+            units.Lines.Add(NoteLine("Weather: the temperature weather stations report. Radio: the radio's own temperature, at the right of the display above."));
 
             // This station's place
-            SettingGroup place = SettingsGroup("Where this station is");
+            SettingGroup place = SettingsGroup("Station location");
             radioPlace = Words.Line("", Theme.Body, Theme.Text);
             typedPlace = new InputBox
             {
@@ -174,7 +195,7 @@ namespace OpenGD77Companion
             alerts.Lines.Add(TickLine(flash));
 
             // The radio's sound
-            SettingGroup listen = SettingsGroup("The radio's sound on this PC");
+            SettingGroup listen = SettingsGroup("Volume");
             listenSwitch = new TickLabel { Text = "Play what the radio hears", Font = Theme.Body, Checked = settings.Listen };
             listenSwitch.FitWidth();
             listenSwitch.CheckedChanged += (s, e) =>
@@ -214,12 +235,21 @@ namespace OpenGD77Companion
             // Talking on the radio from this PC (MainForm.Talk.cs)
             SettingGroup talk = BuildTalkGroup();
 
+            // The PTT latch and the radio's time-out timer (MainForm.Transmit.cs)
+            SettingGroup transmit = BuildTransmitGroup();
+
             // Control from other programs (MainForm.Api.cs)
             SettingGroup api = BuildApiGroup();
 
+            // DMR: the callers' names (MainForm.Dmr.cs)
+            SettingGroup dmr = BuildDmrGroup();
+
+            // The radio's power (MainForm.Power.cs)
+            SettingGroup power = BuildPowerGroup();
+
             // Two columns in a wide window, one in a narrow one.
-            var leftColumn = new List<SettingGroup> { units, place, station, alerts };
-            var rightColumn = new List<SettingGroup> { listen, talk, api };
+            var leftColumn = new List<SettingGroup> { units, place, station, power, alerts, dmr };
+            var rightColumn = new List<SettingGroup> { listen, talk, transmit, api };
             var all = new List<SettingGroup>(leftColumn);
             all.AddRange(rightColumn);
             settingsArea.Arrange = width =>
@@ -421,7 +451,7 @@ namespace OpenGD77Companion
             }
         }
 
-        // Units or this station's place changed: every distance and every
+        // A unit or this station's place changed: every distance and every
         // weather report is shown again.
         private void RefreshEverything()
         {

@@ -19,10 +19,13 @@ namespace OpenGD77Companion.Core
         public const byte Tfesc = 0xDD;
 
         public const byte CommandData = 0x00;      // a packet, either way
+        public const byte CommandPersistence = 0x02; // to the radio: how readily a waiting packet takes a free slot, one byte
         public const byte CommandCompanion = 0x06; // HELLO, INFO, TX: the companion's own messages
         public const byte CommandSound = 0x07;     // from the radio only: a frame of what it is playing (Sound.cs)
         public const byte CommandTalk = 0x08;      // to the radio only: a frame of this PC's sound, for its transmitter (Talk.cs)
         public const byte CommandSweep = 0x09;     // from the radio only: readings of its band scan, for the waterfall (Sweep.cs)
+        public const byte CommandDmrHeard = 0x0A;  // from the radio only: DMR data bursts it heard (DmrData.cs)
+        public const byte CommandDmrSend = 0x0B;   // to the radio only: DMR data bursts for it to send
 
         public static byte[] Encode(byte command, byte[] data)
         {
@@ -58,6 +61,8 @@ namespace OpenGD77Companion.Core
         public bool IsCompanionMessage { get { return (Command & 0x0F) == Kiss.CommandCompanion; } }
         public bool IsSound { get { return (Command & 0x0F) == Kiss.CommandSound; } }
         public bool IsSweep { get { return (Command & 0x0F) == Kiss.CommandSweep; } }
+        public bool IsDmrData { get { return (Command & 0x0F) == Kiss.CommandDmrHeard; } }
+        public bool IsDmrSend { get { return (Command & 0x0F) == Kiss.CommandDmrSend; } }
         public string Text { get { return Encoding.ASCII.GetString(Data); } }
     }
 

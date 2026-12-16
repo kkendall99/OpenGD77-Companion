@@ -13,20 +13,32 @@
 // flag stands where the power setting was: blinking while the scan moves
 // through the channels, steady when it has stopped on one.
 //
-// At the right of the panel, beside the glass, is room for four columns of
-// keys (RadioKey.cs): channel up and channel down, then Scan, Nuisance and
-// Continue, then the volume knob (VolumeKnob.cs) as tall as the first two of
-// those, over Listen, a key with a loudspeaker on it, beside Continue, and at
-// the far right PTT, as tall as all three, held to talk on the radio from
-// this PC. The keys and the knob are controls of the band's; this only says
-// where they go.
+// At the right of the panel, beside the glass, is room for five columns of
+// keys (RadioKey.cs): channel up and channel down (while the radio scans, the
+// way the scan goes), then Scan, Skip and Input, then the volume knob
+// (VolumeKnob.cs) as tall as the first two of those, over Listen, a key with a
+// loudspeaker on it, beside Input, then the squelch knob over the SQL key in
+// the same way, and at the far right PTT, as tall as all three, held to talk
+// on the radio from this PC. The keys and the knobs are controls of the
+// band's; this only says where they go. (Skip was called Nuisance, and Input's
+// place held Continue, until the user asked for these.)
 //
-// While the knob is turned, and a moment after, the row of the signal meter
-// shows the volume instead: VOL, a wedge of bars that grows to the right, and
-// the number, as a radio's display does while its volume knob is turned.
+// While a knob is turned, and a moment after, the row of the signal meter
+// shows its setting instead: VOL or SQL, a wedge of bars that grows to the
+// right, and the number, as a radio's display does while a knob is turned.
+//
+// While the radio's reverse repeater is on (the Input key), the frequency is
+// the one it listens on, the repeater's input, and the offset's line reads ON
+// INPUT.
+//
+// At the right end of the meter's row stands the radio's temperature
+// (firmware with link version 20 says it), in the units of the Settings page.
+// While the radio is hot (RadioHeat: over the firmware's own limit) the
+// glass's light is red instead of yellow-green, and the temperature stands in
+// a dark block, as a flag does.
 //
 // The two flags on the glass, the mode and the power, are there to be clicked:
-// each click goes to the next mode (FM, FMN, DMR) or the radio's next power
+// each click goes to the next mode (FMW, FMN, DMR) or the radio's next power
 // setting. This says where they were last drawn (FlagAt) and draws the one
 // under the pointer darker; the band has the mouse.
 //
@@ -53,6 +65,10 @@ namespace OpenGD77Companion
         private static readonly Color LitTop = Color.FromArgb(0xD2, 0xE4, 0x84);
         private static readonly Color LitBottom = Color.FromArgb(0xB2, 0xCB, 0x58);
         internal static readonly Color Dark = Color.FromArgb(0x18, 0x26, 0x10);
+        // The glass's light while the radio is hot: red.
+        private static readonly Color HotLit = Color.FromArgb(0xF2, 0x70, 0x52);
+        private static readonly Color HotTop = Color.FromArgb(0xF6, 0x7E, 0x5E);
+        private static readonly Color HotBottom = Color.FromArgb(0xE6, 0x58, 0x3C);
         // The Audio page's deck: a plain silver glass with black figures, as
         // an older tape deck or scanner has.
         private static readonly Color SilverTop = Color.FromArgb(0xDA, 0xDD, 0xD9);
@@ -89,6 +105,19 @@ namespace OpenGD77Companion
 
         private bool readingSet { get { return motion.HasReading; } }
 
+        // The radio's temperature, steadied, and whether it is hot: in the
+        // core, where it is tested. Celsius: degrees Celsius, as the Settings
+        // page's Radio choice says; else Fahrenheit.
+        private readonly RadioHeat heat = new RadioHeat();
+        public bool Celsius;
+
+        public bool Hot { get { return heat.Hot; } }
+
+        // The glass's light now, and its upper and lower edge.
+        private Color GlassLit { get { return heat.Hot ? HotLit : Lit; } }
+        private Color GlassTop { get { return heat.Hot ? HotTop : LitTop; } }
+        private Color GlassBottom { get { return heat.Hot ? HotBottom : LitBottom; } }
+
         // The SCAN flag while the scan moves: on and off, this long each.
         private const int BlinkMs = 450;
         private int blinkSince;
@@ -100,9 +129,20 @@ namespace OpenGD77Companion
         // others, so that it is plain from every page.
         public bool RecordOn;
 
-        // The volume, shown in the meter's row while the knob is turned.
+        // On DMR while a station talks (firmware v1.9, link 14): the caller
+        // in the channel's name's place, as on the radio's own screen, the
+        // channel's number staying in front; the talk group and where they
+        // are from on the two small lines that read OFFSET and PL on FM.
+        // Null: nobody is talking, and the channel's own.
+        public DisplayCaller Caller;
+
+        // A knob's setting, shown in the meter's row while the knob is
+        // turned: the volume's (VOL) or the squelch's (SQL).
         private int volume;
         private bool volumeShown;
+        private string levelWord = "VOL";
+        private int levelMost = SoundShaper.VolumeMax;
+        private string levelNumber = "";
 
         // ------------------------------------------------------------------
         // What it is told
@@ -113,6 +153,7 @@ namespace OpenGD77Companion
             if (r == null)
             {
                 motion.Set(null, 0);
+                heat.Forget();
             }
         }
 
@@ -125,7 +166,8 @@ namespace OpenGD77Companion
             {
                 blinkSince = tick; // the flag comes on with the scan
             }
-            return Blink(tick) || changed;
+            bool warmer = (m != null && m.HasTemperature) ? heat.Note(m.Tenths, tick) : heat.Forget();
+            return Blink(tick) || changed || warmer;
         }
 
         public bool HasMeter { get { return meter != null; } }
@@ -134,9 +176,28 @@ namespace OpenGD77Companion
         // True when the picture has changed.
         public bool ShowVolume(int value, bool shown)
         {
-            bool changed = shown != volumeShown || (shown && value != volume);
+            return ShowLevel("VOL", value, SoundShaper.VolumeMax, (value <= 0) ? "OFF" : value.ToString(CultureInfo.InvariantCulture), shown);
+        }
+
+        // The same for the squelch knob: steps of 5%, none of them OPEN.
+        public bool ShowSquelch(int steps, bool shown)
+        {
+            return ShowLevel("SQL", steps, SquelchSteps, (steps <= 0) ? "OPEN" : (steps * 5).ToString(CultureInfo.InvariantCulture) + "%", shown);
+        }
+
+        public const int SquelchSteps = RadioSettings.SquelchMax - RadioSettings.SquelchMin;   // the knob's: 0 is open, 20 is 100%
+
+        private bool ShowLevel(string word, int value, int most, string number, bool shown)
+        {
+            bool changed = shown != volumeShown || (shown && (value != volume || word != levelWord));
             volume = value;
             volumeShown = shown;
+            if (shown)
+            {
+                levelWord = word;
+                levelMost = most;
+                levelNumber = number;
+            }
             return changed;
         }
 
@@ -146,6 +207,9 @@ namespace OpenGD77Companion
         public bool Scanning { get { return meter != null && meter.Scanning; } }
 
         public bool ScanStopped { get { return meter != null && meter.ScanStopped; } }
+
+        // The scan goes downwards (firmware with link version 18 says so).
+        public bool ScanDown { get { return meter != null && meter.Scanning && meter.ScanDown; } }
 
         // True while the picture is still moving and Step is to be called again.
         public bool Moving { get { return motion.Moving || ScanMoving; } }
@@ -189,20 +253,23 @@ namespace OpenGD77Companion
 
         private static int LampsWidth { get { return Theme.S(11) + Theme.S(6) + Theme.Measure("RX", Theme.Caps).Width; } }
 
-        // The keys beside the glass. Three for the scan, one over the other,
-        // all as wide as the longest word on them needs; at their left two
-        // for the channel, up over down; and at their right the volume knob,
-        // as tall as two of them, over the Listen key, in a column as wide as
-        // the knob is tall; and at the far right PTT, as tall as all three.
-        public const int Keys = 7;
+        // The keys beside the glass. Three in a column, one over the other
+        // (Scan, Skip, Input), all as wide as the longest word on them needs;
+        // at their left two for the channel, up over down; at their right the
+        // volume knob, as tall as two of them, over the Listen key, in a
+        // column as wide as the knob is tall, and the squelch knob over the
+        // SQL key in another; and at the far right PTT, as tall as all three.
+        public const int Keys = 8;
         public const int ScanKeys = 3;
+        public const int KeySkip = 1;
+        public const int KeyInput = 2;
         public const int KeyUp = 3;
         public const int KeyDown = 4;
         public const int KeyListen = 5;
         public const int KeyPtt = 6;
-        public static readonly string[] KeyWords = { "SCAN", "NUISANCE", "CONTINUE", "", "", "", "PTT" };
-        public static readonly string[] KeyNames = { "Scan", "Nuisance", "Continue", "Channel up", "Channel down", "Listen", "PTT: hold to talk" };
-        public const string KeyWordScanning = "STOP";   // the first key's word while the radio scans
+        public const int KeySquelch = 7;
+        public static readonly string[] KeyWords = { "SCAN", "SKIP", "INPUT", "", "", "", "PTT", "SQL" };
+        public static readonly string[] KeyNames = { "Scan", "Skip", "Input", "Channel up", "Channel down", "Listen", "PTT: hold to talk", "Squelch" };
 
         // The keys' words: as large as three keys one over the other allow.
         public static Font KeyFont(bool compact)
@@ -213,7 +280,7 @@ namespace OpenGD77Companion
         private static int KeysWidth(bool compact)
         {
             Font font = KeyFont(compact);
-            int widest = Theme.Measure(KeyWordScanning, font).Width + Theme.S(12); // with its lamp
+            int widest = 0;
             foreach (string word in KeyWords)
             {
                 widest = Math.Max(widest, Theme.Measure(word, font).Width);
@@ -257,17 +324,31 @@ namespace OpenGD77Companion
         }
 
         // From the glass to the panel's right edge: a gap, the channel keys, a
-        // gap, the scan keys, a gap, the knob over Listen, a gap, PTT, a margin.
+        // gap, the scan keys, a gap, the knob over Listen, a gap, the knob
+        // over SQL, a gap, PTT, a margin.
         private static int RightOfGlass(bool compact)
         {
             return Theme.S(10) + StepKeysWidth(compact) + Theme.S(6) + KeysWidth(compact) + Theme.S(6) + KnobSide(PanelHeight(compact), compact)
-                 + Theme.S(8) + PttWidth(compact) + Theme.S(9);
+                 + Theme.S(6) + KnobSide(PanelHeight(compact), compact) + Theme.S(8) + PttWidth(compact) + Theme.S(9);
         }
 
-        // The right edge of the knob's column, left of PTT.
-        private static int KnobColumnRight(Rectangle box, bool compact)
+        // The right edge of the squelch knob's column, left of PTT, and of
+        // the volume knob's, left of that.
+        private static int SquelchColumnRight(Rectangle box, bool compact)
         {
             return box.Right - Theme.S(9) - PttWidth(compact) - Theme.S(8);
+        }
+
+        private static int KnobColumnRight(Rectangle box, bool compact)
+        {
+            return SquelchColumnRight(box, compact) - KnobSide(box.Height, compact) - Theme.S(6);
+        }
+
+        // Where the squelch knob goes: over the SQL key.
+        public Rectangle SquelchKnobBox(Rectangle box, bool compact)
+        {
+            Rectangle volumeBox = KnobBox(box, compact);
+            return new Rectangle(SquelchColumnRight(box, compact) - volumeBox.Width, volumeBox.Y, volumeBox.Width, volumeBox.Height);
         }
 
         // Where the volume knob goes in a panel drawn in box: over the Listen key.
@@ -281,7 +362,7 @@ namespace OpenGD77Companion
 
         // Where the keys go in a panel drawn in box: the three scan keys
         // first, then channel up and channel down, then Listen under the knob,
-        // then PTT at the far right.
+        // then PTT at the far right, then SQL under the squelch knob.
         public Rectangle[] KeyBoxes(Rectangle box, bool compact)
         {
             int gap = KeyGap(compact);
@@ -307,6 +388,7 @@ namespace OpenGD77Companion
             boxes[KeyListen] = new Rectangle(listenLeft, top + (height + gap) * (ScanKeys - 1), listenWidth, all - (height + gap) * (ScanKeys - 1));
             int pttWidth = PttWidth(compact);
             boxes[KeyPtt] = new Rectangle(box.Right - Theme.S(9) - pttWidth, top, pttWidth, all);
+            boxes[KeySquelch] = new Rectangle(SquelchColumnRight(box, compact) - listenWidth, boxes[KeyListen].Y, listenWidth, boxes[KeyListen].Height);
             return boxes;
         }
 
@@ -330,6 +412,13 @@ namespace OpenGD77Companion
         private Rectangle offsetLine;
         private Rectangle toneLine;
         private Rectangle nameBox;
+        private Rectangle heatBox;     // the temperature: not clicked, but it says of itself what it is
+
+        // The pointer is on the temperature.
+        public bool HeatAt(Point p)
+        {
+            return !heatBox.IsEmpty && Rectangle.Inflate(heatBox, Theme.S(4), Theme.S(4)).Contains(p);
+        }
 
         // Where the offset or the tones were last drawn, in the band; empty
         // when they were not.
@@ -383,11 +472,11 @@ namespace OpenGD77Companion
 
         // The two flags have each one size, the widest word it ever holds, as
         // this machine's font measures it: the power's from 100mW to 40W, +W-
-        // and SCAN, the mode's FM, FMN and DMR. A flag as wide as its word
+        // and SCAN, the mode's FMW, FMN and DMR. A flag as wide as its word
         // would move its neighbour when the word changed, and put the mode
         // under a pointer that had just clicked the power.
         private static readonly string[] PowerWords = { "100mW", "250mW", "500mW", "750mW", "+W-", "SCAN" };
-        private static readonly string[] ModeWords = { "FM", "FMN", "DMR" };
+        private static readonly string[] ModeWords = { "FMW", "FMN", "DMR" };
         private static readonly string[] SlotWords = { "TS1", "TS2" };
         private static readonly string[] ColourWords = { "CC0", "CC8", "CC10", "CC15" };
         private static int powerFlagWidth, modeFlagWidth, slotFlagWidth, colourFlagWidth;
@@ -507,6 +596,7 @@ namespace OpenGD77Companion
             offsetLine = Rectangle.Empty;
             toneLine = Rectangle.Empty;
             nameBox = Rectangle.Empty;
+            heatBox = Rectangle.Empty;
             Array.Clear(figureBoxes, 0, figureBoxes.Length);
             try
             {
@@ -517,7 +607,7 @@ namespace OpenGD77Companion
                 var glass = new Rectangle(glassLeft, box.Y + Theme.S(6), box.Right - RightOfGlass(compact) - glassLeft, box.Height - Theme.S(12));
                 if (glass.Width > Theme.S(60))
                 {
-                    PaintGlass(g, glass);
+                    PaintGlass(g, glass, GlassTop, GlassBottom, Dark);
                     PaintWhatItShows(g, glass, compact);
                 }
             }
@@ -685,13 +775,13 @@ namespace OpenGD77Companion
             {
                 PaintNameRow(g, ink, ghost, new Rectangle(inner.X, inner.Y, inner.Width, nameHeight), compact);
                 PaintFigures(g, ink, ghost, new Rectangle(inner.X, inner.Y + nameHeight + gapOver, inner.Width, figuresHeight));
-                PaintBars(g, ink, ghost, new Rectangle(inner.X, inner.Bottom - barsHeight, inner.Width, barsHeight));
+                PaintBars(g, ink, ghost, new Rectangle(inner.X, inner.Bottom - barsHeight, inner.Width, barsHeight), compact);
             }
         }
 
         // The channel's number and name in dots, and at the right the small
         // flags a display has: the mode as the radio's own screen names it
-        // (FM, FMN for a narrow channel, DMR), on DMR the colour code (CC1)
+        // (FMW, FMN for a narrow channel, DMR), on DMR the colour code (CC1)
         // and the time slot (TS1, TS2), and the power the radio is set to.
         // While the radio scans, SCAN stands in the power's place: a scanning
         // radio does not transmit. It blinks while the scan moves, and its
@@ -725,7 +815,7 @@ namespace OpenGD77Companion
                 }
                 if (rec)
                 {
-                    PaintRecFlag(g, box);
+                    PaintRecFlag(g, box, Dark, GlassLit);
                     right = box.X - Theme.S(4);
                     continue;
                 }
@@ -774,13 +864,17 @@ namespace OpenGD77Companion
                 }
                 if (!unlit)
                 {
-                    Theme.DrawCentre(g, flag, Theme.Caps, shape, hot ? LitTop : Lit);
+                    Theme.DrawCentre(g, flag, Theme.Caps, shape, hot ? GlassTop : GlassLit);
                 }
                 right = box.X - Theme.S(4);
             }
 
             int left = row.X;
             string name = (radio.ChannelName.Length > 0) ? radio.ChannelName : (radio.IsVfo ? "VFO" : "");
+            if (Caller != null && Caller.Name.Length > 0)
+            {
+                name = DisplayCaller.Plain(Caller.Name);
+            }
             int room = Math.Max(0, (right - Theme.S(6) - left - numberWidth) / (LcdFont.Columns * Dot(compact)));
             int shown = Math.Min(name.Length, Math.Min(16, room));
 
@@ -788,7 +882,7 @@ namespace OpenGD77Companion
             // channel (where the firmware can write one): under the pointer
             // on a faint block, as the offset and the tone are.
             nameBox = Rectangle.Empty;
-            if (NameOpens(radio) && numberWidth + shown > 0)
+            if (NameOpens(radio) && numberWidth + shown > 0 && Caller == null)
             {
                 nameBox = new Rectangle(left, row.Y, numberWidth + shown * LcdFont.Columns * Dot(compact), row.Height);
                 if (HotFlag == FlagName)
@@ -847,33 +941,46 @@ namespace OpenGD77Companion
         {
             Theme.Smooth(g);
             float h = row.Height;
-            long hz = Math.Max(0, (TypedHz >= 0) ? TypedHz : radio.FrequencyHz);
+            long hz = Math.Max(0, (TypedHz >= 0) ? TypedHz : radio.ListenHz);
             string mhz = (hz / 1000000).ToString(CultureInfo.InvariantCulture).PadLeft(3);
             string khz = (hz / 1000 % 1000).ToString("000", CultureInfo.InvariantCulture);
             string rest = (hz / 10 % 100).ToString("00", CultureInfo.InvariantCulture);
 
-            // Where each figure stands, for a click on it, and the one under
-            // the pointer on a faint block, as a radio's cursor is.
-            float small = (float)Math.Round(h * 0.62f);
-            float smallLeft = row.X + NumberWidth(mhz + "." + khz, h) + (FigureStep(h) - FigureWidth(h)) + h * 0.10f;
-            int at = 0;
-            PlaceFigures(mhz + "." + khz, row.X, row.Y, h, 100000000L, ref at);
-            PlaceFigures(rest, smallLeft, row.Bottom - small, small, 100L, ref at);
-            for (int i = 0; i < figureBoxes.Length; i++)
-            {
-                if (HotFigure != 0 && figurePlaces[i] == HotFigure)
-                {
-                    Theme.FillRound(g, Color.FromArgb(FigureDown ? 70 : 38, Dark), RectangleF.Inflate(figureBoxes[i], Theme.S(1.5f), Theme.S(1.5f)), Theme.S(2f));
-                }
-            }
-
-            float x = row.X;
-            x = PaintNumber(g, ink, ghost, mhz + "." + khz, x, row.Y, h);
-            x = PaintNumber(g, ink, ghost, rest, x + h * 0.10f, row.Bottom - small, small);
             int words = Theme.Caps.Height;
-            int unitWidth = Theme.Measure("MHz", Theme.Caps).Width;
-            var unit = new Rectangle((int)Math.Ceiling(x + h * 0.12f), row.Bottom - words + Theme.S(1), unitWidth + Theme.S(2), words);
-            Theme.Draw(g, "MHz", Theme.Caps, unit, Dark);
+            Rectangle unit;
+            if (NameInFigures())
+            {
+                unit = PaintChannelName(g, ink, row, h);
+            }
+            else
+            {
+                // Where each figure stands, for a click on it, and the one under
+                // the pointer on a faint block, as a radio's cursor is.
+                float small = (float)Math.Round(h * 0.62f);
+                float smallLeft = row.X + NumberWidth(mhz + "." + khz, h) + (FigureStep(h) - FigureWidth(h)) + h * 0.10f;
+                // Not on a repeater's input: the figures there are not the
+                // channel's own, and a click counts from those.
+                int at = 0;
+                if (!radio.Reversed)
+                {
+                    PlaceFigures(mhz + "." + khz, row.X, row.Y, h, 100000000L, ref at);
+                    PlaceFigures(rest, smallLeft, row.Bottom - small, small, 100L, ref at);
+                }
+                for (int i = 0; i < figureBoxes.Length; i++)
+                {
+                    if (HotFigure != 0 && figurePlaces[i] == HotFigure)
+                    {
+                        Theme.FillRound(g, Color.FromArgb(FigureDown ? 70 : 38, Dark), RectangleF.Inflate(figureBoxes[i], Theme.S(1.5f), Theme.S(1.5f)), Theme.S(2f));
+                    }
+                }
+
+                float x = row.X;
+                x = PaintNumber(g, ink, ghost, mhz + "." + khz, x, row.Y, h);
+                x = PaintNumber(g, ink, ghost, rest, x + h * 0.10f, row.Bottom - small, small);
+                int unitWidth = Theme.Measure("MHz", Theme.Caps).Width;
+                unit = new Rectangle((int)Math.Ceiling(x + h * 0.12f), row.Bottom - words + Theme.S(1), unitWidth + Theme.S(2), words);
+                Theme.Draw(g, "MHz", Theme.Caps, unit, Dark);
+            }
             float taken = unit.Right;
             PaintShiftAndTone(g, row, unit, h);
 
@@ -907,6 +1014,39 @@ namespace OpenGD77Companion
             Theme.Draw(g, word, Theme.Caps, new Rectangle(row.Right - wordWidth, row.Bottom - words + Theme.S(1), wordWidth + Theme.S(2), words), Dark);
         }
 
+        // On a stored channel while a DMR station talks, the caller has the
+        // name's place above, so the channel's name stands in the
+        // frequency's (nothing being typed there).
+        private bool NameInFigures()
+        {
+            return Caller != null && Caller.Name.Length > 0 && !radio.IsVfo && radio.ChannelName.Length > 0 && TypedHz < 0;
+        }
+
+        // The channel's name in the name's dots, as large as the row allows
+        // with the caller's short lines beside it; smaller, or cut short,
+        // when not. What it returns stands for MHz: the caller's lines go
+        // to its right.
+        private Rectangle PaintChannelName(Graphics g, Brush ink, Rectangle row, float h)
+        {
+            string name = radio.ChannelName;
+            int length = Math.Min(16, name.Length);
+            float tall = (float)Math.Round(h * 0.80f);
+            float readingLeft = row.Right - Theme.Measure("dBm", Theme.Caps).Width - tall * 0.14f - NumberWidth("-120", tall);
+            int room = (int)readingLeft - Theme.S(12) - row.X;
+            int lines = Math.Max(Theme.Measure((Caller.TalkGroupShort ?? "").ToUpperInvariant(), Theme.Caps).Width,
+                                 Theme.Measure((Caller.FromShort ?? "").ToUpperInvariant(), Theme.Caps).Width);
+            int least = Dot(true);
+            int pitch = Math.Max(least, (int)(h / LcdFont.Rows));
+            while (pitch > least && length * LcdFont.Columns * pitch + Theme.S(16) + lines > room)
+            {
+                pitch--;
+            }
+            int shown = Math.Max(0, Math.Min(length, room / (LcdFont.Columns * pitch)));
+            PaintDots(g, ink, name, row.X, row.Bottom - LcdFont.Rows * pitch, shown, pitch);
+            int words = Theme.Caps.Height;
+            return new Rectangle(row.X + shown * LcdFont.Columns * pitch, row.Bottom - words + Theme.S(1), 0, words);
+        }
+
         // Between MHz and the reading, in the same small capitals: the
         // repeater's offset over the tones, OFFSET -0.600 over PL 100.0, as
         // the channel list gives them; on a channel a line with nothing to
@@ -925,12 +1065,24 @@ namespace OpenGD77Companion
 
         private void PaintShiftAndTone(Graphics g, Rectangle row, Rectangle unit, float h)
         {
+            if (Caller != null)
+            {
+                PaintCallerLines(g, row, unit, h);
+                return;
+            }
             bool settable = ShiftSettable(radio);
             string offset = radio.OffsetText;
             string tone = !radio.IsFm ? "" : radio.ToneScanning ? "SCAN " + RadioChannel.ToneWords(radio.RxTone, "0") : radio.ToneText;
             var lines = new System.Collections.Generic.List<string>();
             var flags = new System.Collections.Generic.List<int>();
-            if (offset.Length > 0 || settable)
+            if (radio.Reversed && offset.Length > 0)
+            {
+                // Reverse repeater: the frequency shown is the repeater's
+                // input. Not clicked: the offset is set from the channel's own.
+                lines.Add("ON INPUT");
+                flags.Add(FlagNone);
+            }
+            else if (offset.Length > 0 || settable)
             {
                 lines.Add((offset.Length > 0) ? "OFFSET " + offset : "SIMPLEX");
                 flags.Add(FlagOffset);
@@ -976,7 +1128,7 @@ namespace OpenGD77Companion
                 var r = new Rectangle(stacked ? left : x, y, w + Theme.S(2), words);
                 // To be clicked: under the pointer on a faint block, as a
                 // figure is.
-                if (settable && HotFlag == flags[i])
+                if (settable && flags[i] != FlagNone && HotFlag == flags[i])
                 {
                     Theme.FillRound(g, Color.FromArgb(FlagDown ? 70 : 38, Dark), Rectangle.Inflate(r, Theme.S(3), Theme.S(1)), Theme.S(2f));
                 }
@@ -984,13 +1136,53 @@ namespace OpenGD77Companion
                 {
                     offsetLine = r;
                 }
-                else
+                else if (flags[i] == FlagTone)
                 {
                     toneLine = r;
                 }
                 Theme.Draw(g, lines[i], Theme.Caps, r, Dark);
                 x += w + space;
             }
+        }
+
+        // The caller's two small lines, where OFFSET and PL stand: the talk
+        // group over where they are from. Each line has a shorter form for a
+        // narrow window (the number alone, the town alone); a line that still
+        // does not fit is left out, the talk group's last.
+        private void PaintCallerLines(Graphics g, Rectangle row, Rectangle unit, float h)
+        {
+            float tall = (float)Math.Round(h * 0.80f);
+            float readingLeft = row.Right - Theme.Measure("dBm", Theme.Caps).Width - tall * 0.14f - NumberWidth("-120", tall);
+            int left = unit.Right + Theme.S(16);
+            int room = (int)readingLeft - Theme.S(12) - left;
+            string top = Fit(Caller.TalkGroup, Caller.TalkGroupShort, room);
+            string under = Fit(Caller.From, Caller.FromShort, room);
+            if (top.Length == 0)
+            {
+                return;
+            }
+            int words = Theme.Caps.Height;
+            int pitch = Theme.S(13);
+            bool two = under.Length > 0 && h >= Theme.S(24);
+            int y = unit.Y - (two ? pitch : 0);
+            Theme.Draw(g, top, Theme.Caps, new Rectangle(left, y, Theme.Measure(top, Theme.Caps).Width + Theme.S(2), words), Dark);
+            if (two)
+            {
+                Theme.Draw(g, under, Theme.Caps, new Rectangle(left, unit.Y, Theme.Measure(under, Theme.Caps).Width + Theme.S(2), words), Dark);
+            }
+        }
+
+        private static string Fit(string full, string brief, int room)
+        {
+            foreach (string s in new[] { full, brief })
+            {
+                string up = (s ?? "").ToUpperInvariant();
+                if (up.Length > 0 && Theme.Measure(up, Theme.Caps).Width <= room)
+                {
+                    return up;
+                }
+            }
+            return "";
         }
 
         // Seven-segment figures: which segments each lights. Bit 0 the top
@@ -1120,11 +1312,14 @@ namespace OpenGD77Companion
         // The signal meter: S while it listens, PO (power out) while it
         // transmits, the bars, and the strength in S units as the radio's own
         // meter counts them.
-        private void PaintBars(Graphics g, Brush ink, Brush ghost, Rectangle row)
+        private void PaintBars(Graphics g, Brush ink, Brush ghost, Rectangle row, bool compact)
         {
             bool tx = meter != null && meter.Transmitting;
             int words = Theme.Caps.Height;
             int wordTop = row.Bottom - words + Theme.S(2);
+            // The temperature has the row's right end, whatever the rest of
+            // the row shows; the meter, or a knob's setting, what is left.
+            row.Width -= PaintHeat(g, row, wordTop, compact);
             if (volumeShown)
             {
                 PaintVolume(g, ink, ghost, row, wordTop);
@@ -1167,18 +1362,60 @@ namespace OpenGD77Companion
             g.SmoothingMode = smoothing;
         }
 
-        // The volume in the meter's row, while the knob is turned: VOL, the
-        // same thirty bars rising from short at the left to full at the
-        // right, three lit for each step, and the number (OFF at nought).
+        // The radio's temperature at the right end of the meter's row, under
+        // dBm: "88°F", in the glass's small capitals. While the radio is hot,
+        // in a dark block with the glass's light for its figures, as a flag
+        // is. Its place is as wide as the widest it ever is, so that the
+        // meter beside it does not move with the figure. Returns the width
+        // of the row it took, 0 when the radio does not say its temperature.
+        private static readonly string[] HeatWords = { "-40°F", "188°F", "-40°C", "100°C" };
+        private static int heatWidth;
+
+        private int PaintHeat(Graphics g, Rectangle row, int wordTop, bool compact)
+        {
+            if (!heat.Known || radio == null || !radio.KnowsMeter)
+            {
+                return 0;
+            }
+            if (heatWidth == 0)
+            {
+                heatWidth = WidestWord(HeatWords);
+            }
+            int words = Theme.Caps.Height;
+            int pad = Theme.S(5);
+            string text = heat.Text(Celsius);
+            int width = Theme.Measure(text, Theme.Caps).Width;
+            if (heat.Hot)
+            {
+                // Lower in a short window, where dBm stands close over it.
+                int trimTop = Theme.S(compact ? 3 : 1), trimBottom = Theme.S(compact ? 2 : 1);
+                var block = new Rectangle(row.Right - width - pad * 2, wordTop + trimTop, width + pad * 2, words - trimTop - trimBottom);
+                Theme.Smooth(g);
+                Theme.FillRound(g, Dark, block, Theme.S(3f));
+                Theme.DrawCentre(g, text, Theme.Caps, new Rectangle(block.X, wordTop, block.Width, words), GlassLit);
+                heatBox = block;
+            }
+            else
+            {
+                heatBox = new Rectangle(row.Right - width - Theme.S(2), wordTop, width + Theme.S(2), words);
+                Theme.DrawRight(g, text, Theme.Caps, new Rectangle(row.Right - heatWidth - Theme.S(2), wordTop, heatWidth + Theme.S(2), words), Dark);
+            }
+            return heatWidth + pad * 2 + Theme.S(6);
+        }
+
+        // A knob's setting in the meter's row, while the knob is turned: VOL
+        // or SQL, the same thirty bars rising from short at the left to full
+        // at the right, lit as far as the knob is turned, and the number (OFF
+        // at no volume, OPEN at no squelch, else the squelch in percent).
         private void PaintVolume(Graphics g, Brush ink, Brush ghost, Rectangle row, int wordTop)
         {
             int words = Theme.Caps.Height;
-            int labelWidth = Theme.Measure("VOL", Theme.Caps).Width;
-            Theme.Draw(g, "VOL", Theme.Caps, new Rectangle(row.X, wordTop, labelWidth + Theme.S(2), words), Dark);
+            int labelWidth = Math.Max(Theme.Measure("VOL", Theme.Caps).Width, Theme.Measure("SQL", Theme.Caps).Width);
+            Theme.Draw(g, levelWord, Theme.Caps, new Rectangle(row.X, wordTop, labelWidth + Theme.S(2), words), Dark);
 
-            int most = SoundShaper.VolumeMax;
-            int numberWidth = Theme.Measure("OFF", Theme.Caps).Width;
-            string number = (volume <= 0) ? "OFF" : volume.ToString(CultureInfo.InvariantCulture);
+            int most = Math.Max(1, levelMost);
+            int numberWidth = (levelWord == "SQL") ? Math.Max(Theme.Measure("OPEN", Theme.Caps).Width, Theme.Measure("100%", Theme.Caps).Width) : Theme.Measure("OFF", Theme.Caps).Width;
+            string number = levelNumber;
             Theme.DrawRight(g, number, Theme.Caps, new Rectangle(row.Right - numberWidth - Theme.S(2), wordTop, numberWidth + Theme.S(2), words), Dark);
 
             float left = row.X + labelWidth + Theme.S(6);
@@ -1198,6 +1435,38 @@ namespace OpenGD77Companion
                 g.FillRectangle(i < bars ? ink : ghost, left + i * step, row.Bottom - height, width, height);
             }
             g.SmoothingMode = smoothing;
+        }
+    }
+
+    // What the display shows of the DMR station talking (RadioDisplay.Caller).
+    internal sealed class DisplayCaller
+    {
+        public string Name = "";            // "W7ABC Kevin", the radio's name for them, or "ID 3104123"
+        public string TalkGroup = "";       // "TG ARIZONA", "PRIVATE CALL"
+        public string TalkGroupShort = "";  // "TG 3104", for a narrow window
+        public string From = "";            // "FROM PHOENIX, ARIZONA"; "" when not known
+        public string FromShort = "";       // "FROM PHOENIX"
+
+        public bool Same(DisplayCaller other)
+        {
+            return other != null && Name == other.Name && TalkGroup == other.TalkGroup && TalkGroupShort == other.TalkGroupShort &&
+                   From == other.From && FromShort == other.FromShort;
+        }
+
+        // The radio's dots have no accents: "Müller" is drawn "Muller".
+        public static string Plain(string text)
+        {
+            string apart = (text ?? "").Normalize(System.Text.NormalizationForm.FormD);
+            var sb = new System.Text.StringBuilder(apart.Length);
+            foreach (char c in apart)
+            {
+                if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.NonSpacingMark)
+                {
+                    continue;
+                }
+                sb.Append((c >= ' ' && c <= '~') ? c : '?');
+            }
+            return sb.ToString();
         }
     }
 }

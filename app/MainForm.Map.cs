@@ -1079,7 +1079,7 @@ namespace OpenGD77Companion
             }
             string find = MapFind;
             if (find.Length > 0 && !Has(s.Call, find) && !Has(s.What, find) && !Has(s.Via, find) &&
-                !Has(HeardList.DetailsText(s.LastDecoded, settings.Metric), find))
+                !Has(HeardList.DetailsText(s.LastDecoded, settings.Metric, settings.WeatherCelsius), find))
             {
                 return false;
             }
@@ -1835,7 +1835,7 @@ namespace OpenGD77Companion
             info.Reach = reach != null;
             info.ShowReach = settings.MapPropagation;
             map.RangeKm = (reach != null && info.HasHistory && settings.MapPropagation) ? reach.RangeKm : double.NaN;
-            info.Said = HeardList.DetailsText(s.LastDecoded, metric).Trim();
+            info.Said = HeardList.DetailsText(s.LastDecoded, metric, settings.WeatherCelsius).Trim();
             info.Voice = (s.Voice != null) ? s.Voice.Text : "";
             info.LookUp = Qrz.Callsign(s.Call) != null;
 
@@ -1889,7 +1889,7 @@ namespace OpenGD77Companion
                 {
                     from++;   // the packets and the places are both the newest first
                 }
-                string text = PacketDetails(p.Decoded, metric);
+                string text = PacketDetails(p.Decoded, metric, settings.WeatherCelsius);
                 info.Packets.Add(new MapPanelPacket
                 {
                     When = WhenText(p.WhenUtc),

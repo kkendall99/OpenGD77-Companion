@@ -152,7 +152,7 @@ namespace OpenGD77Companion
 
         // For the station's window: each figure under its name. s: null when
         // nothing from the station is kept.
-        public static List<KeyValuePair<string, string>> ForWindow(HeardStation s, double myLat, double myLon, bool metric)
+        public static List<KeyValuePair<string, string>> ForWindow(HeardStation s, double myLat, double myLon, bool metric, bool celsius)
         {
             var facts = new List<KeyValuePair<string, string>>();
             Action<string, string> add = (name, value) =>
@@ -209,7 +209,7 @@ namespace OpenGD77Companion
                     add(flies ? "Altitude" : "Elevation", Travel.HeightText(p.AltitudeM.Value, metric));
                 }
             }
-            add("Last said", MainForm.PacketDetails(s.LastDecoded, metric));
+            add("Last said", MainForm.PacketDetails(s.LastDecoded, metric, celsius));
             return facts;
         }
 

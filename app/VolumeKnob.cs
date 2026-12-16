@@ -21,6 +21,10 @@
 // band does that: Touched). After a turn with the mouse it says so
 // (PointerPressed), and the window hands the keyboard back to what had it, as
 // for the panel's keys.
+//
+// The squelch knob beside it, over the SQL key, is the same knob with another
+// range: twenty steps of 5%, a dot for every second one (Steps, DotEvery), and
+// its dots lit while the squelch is on.
 
 using System;
 using System.Drawing;
@@ -50,7 +54,7 @@ namespace OpenGD77Companion
         // A dot that is not lit: the dark lens of the keys' lamps.
         private static readonly Color DotDark = Color.FromArgb(0x24, 0x33, 0x25);
 
-        private readonly KnobTurn turn = new KnobTurn(0, SoundShaper.VolumeMax);
+        private readonly KnobTurn turn;
         private bool lit;          // the sound is being played: the dots are lit
         private bool ready = true; // the radio can send its sound: drawn bright
         private bool hover;
@@ -72,8 +76,25 @@ namespace OpenGD77Companion
         // Let go after a turn with the mouse: the keyboard is not wanted here.
         public event Action PointerPressed;
 
-        public VolumeKnob()
+        // A dot of the ring for every so many steps: 1 for the volume's
+        // eleven, 2 for the squelch's twenty-one positions.
+        public int DotEvery { get; set; } = 1;
+
+        // Pixels of drag for one step, at 100%.
+        public int PitchAt100 { get; set; } = 7;
+
+        // What a value is called, for a screen reader; null for "Off" and
+        // "3 of 10".
+        public Func<int, string> ValueWords { get; set; }
+
+        public VolumeKnob() : this(SoundShaper.VolumeMax)
         {
+        }
+
+        // A knob that goes from 0 to most.
+        public VolumeKnob(int most)
+        {
+            turn = new KnobTurn(0, most);
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             SetStyle(ControlStyles.StandardDoubleClick, false);
             TabStop = true;
@@ -148,7 +169,7 @@ namespace OpenGD77Companion
         // fits between the knob and the top of the screen when the window is
         // maximised (the band is at the top, and the pointer stops at the
         // screen's edge).
-        private int Pitch { get { return Math.Max(4, Theme.S(7)); } }
+        private int Pitch { get { return Math.Max(3, Theme.S(PitchAt100)); } }
 
         // Turned by whole steps: the keys and the wheel come through here, and
         // so does the preview.
@@ -347,7 +368,7 @@ namespace OpenGD77Companion
 
             public override string Value
             {
-                get { return (knob.Value <= 0) ? "Off" : knob.Value + " of " + knob.turn.Most; }
+                get { return (knob.ValueWords != null) ? knob.ValueWords(knob.Value) : (knob.Value <= 0) ? "Off" : knob.Value + " of " + knob.turn.Most; }
                 set { }
             }
         }
@@ -419,7 +440,7 @@ namespace OpenGD77Companion
             Color glow = Light ? Theme.LitStrong : Glow;
             Color dotRim = Light ? Theme.Line : Rim;
             float rim = Math.Max(0.6f, Theme.S(0.7f));
-            for (int i = 0; i <= most; i++)
+            for (int i = 0; i <= most; i += Math.Max(1, DotEvery))
             {
                 double a = KnobTurn.Angle(i, turn.Least, most) * Math.PI / 180.0;
                 float x = cx + ring * (float)Math.Sin(a);

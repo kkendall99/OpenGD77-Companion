@@ -26,6 +26,7 @@ namespace OpenGD77Companion
         private List<PacketRecord> rows = new List<PacketRecord>();
         private double myLat = double.NaN, myLon = double.NaN;
         private bool metric;
+        private bool celsius;
         private Glyph picture = Glyph.Wave;
         private Tone pictureTone = Tone.Grey;
         private string heardText = "";
@@ -196,19 +197,20 @@ namespace OpenGD77Companion
                 case 4:
                     return new Cell { Text = r.Via, Soft = true };
                 default:
-                    return new Cell { Text = MainForm.PacketDetails(r.Decoded, metric) };
+                    return new Cell { Text = MainForm.PacketDetails(r.Decoded, metric, celsius) };
             }
         }
 
         // s: the station's row, null if none is kept; packets: the newest first.
-        public void Fill(HeardStation s, List<PacketRecord> packets, double myLat, double myLon, bool metric)
+        public void Fill(HeardStation s, List<PacketRecord> packets, double myLat, double myLon, bool metric, bool celsius)
         {
             this.myLat = myLat;
             this.myLon = myLon;
             this.metric = metric;
+            this.celsius = celsius;
 
             heardText = (s == null) ? "" : "Last heard " + HeardList.AgoText(DateTime.UtcNow - s.LastHeardUtc);
-            about.Set(StationFacts.ForWindow(s, myLat, myLon, metric));
+            about.Set(StationFacts.ForWindow(s, myLat, myLon, metric, celsius));
             picture = StationLook.Picture(s, out pictureTone);
             band.Invalidate();
 

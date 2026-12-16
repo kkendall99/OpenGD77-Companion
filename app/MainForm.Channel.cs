@@ -2,7 +2,7 @@
 // see license.txt. No commercial use.
 //
 // The Channel page. At the top, the radio set by hand: a frequency to tune
-// its VFO to, the mode (FM, FMN, DMR) and the squelch of whatever it is on
+// its VFO to, the mode (FMW, FMN, DMR) and the squelch of whatever it is on
 // (README 4.2: TUNE, MODE, SQUELCH). Under that the radio's zones on the left
 // and the channels of the one picked on the right: one click on a channel
 // puts the radio on it, as its knob would (ZONES, CHANNELS, SELECT). The
@@ -38,8 +38,6 @@ namespace OpenGD77Companion
         private TextLabel frequencyCaption;
         private TextLabel mhzCaption;
         private TextLabel modeCaption;
-        private TextLabel squelchCaption;
-        private TextLabel slotCaption;
         private FlatButton stepUp;
         private FlatButton stepDown;
         private InputBox tuneBox;
@@ -55,9 +53,6 @@ namespace OpenGD77Companion
         private NewForm newForm;                      // open while a zone or a channel is being added
         private string zoneToPick;                    // the zone to show once the zones are read again: where something was just added
         private string newSaid;                       // what was added, said again once the lists have been read again (the reading says its own words meanwhile)
-        private Slider tuneSquelch;
-        private TextLabel tuneSquelchText;
-        private Segmented tuneSlot;
         private ToolTip tuneTips;
         private InputBox channelSearch;
         private TextLabel channelCount;
@@ -130,7 +125,6 @@ namespace OpenGD77Companion
 
         private const string NoChannelsText = "This zone has no channels.";
         private const int SkipColumn = 6;                 // the channel list's Scan-skip boxes
-        private const string NoSquelchText = "FM only";   // beside the squelch, dim, on a DMR channel
 
         private Panel BuildChannelPage()
         {
@@ -161,18 +155,11 @@ namespace OpenGD77Companion
             newButton = new FlatButton { Text = "New", Icon = Glyph.Plus, Height = StripKey, Compact = true, TabIndex = 3, AccessibleName = "Add a channel or a zone to the radio" };
             newButton.FitWidth();
             newButton.Click += (s, e) => OpenNew();
-            squelchCaption = Words.Line("Squelch", Theme.SmallBold, Theme.Text);
-            tuneSquelch = new Slider { TabIndex = 4, AccessibleName = "Squelch" };
-            tuneSquelch.SetRange(RadioSettings.SquelchMin, RadioSettings.SquelchMax);
-            tuneSquelchText = Words.Line("", Theme.SmallBold, Theme.Text);
-
-            // On DMR the squelch's place holds the time slot.
-            slotCaption = Words.Line("Time slot", Theme.SmallBold, Theme.Text);
-            tuneSlot = new Segmented { TabIndex = 4, AccessibleName = "Time slot", Compact = true };
-            tuneSlot.SetChoices(new[] { "TS1", "TS2" }, 0);
-            tuneSlot.Follow(-1);
-            slotCaption.Visible = false;
-            tuneSlot.Visible = false;
+            // No squelch and no time slot here: the radio's panel in the band
+            // has both (the SQL knob, the TS flag on its glass), and the bar
+            // fits in one row without them (the user, 16 December 2026: "remove
+            // the squelch slider bar from this page to free up some header
+            // space").
             tuneTips = new ToolTip();
             tuneTips.SetToolTip(stepUp, "Up 0.01 MHz. Shift-click: up 0.1 MHz.");
             tuneTips.SetToolTip(stepDown, "Down 0.01 MHz. Shift-click: down 0.1 MHz.");
@@ -187,11 +174,11 @@ namespace OpenGD77Companion
             channelSearch.Box.AccessibleName = "Search the channels of the zone picked, by name or frequency";
             channelSearch.Box.TextChanged += (s, e) => ShowChannelsOfSelectedZone();
             channelCount = Words.Line("", Theme.Small, Theme.TextSoft);
-            foreach (TextLabel words in new[] { frequencyCaption, mhzCaption, modeCaption, squelchCaption, slotCaption })
+            foreach (TextLabel words in new[] { frequencyCaption, mhzCaption, modeCaption })
             {
                 words.Width = Theme.Measure(words.Text, words.Font).Width + S(4);
             }
-            tuneCard.Controls.AddRange(new Control[] { frequencyCaption, stepUp, stepDown, tuneBox, mhzCaption, tuneButton, modeCaption, tuneMode, newButton, squelchCaption, tuneSquelch, tuneSquelchText, slotCaption, tuneSlot, watchButton, channelSearch, channelCount });
+            tuneCard.Controls.AddRange(new Control[] { frequencyCaption, stepUp, stepDown, tuneBox, mhzCaption, tuneButton, modeCaption, tuneMode, newButton, watchButton, channelSearch, channelCount });
             tuneCard.Resize += (s, e) => PlaceTuneBar();
             tuneCard.Paint += (s, e) =>
             {
@@ -255,13 +242,6 @@ namespace OpenGD77Companion
             tuneButton.Click += (s, e) => TuneToTyped();
             stepUp.Click += (s, e) => StepFrequency(1);
             stepDown.Click += (s, e) => StepFrequency(-1);
-            tuneSlot.SelectedIndexChanged += (s, e) =>
-            {
-                if (tuneSlot.SelectedIndex >= 0)
-                {
-                    AskSlot(tuneSlot.SelectedIndex + 1, false);
-                }
-            };
             tuneMode.SelectedIndexChanged += (s, e) =>
             {
                 if (tuneMode.SelectedIndex >= 0)
@@ -269,8 +249,6 @@ namespace OpenGD77Companion
                     AskMode(RadioSettings.Modes[tuneMode.SelectedIndex], false);
                 }
             };
-            tuneSquelch.ValueChanged += (s, e) => AskSquelch(tuneSquelch.Value);
-            tuneSquelch.Refused += (s, e) => SayOutcome("A DMR channel has no squelch. The squelch is for FM and FMN.");
 
             channelNote = new Notice { Dock = DockStyle.Top, Visible = false, Font = Theme.Body };
             channelNoteGap = Gap(DockStyle.Top, S(8));
@@ -387,8 +365,8 @@ namespace OpenGD77Companion
             return channelPage;
         }
 
-        // The bar at the top, in one row when it all fits; else the search
-        // and the count go on a second row.
+        // The bar at the top, in one row when it all fits; else Channel
+        // Watch, the search and the count go on a second row.
         private void PlaceTuneBar()
         {
             if (tuneCard == null)
@@ -398,13 +376,12 @@ namespace OpenGD77Companion
             int edge = Theme.EdgeWidth, pad = StripPad, key = StripKey, gap = S(12);
             int countWidth = Theme.Measure("888 of 888 channels", Theme.Small).Width + S(4);
             int searchWidth = S(170);
-            int figure = Math.Max(Theme.Measure("100%", Theme.SmallBold).Width, Theme.Measure(NoSquelchText, Theme.SmallBold).Width) + S(4);
             int x = edge + pad;
             int steps = StripKey * 2 + S(2) + S(6);
             int fixedPart = frequencyCaption.Width + S(6) + steps + S(96) + S(6) + mhzCaption.Width + S(6) + tuneButton.Width + gap * 2 +
-                            modeCaption.Width + S(6) + tuneMode.Width + gap * 2 + newButton.Width + gap * 2 + squelchCaption.Width + S(6) + figure + S(8);
+                            modeCaption.Width + S(6) + tuneMode.Width + gap * 2 + newButton.Width;
             int searchPart = gap * 2 + watchButton.Width + S(8) + searchWidth + S(10) + countWidth;
-            bool twoRows = x + fixedPart + S(60) + searchPart + pad + edge > tuneCard.Width;
+            bool twoRows = x + fixedPart + searchPart + pad + edge > tuneCard.Width;
             int want = StripHigh * (twoRows ? 2 : 1) + edge * 2;
             tuneTwoRows = twoRows;
             if (tuneCard.Height != want)
@@ -425,31 +402,19 @@ namespace OpenGD77Companion
             tuneMode.Location = new Point(modeCaption.Right + S(6), y);
             tuneRules[1] = tuneMode.Right + gap;
             newButton.Location = new Point(tuneRules[1] + gap, y);
-            tuneRules[3] = newButton.Right + gap;
-            x = tuneRules[3] + gap;
-            squelchCaption.SetBounds(x, y, squelchCaption.Width, key);
-            slotCaption.SetBounds(x, y, slotCaption.Width, key);
-            tuneSlot.Location = new Point(slotCaption.Right + S(6), y);
-            int trackLeft = squelchCaption.Right + S(6);
+            tuneRules[2] = -1;
             int searchLeft, searchY;
             if (twoRows)
             {
-                tuneRules[2] = -1;
+                tuneRules[3] = -1;
                 searchLeft = edge + pad;
                 searchY = y + StripHigh;
             }
             else
             {
-                searchLeft = tuneCard.Width - edge - pad - countWidth - S(10) - searchWidth - S(8) - watchButton.Width;
+                tuneRules[3] = newButton.Right + gap;
+                searchLeft = tuneRules[3] + gap;
                 searchY = y;
-            }
-            int roomRight = twoRows ? tuneCard.Width - edge - pad : searchLeft - gap * 2;
-            int track = Math.Max(S(50), Math.Min(S(220), roomRight - trackLeft - S(8) - figure));
-            tuneSquelch.SetBounds(trackLeft, edge, track, StripHigh);
-            tuneSquelchText.SetBounds(tuneSquelch.Right + S(8), y, figure, key);
-            if (!twoRows)
-            {
-                tuneRules[2] = searchLeft - gap;
             }
             watchButton.Location = new Point(searchLeft, searchY);
             channelSearch.SetBounds(watchButton.Right + S(8), searchY, searchWidth, key);
@@ -949,6 +914,36 @@ namespace OpenGD77Companion
             worker.Select(z.Number, c.Number);
         }
 
+        // The Scan key scans the zone picked on this page. That is the radio's
+        // own unless another has been clicked here: then the radio is taken
+        // to that zone's first channel before the scan is asked for, and from
+        // its VFO as well. The user had clicked a zone, pressed Scan, and
+        // seen the zone the radio was still in scanned. False when the scan
+        // is not to be started now: a sentence says why.
+        private bool GoToPickedZoneForScan(RadioStatus radio)
+        {
+            RadioZone z = SelectedZone();
+            if (z == null || z.Number == radio.Zone || !radio.KnowsChannels)
+            {
+                return true; // the zone the radio is in
+            }
+            List<RadioChannel> list;
+            if (!channelsOf.TryGetValue(z.Number, out list))
+            {
+                EnsureChannels();
+                ShowChannelsOfSelectedZone();
+                SayScan("The radio's channels are still being read. Press Scan again in a moment.");
+                return false;
+            }
+            if (list.Count < 2)
+            {
+                SayScan("The zone " + z.Name + " has fewer than two channels to scan. Pick another zone on the Channel page.");
+                return false;
+            }
+            SwitchTo(z, list[0], true);
+            return true;
+        }
+
         // The channel-up and channel-down keys on the radio's panel: the next
         // channel, or the one before, of the zone picked on this page, and
         // round from the last to the first. The zone picked is the radio's
@@ -961,6 +956,26 @@ namespace OpenGD77Companion
             RadioStatus radio = (now != null) ? now.Radio : null;
             if (radio == null)
             {
+                return;
+            }
+            // While the radio scans, the two keys are the way its scan goes:
+            // upwards or downwards from here, and on from a channel it has
+            // stopped on, which stays in the scan (what Continue did). Older
+            // firmware knows no way: it goes on when stopped, as Continue.
+            if (radio.KnowsScan && now.Meter != null && now.Meter.Scanning)
+            {
+                if (radio.KnowsScanWay)
+                {
+                    worker.Scan(up ? Connection.ScanUp : Connection.ScanDown);
+                }
+                else if (now.Meter.ScanStopped && !radio.IsVfo)
+                {
+                    worker.Scan(Connection.ScanContinue);
+                }
+                else
+                {
+                    SayScan("Setting which way the scan goes needs newer firmware on the radio: " + Connection.FirmwareForInput + ".");
+                }
                 return;
             }
             if (!radio.KnowsChannels)
@@ -1010,6 +1025,10 @@ namespace OpenGD77Companion
 
         private void OnSelectFinished(int zone, int channel, string result)
         {
+            if (SatSelectFinished(zone, channel, result))
+            {
+                return;   // Back on the Satellites page: said there
+            }
             if (WaterSelectFinished(zone, channel, result))
             {
                 return;   // a click on the Waterfall page, or its Back: said there
@@ -1075,7 +1094,7 @@ namespace OpenGD77Companion
                 case "sending":
                     return "The radio is sending a packet. Try again in a moment.";
                 case "scanning":
-                    return "The radio is scanning. Stop the scan with the STOP key at the top, then try again.";
+                    return "The radio is scanning. Stop the scan with the lit SCAN key at the top, then try again.";
                 case "monitoring":
                     return "The radio's monitor button is held down. Let it go, then try again.";
                 case "typing":
@@ -1083,7 +1102,7 @@ namespace OpenGD77Companion
                 case "no DMR":
                     return "This radio has no DMR: its firmware was loaded for FM only.";
                 case "DMR":
-                    return "A DMR channel has no squelch. The squelch is for FM and FMN.";
+                    return "A DMR channel has no squelch. The squelch is for FMW and FMN.";
                 case "bad request":
                     return "The radio did not understand that. Its firmware may be older than this program: see the Details page.";
                 case "link lost":
@@ -1374,8 +1393,6 @@ namespace OpenGD77Companion
         private void AskSquelch(int squelch)
         {
             LinkSnapshot now = Fresh();
-            tuneSquelchText.ForeColor = Theme.Text;
-            tuneSquelchText.Text = RadioSettings.SquelchText(squelch);
             if (!CanSet(now, false, "the squelch"))
             {
                 UpdateTuneCard();
@@ -1383,6 +1400,71 @@ namespace OpenGD77Companion
             }
             squelchAsked.Set(squelch);
             worker.Squelch(squelch);
+        }
+
+        // ------------------------------------------------------------------
+        // The squelch on the radio's panel: the SQL key and the knob over it
+
+        // What the SQL key closes the squelch to again: the last squelch
+        // the radio had that was not open, and until one is seen the radio's
+        // own usual 45%.
+        private int squelchKept = 10;
+
+        // The squelch is open because the SQL key opened it: the knob stays
+        // where it was, dim, as the place the key goes back to. Open because
+        // the knob was turned right down, or found open, the knob is at
+        // nought.
+        private bool squelchOpenedByKey;
+
+        // Twenty-five times a second: the SQL key and its knob follow the radio.
+        private void ShowSquelch(LinkSnapshot s, bool connected)
+        {
+            RadioStatus radio = connected ? s.Radio : null;
+            bool known = radio != null && radio.KnowsSettings;
+            bool can = known && radio.HasSquelch;
+            int squelch = can ? squelchAsked.From(radio.Squelch) : 0;
+            bool on = can && squelch > RadioSettings.SquelchMin;
+            if (on)
+            {
+                squelchKept = squelch;
+                squelchOpenedByKey = false;
+            }
+            int shown = on ? squelch : (squelchOpenedByKey || !can) ? squelchKept : RadioSettings.SquelchMin;
+            header.SetSquelch(known, can, on, shown - RadioSettings.SquelchMin);
+        }
+
+        // The SQL key: the squelch opened, so that the radio hears
+        // everything, or closed again to what it was. True when the press
+        // went to the radio.
+        private bool OnSquelchKeyAsked()
+        {
+            LinkSnapshot now = Fresh();
+            RadioStatus radio = (now != null) ? now.Radio : null;
+            if (radio == null)
+            {
+                return false;
+            }
+            if (!radio.KnowsSettings)
+            {
+                SayScan("Setting the squelch from this program needs newer firmware on the radio: " + Connection.FirmwareNeeded + ".");
+                return false;
+            }
+            if (!radio.HasSquelch)
+            {
+                SayScan("A DMR channel has no squelch. The squelch is for FMW and FMN.");
+                return false;
+            }
+            bool on = squelchAsked.From(radio.Squelch) > RadioSettings.SquelchMin;
+            squelchOpenedByKey = on;
+            AskSquelch(on ? RadioSettings.SquelchMin : squelchKept);
+            return true;
+        }
+
+        // The squelch knob: 0 (open) to 20 (100%), 5% a step.
+        private void OnSquelchTurned(int steps)
+        {
+            squelchOpenedByKey = false;
+            AskSquelch(RadioSettings.SquelchMin + Math.Max(0, Math.Min(RadioSettings.SquelchMax - RadioSettings.SquelchMin, steps)));
         }
 
         // The offset and the tones on the radio's display, clicked: two
@@ -1646,7 +1728,7 @@ namespace OpenGD77Companion
             }
             if (now.Radio.ToneScanning)
             {
-                return "The radio is scanning for a tone already. Press STOP on the display to end it first.";
+                return "The radio is scanning for a tone already. Press the lit SCAN key at the top to end it first.";
             }
             return null;
         }
@@ -1669,7 +1751,7 @@ namespace OpenGD77Companion
             {
                 case "ok" when toneScanInput:
                     words = "Listening on the repeater's input for the tone stations send it" + (toneScanDcs ? ": every PL tone, then every DCS code" : "") +
-                            ". The tones move on only while a station is on the air there. It stops on the tone it hears and saves it in the channel as the transmit tone. Press STOP to end it.";
+                            ". The tones move on only while a station is on the air there. It stops on the tone it hears and saves it in the channel as the transmit tone. Press the lit SCAN key to end it.";
                     break;
                 case "ok":
                     words = "Listening for the tone" + (toneScanDcs ? ": every PL tone, then every DCS code" : "") +
@@ -1914,7 +1996,7 @@ namespace OpenGD77Companion
             {
                 mode = RadioSettings.Modes[0];
             }
-            int squelch = (mode != "DMR" && now.Radio.HasSquelch) ? tuneSquelch.Value : 0;
+            int squelch = SquelchForTune(now.Radio, mode);
             tuneTyping = true; // the box keeps what was typed until the radio has answered
             tuneFromBand = false;
             long txHz;
@@ -2041,6 +2123,26 @@ namespace OpenGD77Companion
                 OnSsidFinished(value, result);
                 return;
             }
+            if (what == Connection.SetDcOn)
+            {
+                OnDcOnFinished(value, result);
+                return;
+            }
+            if (what == Connection.SetLatch || what == Connection.SetTimeOut)
+            {
+                OnTransmitSettingFinished(what, value, result);
+                return;
+            }
+            if (what == Connection.SetInput)
+            {
+                OnInputFinished(value, result);
+                return;
+            }
+            if (what == Connection.SetTrack)
+            {
+                SatTrackFinished(value, result == "ok", result);   // the Satellites page following a satellite's shift
+                return;
+            }
             bool ok = result == "ok";
             int number;
             int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out number);
@@ -2084,7 +2186,7 @@ namespace OpenGD77Companion
                     else
                     {
                         slotAsked.Refused(number);
-                        SayFor(slotFromBand, (result == "FM") ? "The time slot is for DMR. This channel is FM."
+                        SayFor(slotFromBand, (result == "FM") ? "The time slot is for DMR. This channel is not DMR."
                                                               : WhyNot(result, "The radio is not connected.", "The radio did not change the time slot: "));
                     }
                     break;
@@ -2097,7 +2199,7 @@ namespace OpenGD77Companion
                     else
                     {
                         colourAsked.Refused(number);
-                        SayScan((result == "FM") ? "The colour code is for DMR. This channel is FM."
+                        SayScan((result == "FM") ? "The colour code is for DMR. This channel is not DMR."
                                                  : WhyNot(result, "The radio is not connected.", "The radio did not change the colour code: "));
                     }
                     break;
@@ -2122,6 +2224,10 @@ namespace OpenGD77Companion
                     long hz;
                     long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out hz);
                     string mhz = RadioSettings.FrequencyText(hz) + " MHz";
+                    if (SatTuneFinished(hz, ok, result))
+                    {
+                        break;   // a click on a pass of the Satellites page, its following, or its Back: said there
+                    }
                     if (WaterTuneFinished(hz, ok, result))
                     {
                         break;   // a click on the Waterfall page, or its Back: said there
@@ -2188,7 +2294,6 @@ namespace OpenGD77Companion
                 tuneBox.Enabled = can;
                 tuneButton.Enabled = can;
                 tuneMode.Enabled = can;
-                tuneSquelch.Enabled = can;
                 stepUp.Enabled = can;
                 stepDown.Enabled = can;
             }
@@ -2253,47 +2358,29 @@ namespace OpenGD77Companion
             string mode = (radio != null) ? modeAsked.From(radio.ModeText) : "";
             tuneMode.Follow(Array.IndexOf(RadioSettings.Modes, mode));
 
-            // On DMR, with firmware that says it, the time slot in the
-            // squelch's place.
-            bool slotShown = can && mode == "DMR" && radio.Slot > 0;
-            if (tuneSlot.Visible != slotShown)
-            {
-                slotCaption.Visible = slotShown;
-                tuneSlot.Visible = slotShown;
-                squelchCaption.Visible = !slotShown;
-                tuneSquelch.Visible = !slotShown;
-                tuneSquelchText.Visible = !slotShown;
-            }
-            if (slotShown)
-            {
-                tuneSlot.Follow(slotAsked.From(radio.Slot) - 1);
-            }
-            else
+            // A time slot or a squelch asked (from the panel's TS flag and
+            // SQL knob) is forgotten when the radio has none to show.
+            if (!(can && mode == "DMR" && radio.Slot > 0))
             {
                 slotAsked.Clear();
             }
-
-            // The squelch: on FM. Dim on DMR, and with firmware that does not say it.
-            bool squelched = can && radio.HasSquelch && mode != "DMR";
-            if (!squelched)
+            if (!(can && radio.HasSquelch && mode != "DMR"))
             {
                 squelchAsked.Clear();
             }
-            tuneSquelch.Ready = squelched;
-            if (squelched)
+        }
+
+        // The squelch a tune from this page or the API takes with it: the
+        // radio's own, as the SQL knob shows it; 0 (the VFO's left as it is)
+        // on DMR, or when the radio has none or does not say.
+        private int SquelchForTune(RadioStatus radio, string mode)
+        {
+            if (radio == null || mode == "DMR" || !radio.HasSquelch)
             {
-                tuneSquelch.Follow(squelchAsked.From(radio.Squelch));
+                return 0;
             }
-            string figure = squelched ? RadioSettings.SquelchText(tuneSquelch.Value) : (can && mode == "DMR") ? NoSquelchText : "";
-            Color ink = squelched ? Theme.Text : Theme.TextMuted;
-            if (tuneSquelchText.ForeColor != ink)
-            {
-                tuneSquelchText.ForeColor = ink;
-            }
-            if (tuneSquelchText.Text != figure)
-            {
-                tuneSquelchText.Text = figure;
-            }
+            int squelch = squelchAsked.From(radio.Squelch);
+            return (squelch >= RadioSettings.SquelchMin && squelch <= RadioSettings.SquelchMax) ? squelch : 0;
         }
 
         private string ChannelName(int zone, int channel)

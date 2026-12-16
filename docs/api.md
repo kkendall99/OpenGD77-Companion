@@ -6,12 +6,12 @@ It is off until you turn it on, and nothing gets in without the password.
 
 ## Turning it on
 
-On the **Settings** page, in the group **Control from other programs (API)**:
+On the **Settings** page, in the group **API**:
 
-- **Let other programs control this one**: on or off.
+- **Active**: on or off.
 - **Password**: 8 characters or more. **Show** shows it as typed. It is kept in `settings.ini` in the data folder, as the other settings are, so anyone who can open that folder can read it.
 - **Port**: 8077 unless you change it.
-- **Networks**: which networks may connect. Leave it empty and the Companion uses the network the PC is on (the **Found** line shows which). On a PC with more than one network (Ethernet and Wi-Fi, a VPN, a virtual machine's network), type the right one: `192.168.115.*`, `192.168.115.0/24`, a single address such as `192.168.115.20`, or several with commas between. The PC itself (`127.0.0.1`) is always let in.
+- **Network**: which networks may connect. It shows the network the PC is on, found by itself. On a PC with more than one network (Ethernet and Wi-Fi, a VPN, a virtual machine's network), type the right one instead: `192.168.115.*`, `192.168.115.0/24`, a single address such as `192.168.115.20`, or several with commas between. Empty the box to go back to the network found. The PC itself (`127.0.0.1`) is always let in.
 - **Address** shows where to reach it, such as `http://192.168.115.20:8077/api`, or why it is not running (the password too short, the port in use by another program).
 
 A box takes effect on Enter or when you click out of it. The first time the API starts, Windows may ask whether the Companion may accept connections on private networks: say yes, or only this PC will reach it.
@@ -73,7 +73,7 @@ A wrong password is answered after one second. After 5 wrong passwords in 15 min
 An action that went through:
 
 ```json
-{ "ok": true, "said": "Channel 3 of Local, 146.520 FM" }
+{ "ok": true, "said": "Channel 3 of Local, 146.520 FMW" }
 ```
 
 `said` is what the window would have said about it, when it said anything. Some answers add `data`.
@@ -106,12 +106,12 @@ When a request needs the radio's zones, channels or TG lists and the Companion h
 |---|---|
 | `GET /api` | Every request the API takes. |
 | `POST /api/ticket` | A ticket for 2 minutes: `{"ticket": "...", "expiresInSeconds": 120}`. |
-| `GET /api/status` | The link, the radio (channel, frequency, mode, tones, squelch, meter, Channel Watch, transmitting or receiving), the sound, PTT, the picture coming in, the Waterfall, the beacon, unread messages. |
+| `GET /api/status` | The link, the radio (channel, frequency, mode, tones, squelch, meter, Channel Watch, transmitting or receiving), the sound, PTT, the picture coming in, the Waterfall, the beacon, unread messages, and `dmrCall`: the DMR station talking now (as `GET /api/dmr/calls` gives a call), or `null`. |
 | `GET /api/details?limit=500` | The Details log: `{"summary", "lines"}`, newest last. |
 | `POST /api/radio/channel` | Go to a channel: `{"zone": "Local", "channel": "Simplex"}`. The zone by name or number, the channel by name or its number in the codeplug; no zone means the zone the radio is on. |
 | `POST /api/radio/step` | The next channel or the one before: `{"direction": "up"}` or `"down"`. |
 | `POST /api/radio/scan` | The radio's scan: `{"action": "start"}`, `"stop"`, `"nuisance"` (skip this channel) or `"continue"`. |
-| `POST /api/radio/mode` | `{"mode": "FM"}`, `"FMN"` or `"DMR"`. |
+| `POST /api/radio/mode` | `{"mode": "FMW"}` (FM 25 kHz wide), `"FMN"` (12.5 kHz) or `"DMR"`. `"FM"`, as 1.16 named it, is taken for `"FMW"`. |
 | `POST /api/radio/power` | `{"milliwatts": 5000}`: one of the radio's power levels. |
 | `POST /api/radio/squelch` | `{"squelch": 1}` (open) to `21`. |
 | `POST /api/radio/slot` | DMR time slot: `{"slot": 1}` or `2`. |
@@ -142,7 +142,7 @@ A channel in the answers:
 
 ```json
 { "number": 12, "zone": "Local", "position": 3, "name": "Simplex", "rxHz": 146520000, "txHz": 146520000,
-  "offsetHz": 0, "mode": "FM", "rxOnly": false, "aprs": false, "skip": false, "power": "radio",
+  "offsetHz": 0, "mode": "FMW", "rxOnly": false, "aprs": false, "skip": false, "power": "radio",
   "rxTone": "100.0", "txTone": "100.0", "toneText": "PL 100.0",
   "colourCode": null, "slot": null, "talkGroup": null, "tgList": null }
 ```
@@ -168,7 +168,7 @@ A channel in the answers:
 | `GET /api/beacon` | The beacon: symbol, comment, how often, when it last went, whether one can go now. |
 | `POST /api/beacon` | Send this station's position now: `{"symbol": "Car", "comment": "Mobile", "everyMinutes": 10}`. `everyMinutes` is 0 (only now), 10, 15, 20, 30 or 60. The symbols are the ones on the APRS page (House, Car, Pickup truck, Van, RV, Person on foot, Boat ...). |
 | `DELETE /api/beacon` | No more timed beacons. |
-| `GET /api/export/heard.csv`, `packets.csv`, `messages.csv`, `callsigns.txt` | The files the pages save. |
+| `GET /api/export/heard.csv`, `packets.csv`, `messages.csv`, `callsigns.txt`, `dmr.csv` | The files the pages save (`dmr.csv`: the DMR page's Save List, every call kept). |
 | `GET /api/export/station/{call}` | A station's packets as CSV. |
 
 A station:
@@ -190,7 +190,7 @@ A message's `state` is `received`, `waiting` (not on the air yet), `sent` (no ac
 |---|---|
 | `GET /api/audio/live.wav` | What the radio hears, as it hears it: a WAV that never ends, 8000 samples a second, 16-bit, one channel. Silence fills the gaps, so a player keeps time. |
 | `POST /api/audio/save` | SAVE TRANSMISSION: keep the transmission going now, or the one just heard. |
-| `GET /api/recordings` | The recordings, newest first, each with its `url`. |
+| `GET /api/recordings` | The recordings, newest first, each with its `url`. A DMR recording has its `caller`: `{"id", "caller", "private", "talkGroup", "to", "radioName"}`; `null` on FM. |
 | `GET /api/recordings/{file}` | A recording as WAV, or `?format=mp3`. |
 | `DELETE /api/recordings/{file}` | Delete one. |
 | `POST /api/recordings/delete` | Delete several: `{"files": ["...", "..."]}`. |
@@ -201,6 +201,29 @@ A message's `state` is `received`, `waiting` (not on the air yet), `sent` (no ac
 | `DELETE /api/ptt` | Let PTT go now. |
 
 Transmitting needs the radio on a channel or frequency it may transmit on, with nothing else holding PTT; the answer says so when it cannot.
+
+### DMR: who is talking
+
+Needs firmware KD7YCX Edition v1.9 or later. A call is one press of a station's PTT.
+
+| Request | What it does |
+|---|---|
+| `GET /api/dmr/calls` | The calls heard, newest first, the station talking now first (`"talking": true`). `?limit=` (1000 if not given), `?before=2026-12-13T15:04:05Z` (those that began before), `?search=` (each word looked for in the callsign, name, place, talk group, channel and ID, as the page's search). |
+| `GET /api/dmr/callers/{id}` | What RadioID.net's list says of a DMR ID (`known`, `callsign`, `firstName`, `lastName`, `city`, `state`, `country`, `from`), `talking` (they talk now), and `calls`: the keys of their calls kept. |
+| `POST /api/dmr/calls/delete` | Delete calls from the list: `{"keys": ["...", "..."]}`. Their recordings are kept. |
+| `GET /api/dmr/names` | The names list: `names` (how many), `listDate`, `fetching`, `problem` (why the last fetch failed, or `null`), `lookUp` (the Settings tick). |
+| `POST /api/dmr/names/fetch` | Look for a newer list now, as **Fetch now** does. |
+
+A call:
+
+```json
+{ "key": "20261213210211250-3104123", "start": "2026-12-13T21:02:11.250Z", "ms": 14000, "talking": false,
+  "id": 3104123, "callsign": "W7ABC", "name": "Kevin", "caller": "W7ABC Kevin", "from": "Phoenix, Arizona", "radioName": "",
+  "private": false, "forMe": false, "talkGroup": 3104, "to": 3104, "talkGroupName": "Arizona",
+  "slot": 1, "colourCode": 1, "frequencyHz": 449625000, "channel": "AZ Statewide", "dbm": -73, "recording": "....wav" }
+```
+
+`callsign`, `name` and `from` come from RadioID.net's list when it has the ID (and **Look up callers' names** is ticked), otherwise from the name the radio gave (`radioName`); `caller` is then `ID 3104123` when there is neither. A private call has `"private": true`, `talkGroup` `null` and `to` the ID called; `forMe` when that is this radio's own ID. `dbm` is the strongest the radio's meter read while it lasted, `null` when none was read; `recording` the file of its recording, `null` when none. The names are looked up when asked, never stored with the call: a list fetched later names old calls too.
 
 ### SSTV pictures
 
@@ -221,9 +244,45 @@ Transmitting needs the radio on a channel or frequency it may transmit on, with 
 | `POST /api/waterfall/start` | Start it: `{"fromHz": 144000000, "toHz": 148000000, "waitMs": 5, "listen": true}`. `waitMs` (how long each frequency is listened to) is 2, 3, 4, 5, 6, 8, 10, 15 or 25; `listen` is **Keep listening**. What is left out is as the Waterfall page has it. Needs firmware v1.7. |
 | `POST /api/waterfall/stop` | Stop it. |
 
+### Satellites
+
+What the Satellites page shows and does. The passes are those the page lists: the satellites ticked in **My satellites**, at or above the page's **Show**, for the next 48 hours. Times are UTC.
+
+| Request | What it does |
+|---|---|
+| `GET /api/satellites` | My satellites: each with `name`, `catalogue`, `show`, `tell`, `go` (the three ticks), `uses`, its `voice`, `aprs` and `other` frequencies (`downHz`, `upHz`, `tone`, `armTone` in Hz, `path`, `callsigns`), `orbitDataDays` and `orbit` (`"ok"`, `"none"`, `"too old"`, or why it is not worked out). |
+| `GET /api/satellites/passes` | The passes, soonest first, one up now first. `?satellite=` (a name or catalogue number), `?limit=`. Also `location` (where they are worked out for) and `problem` (why there are none, or `null`). |
+| `GET /api/satellites/now` | Where each satellite shown is now: `up`, `azimuth`, `elevation`, `rangeKm`, `rangeRateKmS`, and `receiveHz` and `transmitHz` with the Doppler shift taken off. |
+| `GET /api/satellites/track` | The satellite the radio is kept on: `{"on": false}` when none. |
+| `POST /api/satellites/track` | Put the radio on a satellite, as a click on its pass does: `{"satellite": "ISS", "use": "aprs"}`. `satellite` is a name or catalogue number; the pass is the one under way, or the next. `use` is `"voice"`, `"aprs"` or `"other"`, and is kept as the page's **Radio on**; left out, it is as the page has it. The radio goes to its VFO and is kept on the shifted frequencies until 30 seconds after the satellite has set. `404` when the satellite has no pass listed. |
+| `DELETE /api/satellites/track` | Put the radio back where it was (**Back**). |
+| `POST /api/satellites/arm` | Send the arm tone of the satellite the radio is on for two and a half seconds (SO-50's 74.4 Hz), then its own tone again. The radio transmits. `409` when the satellite has none, or the radio is not on its voice frequencies. |
+| `POST /api/satellites/beacon` | Send this station's place through the satellite the radio is on (**Send beacon**), with the satellite's path. `409` with the reason when it cannot go: the radio is not on a satellite's APRS frequencies, this station has no place or callsign, or a beacon went out less than 30 seconds ago. |
+| `GET /api/satellites/orbits` | The orbit data: `satellites` (how many), `fetchedUtc`, `fetching`, `problem`, `mayFetch`, `mayFetchAtUtc`. |
+| `POST /api/satellites/orbits/fetch` | Fetch the orbit data from CelesTrak now (**Update**). CelesTrak asks for no more than one fetch in two hours: `409` says when the next may be made. |
+
+A pass:
+
+```json
+{ "satellite": "ISS", "catalogue": 25544, "rise": "2026-12-16T11:40:38Z", "top": "2026-12-16T11:46:04Z", "set": "2026-12-16T11:51:30Z",
+  "seconds": 652, "highest": 88.1, "riseAzimuth": 221.4, "topAzimuth": 131.0, "setAzimuth": 41.2, "path": "SW to NE",
+  "up": true, "uses": "FM APRS", "radio": true }
+```
+
+The radio on a satellite (`GET /api/satellites/track`):
+
+```json
+{ "on": true, "tuned": true, "satellite": "ISS", "use": "aprs", "pass": { ... },
+  "receiveHz": 145824160, "transmitHz": 145825840, "fine": true, "stepHz": 500,
+  "arming": false, "canArm": false, "path": "ARISS", "heardThrough": ["W6ABC-7", "KG7XYZ"],
+  "beacon": "Came back 20:18:35", "backTo": "APRS, 144.390 MHz" }
+```
+
+`fine` is `true` with firmware KD7YCX Edition v1.9 or later: the radio is then moved in steps of 500 Hz, with a menu open on it as well, and its Channel Watch waits until the satellite has set. Older firmware is moved in steps of 2.5 kHz. `heardThrough` are the stations whose packets the satellite repeated in this pass. Packets heard through a satellite are in `GET /api/packets` and the `packet` event like any other.
+
 ### Settings
 
-`GET /api/settings` gives the Companion's settings; `PUT /api/settings` changes any of them, as the Settings and Audio pages would: `units` (`"metric"` or `"imperial"`), `location` (`{"latitude", "longitude"}`, or `null` to use the radio's), `messageSound`, `messageFlash`, `listen`, `volume`, `softenFm`, `record`, `recordSkipPackets`, `recordShortestSeconds`, `playbackVolume`, `picturesReceive`, `pictureMode`, `pictureCallsign`, `talkMicrophone`, `talkFile`, `talkLevel`. Everything sent is checked before anything changes; a name the API does not know is a `422`.
+`GET /api/settings` gives the Companion's settings; `PUT /api/settings` changes any of them, as the Settings and Audio pages would: `units` (`"metric"` or `"imperial"`: distances, speeds and heights), `weatherTemperature` and `radioTemperature` (`"celsius"` or `"fahrenheit"`, each on its own), `location` (`{"latitude", "longitude"}`, or `null` to use the radio's), `messageSound`, `messageFlash`, `listen`, `volume`, `softenFm`, `record`, `recordSkipPackets`, `recordShortestSeconds`, `playbackVolume`, `picturesReceive`, `pictureMode`, `pictureCallsign`, `talkMicrophone`, `talkFile`, `talkLevel`, `dmrLookUpNames`. Everything sent is checked before anything changes; a name the API does not know is a `422`.
 
 The API's own settings (on or off, password, port, networks) can only be changed on the Settings page.
 
@@ -246,6 +305,8 @@ A WebSocket that sends each event as it happens, as one JSON text message:
 | `picture` | An SSTV picture was saved. |
 | `waterfall` | A pass of the band scan: `{"fromHz", "stepHz", "dbm": [...]}`, one reading for each step, `null` where none was taken; or `{"ended": "..."}` when it stopped. |
 | `channels` | The radio's zones, channels or TG lists changed: `{"changed": "..."}`. Read them again. |
+| `dmr` | A DMR station began talking, their name came (a second in), or they stopped: `{"happened": "began", "changed" or "ended", "call": {...}}`, the call as `GET /api/dmr/calls` gives it. An ended call is in the list. |
+| `satellite` | The radio was put on a satellite, moved off it or put back (`"happened": "radio"`); a satellite ticked **Tell me** rises within a minute (`"rises"`, with its `pass`); a packet of this station's came back through the satellite (`"repeated"`, with `via`, the callsign that repeated it). Each with `track`, as `GET /api/satellites/track` gives it. |
 
 To get only some, open it as `/api/events?events=packet,message`, or send `{"events": ["packet", "message"]}` on the socket at any time (`[]` for all again).
 
@@ -285,7 +346,7 @@ H = {"Authorization": "Bearer my-password"}
 status = requests.get(API + "/status", headers=H).json()
 print(status["radio"]["channelName"], status["radio"]["frequencyHz"])
 
-requests.post(API + "/radio/frequency", headers=H, json={"mhz": 146.52, "mode": "FM"})
+requests.post(API + "/radio/frequency", headers=H, json={"mhz": 146.52, "mode": "FMW"})
 
 ws = websocket.create_connection("ws://192.168.115.20:8077/api/events?events=packet,message", header=H)
 while True:

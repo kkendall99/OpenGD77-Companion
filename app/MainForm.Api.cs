@@ -63,7 +63,8 @@ namespace OpenGD77Companion
         private TickLabel apiTick;
         private InputBox apiPasswordBox, apiPortBox, apiNetworksBox;
         private TickLabel apiShowPassword;
-        private TextLabel apiDetectedText, apiAddressText;
+        private TextLabel apiAddressText;
+        private string apiNetworkFound = "";          // the network found, as it stands in the Network box while none is typed
 
         private delegate ApiResponse ApiHandlerFn(ApiRequest request, ApiCall call);
 
@@ -122,7 +123,10 @@ namespace OpenGD77Companion
             worker.SetFinished += (what, value, result) =>
             {
                 ApiFinish("SET:" + what, value, result);
-                ApiEvent("answer", () => new JsonObject { { "what", what }, { "value", value }, { "result", result } });
+                if (what != Connection.SetTrack)   // a satellite followed: a step every few seconds, the program's own business
+                {
+                    ApiEvent("answer", () => new JsonObject { { "what", what }, { "value", value }, { "result", result } });
+                }
                 if (result == "ok" && (what == Connection.SetNewZone || what == Connection.SetNewChannel || what == Connection.SetEditChannel ||
                                        what == Connection.SetTgList || what == Connection.SetTgName))
                 {
@@ -152,6 +156,9 @@ namespace OpenGD77Companion
             };
             worker.PacketReceived += (frame, bytes, when, on) => ApiPacketHeard(frame);
             worker.RecordingMade += r => ApiEvent("recording", () => ApiRecording(r));
+            worker.DmrCallBegan += c => ApiEvent("dmr", () => new JsonObject { { "happened", "began" }, { "call", ApiDmrCall(c) } });
+            worker.DmrCallChanged += c => ApiEvent("dmr", () => new JsonObject { { "happened", "changed" }, { "call", ApiDmrCall(c) } });
+            worker.DmrCallEnded += c => ApiEvent("dmr", () => new JsonObject { { "happened", "ended" }, { "call", ApiDmrCall(c) } });
             worker.SweepReceived += (frame, when) => ApiSweepLine();
             messenger.Arrived += m => ApiEvent("message", () => ApiMessage(m, "arrived"));
             messenger.Changed += m => ApiEvent("message", () => ApiMessage(m, "changed"));
@@ -279,8 +286,8 @@ namespace OpenGD77Companion
 
         private SettingGroup BuildApiGroup()
         {
-            SettingGroup group = SettingsGroup("Control from other programs (API)");
-            apiTick = new TickLabel { Text = "Let other programs control this one", Font = Theme.Body, Checked = settings.ApiOn };
+            SettingGroup group = SettingsGroup("API");
+            apiTick = new TickLabel { Text = "Active", Font = Theme.Body, Checked = settings.ApiOn };
             apiTick.FitWidth();
             apiTick.CheckedChanged += (s, e) =>
             {
@@ -299,9 +306,8 @@ namespace OpenGD77Companion
             apiShowPassword.FitWidth();
             apiShowPassword.CheckedChanged += (s, e) => apiPasswordBox.Box.UseSystemPasswordChar = !apiShowPassword.Checked;
             apiPortBox = new InputBox { Text = settings.ApiPort.ToString(CultureInfo.InvariantCulture), Height = StripKey, Width = S(80), AccessibleName = "The API's port" };
-            apiNetworksBox = new InputBox { Text = settings.ApiNetworks, Cue = "the network this PC is on", Height = StripKey, AccessibleName = "The networks the API answers" };
-            settingsTips.SetToolTip(apiNetworksBox, "Empty: the network this PC is on, found by itself.\nOr type them, like 192.168.115.* or 192.168.115.0/24, with commas between.\nThis PC itself is always let in.");
-            apiDetectedText = Words.Line("", Theme.Body, Theme.TextSoft);
+            apiNetworksBox = new InputBox { Text = settings.ApiNetworks, Cue = "none found: this PC only", Height = StripKey, AccessibleName = "The network the API answers" };
+            settingsTips.SetToolTip(apiNetworksBox, "The network this PC is on, found by itself, unless others are typed:\n192.168.115.* or 192.168.115.0/24, commas between. Empty it to go back to the one found.\nThis PC itself is always let in.");
             apiAddressText = Words.Line("", Theme.BodyBold, Theme.Text);
             foreach (InputBox box in new[] { apiPasswordBox, apiPortBox, apiNetworksBox })
             {
@@ -315,7 +321,7 @@ namespace OpenGD77Companion
                 };
                 box.Box.Leave += (s, e) => ApiTakeTyped(true);
             }
-            AddSettings(apiTick, apiPasswordBox, apiShowPassword, apiPortBox, apiNetworksBox, apiDetectedText, apiAddressText);
+            AddSettings(apiTick, apiPasswordBox, apiShowPassword, apiPortBox, apiNetworksBox, apiAddressText);
             group.Lines.Add(TickLine(apiTick));
             group.Lines.Add(NamedLine("Password", (x, y, right) =>
             {
@@ -324,12 +330,11 @@ namespace OpenGD77Companion
                 Middle(apiShowPassword, apiPasswordBox.Right + S(10), y);
             }));
             group.Lines.Add(NamedLine("Port", (x, y, right) => Middle(apiPortBox, x, y)));
-            group.Lines.Add(NamedLine("Networks", (x, y, right) =>
+            group.Lines.Add(NamedLine("Network", (x, y, right) =>
             {
                 apiNetworksBox.Width = Math.Max(S(120), Math.Min(S(260), right - x));
                 Middle(apiNetworksBox, x, y);
             }));
-            group.Lines.Add(NamedLine("Found", (x, y, right) => apiDetectedText.SetBounds(x, y, Math.Max(0, right - x), SettingWords)));
             group.Lines.Add(NamedLine("Address", (x, y, right) => apiAddressText.SetBounds(x, y, Math.Max(0, right - x), SettingWords)));
             group.Lines.Add(NoteLine("Every request needs the password. A reverse proxy on this network can bring it to the internet. " +
                                      "Windows may ask once to let this program through its firewall: allow it on private networks."));
@@ -365,6 +370,10 @@ namespace OpenGD77Companion
                 apiPortBox.Text = settings.ApiPort.ToString(CultureInfo.InvariantCulture);
             }
             string nets = apiNetworksBox.Text.Trim();
+            if (settings.ApiNetworks.Trim().Length == 0 && nets == apiNetworkFound)
+            {
+                nets = "";    // the network found, left as it was
+            }
             if (nets != settings.ApiNetworks)
             {
                 settings.ApiNetworks = nets;
@@ -391,12 +400,22 @@ namespace OpenGD77Companion
             {
                 return;
             }
-            var found = new List<string>();
-            foreach (ApiNetwork n in apiDetected)
+            // While none is typed, the network found stands in the box,
+            // unless something else is being typed there.
+            if (settings.ApiNetworks.Trim().Length == 0)
             {
-                found.Add(n + ((n.Interface.Length > 0) ? " on " + n.Interface : ""));
+                string shown = apiNetworksBox.Text.Trim();
+                if (!apiNetworksBox.Box.Focused || shown.Length == 0 || shown == apiNetworkFound)
+                {
+                    var found = new List<string>();
+                    foreach (ApiNetwork n in apiDetected)
+                    {
+                        found.Add(n.ToString());
+                    }
+                    apiNetworkFound = string.Join(", ", found.ToArray());
+                    apiNetworksBox.Text = apiNetworkFound;
+                }
             }
-            apiDetectedText.Text = (found.Count > 0) ? string.Join(", ", found.ToArray()) : "No network: this PC only";
             string problem;
             if (!settings.ApiOn)
             {
@@ -882,7 +901,7 @@ namespace OpenGD77Companion
             R("POST", "/api/radio/channel", "Go to a channel: {\"zone\": number or name, \"channel\": number or name}", ApiSelect);
             R("POST", "/api/radio/step", "The next channel of the zone, or the one before: {\"direction\": \"up\" or \"down\"}", ApiStep);
             R("POST", "/api/radio/scan", "The radio's scan: {\"action\": \"start\", \"stop\", \"nuisance\" or \"continue\"}", ApiScan);
-            R("POST", "/api/radio/mode", "{\"mode\": \"FM\", \"FMN\" or \"DMR\"}", ApiMode);
+            R("POST", "/api/radio/mode", "{\"mode\": \"FMW\", \"FMN\" or \"DMR\"}", ApiMode);
             R("POST", "/api/radio/power", "{\"milliwatts\": one of the radio's levels}", ApiPower);
             R("POST", "/api/radio/squelch", "{\"squelch\": 1 (open) to 21}", ApiSquelch);
             R("POST", "/api/radio/slot", "DMR time slot: {\"slot\": 1 or 2}", ApiSlot);
@@ -927,7 +946,7 @@ namespace OpenGD77Companion
                 StopBeaconing();
                 return ApiOk();
             });
-            R("GET", "/api/export/{what}", "CSV files as the pages save them: heard.csv, packets.csv, messages.csv, callsigns.txt", ApiExport);
+            R("GET", "/api/export/{what}", "CSV files as the pages save them: heard.csv, packets.csv, messages.csv, callsigns.txt, dmr.csv", ApiExport);
             R("GET", "/api/export/station/{call}", "A station's packets as CSV", ApiExportStation);
 
             // Sound
@@ -942,6 +961,11 @@ namespace OpenGD77Companion
             R("DELETE", "/api/recordings/{file}", "Delete a recording", ApiDeleteRecording);
             R("POST", "/api/recordings/join", "Recordings joined into one file, oldest first: {\"files\": [...], \"format\": \"wav\" or \"mp3\"}", ApiJoinRecordings);
             R("POST", "/api/recordings/delete", "Delete several: {\"files\": [...]}", ApiDeleteRecordings);
+            R("GET", "/api/dmr/calls", "DMR calls heard, newest first, the station talking now first: ?limit=, ?before=, ?search=", ApiDmrCalls);
+            R("POST", "/api/dmr/calls/delete", "Delete DMR calls from the list: {\"keys\": [...]}, as GET /api/dmr/calls names them", ApiDeleteDmrCalls);
+            R("GET", "/api/dmr/callers/{id}", "What RadioID.net's list says of a DMR ID, and its calls heard", ApiDmrCaller);
+            R("GET", "/api/dmr/names", "The names list: how many, its date, a fetch going, or why the last failed", ApiDmrNames);
+            R("POST", "/api/dmr/names/fetch", "Look for a newer names list now (Fetch now on the Settings page)", ApiDmrFetch);
             R("POST", "/api/playback", "Play a recording on this PC: {\"action\": \"play\", \"pause\", \"resume\", \"stop\" or \"seek\", \"file\", \"ms\"}", ApiPlayback);
             R("POST", "/api/ptt", "Talk from this PC's microphone or the sound file in Settings: {\"source\": \"microphone\" or \"file\", \"seconds\"}", ApiPtt);
             R("POST", "/api/ptt/sound", "Talk with a sound file sent as the body: WAV or MP3", ApiPttSound);
@@ -969,6 +993,18 @@ namespace OpenGD77Companion
             R("POST", "/api/waterfall/start", "Start it: {\"fromHz\", \"toHz\", \"waitMs\", \"listen\"}; left out, as the page has them", ApiWaterStart);
             R("POST", "/api/waterfall/stop", "Stop it", ApiWaterStop);
 
+            // Satellites
+            R("GET", "/api/satellites", "The satellites of My satellites: frequencies, tones, the ticks, how old the orbit data is", ApiSatellites);
+            R("GET", "/api/satellites/passes", "The passes of the next 48 hours as the page lists them, soonest first: ?satellite=, ?limit=", ApiSatPasses);
+            R("GET", "/api/satellites/now", "Where each satellite shown is now, and the Doppler-corrected frequencies", ApiSatNow);
+            R("GET", "/api/satellites/track", "The satellite the radio is kept on, if any", (r, c) => ApiResponse.Json(ApiSatTrackState()));
+            R("POST", "/api/satellites/track", "Put the radio on a satellite's pass and follow its shift: {\"satellite\", \"use\": \"voice\", \"aprs\" or \"other\"}", ApiSatTrack);
+            R("DELETE", "/api/satellites/track", "Put the radio back where it was (Back)", ApiSatUntrack);
+            R("POST", "/api/satellites/arm", "Arm the satellite the radio is on: two seconds of its arm tone", ApiSatArm);
+            R("POST", "/api/satellites/beacon", "Send this station's place through the satellite the radio is on", ApiSatBeacon);
+            R("GET", "/api/satellites/orbits", "The orbit data: how many satellites, when fetched, a fetch going", ApiSatOrbits);
+            R("POST", "/api/satellites/orbits/fetch", "Fetch the orbit data from CelesTrak now (Update): no more than once in two hours", ApiSatFetch);
+
             // Settings
             R("GET", "/api/settings", "This program's settings", (r, c) => ApiResponse.Json(ApiSettings()));
             R("PUT", "/api/settings", "Change any of them", ApiPutSettings);
@@ -981,7 +1017,7 @@ namespace OpenGD77Companion
             {
                 list.Add(new JsonObject { { "method", route.Method }, { "path", route.Path }, { "about", route.About } });
             }
-            list.Add(new JsonObject { { "method", "WEBSOCKET" }, { "path", "/api/events" }, { "about", "Events as they happen: status, packet, message, answer, detail, recording, picture, waterfall, channels. ?events= to choose" } });
+            list.Add(new JsonObject { { "method", "WEBSOCKET" }, { "path", "/api/events" }, { "about", "Events as they happen: status, packet, message, answer, detail, recording, picture, waterfall, channels, dmr. ?events= to choose" } });
             list.Add(new JsonObject { { "method", "WEBSOCKET" }, { "path", "/api/audio" }, { "about", "What the radio hears, 16-bit 8000 a second; send {\"ptt\": true, \"rate\": 48000} then 16-bit sound to talk" } });
             return ApiResponse.Json(new JsonObject
             {
@@ -1039,6 +1075,7 @@ namespace OpenGD77Companion
                 });
             }
             o.Add("waterfall", new JsonObject { { "running", waterRunning }, { "wanted", waterWanted } });
+            o.Add("dmrCall", (connected && s.DmrCall != null) ? ApiDmrCall(s.DmrCall) : null);
             o.Add("beacon", new JsonObject { { "everyMinutes", beaconEvery }, { "sending", beaconInFlight != null } });
             o.Add("unreadMessages", unread.Count);
             return o;
@@ -1089,6 +1126,12 @@ namespace OpenGD77Companion
                 o.Add("powerMilliwatts", m.PowerMilliwatts);
                 o.Add("power", m.PowerText);
                 o.Add("scan", (m.Scan == 0) ? "off" : (m.Scan == 2) ? "stopped" : "moving");
+                if (m.HasTemperature)
+                {
+                    // The radio's own reading at this moment, not the steadied figure of the panel.
+                    o.Add("temperatureC", m.Tenths / 10.0);
+                    o.Add("hot", m.Tenths > RadioHeat.HotTenths);
+                }
             }
             return o;
         }
@@ -1458,10 +1501,10 @@ namespace OpenGD77Companion
             {
                 return bad;
             }
-            string mode = (b.Text("mode") ?? "").ToUpperInvariant();
+            string mode = RadioSettings.ModeWord((b.Text("mode") ?? "").ToUpperInvariant()); // FM, as 1.16 took it, is FMW
             if (!RadioSettings.IsMode(mode))
             {
-                return ApiBad("{\"mode\": \"FM\", \"FMN\" or \"DMR\"}.");
+                return ApiBad("{\"mode\": \"FMW\", \"FMN\" or \"DMR\"}.");
             }
             if (ApiConnected(out bad) == null)
             {
@@ -1625,16 +1668,16 @@ namespace OpenGD77Companion
             {
                 return ApiAsked(call, "SET:" + Connection.SetTune);
             }
-            string mode = b.Has("mode") ? (b.Text("mode") ?? "").ToUpperInvariant() : modeAsked.From(now.Radio.ModeText);
+            string mode = b.Has("mode") ? RadioSettings.ModeWord((b.Text("mode") ?? "").ToUpperInvariant()) : modeAsked.From(now.Radio.ModeText);
             if (!RadioSettings.IsMode(mode))
             {
                 if (b.Has("mode"))
                 {
-                    return ApiBad("{\"mode\": \"FM\", \"FMN\" or \"DMR\"}.");
+                    return ApiBad("{\"mode\": \"FMW\", \"FMN\" or \"DMR\"}.");
                 }
                 mode = RadioSettings.Modes[0];
             }
-            int squelch = tuneSquelch.Value;
+            int squelch = SquelchForTune(now.Radio, mode);
             if (b.Has("squelch") && (!b.TryInt("squelch", out squelch, ref problem) || squelch < RadioSettings.SquelchMin || squelch > RadioSettings.SquelchMax))
             {
                 return ApiBad("{\"squelch\": 1 (open) to 21}.");
@@ -2108,10 +2151,10 @@ namespace OpenGD77Companion
             }
             if (b.Has("mode"))
             {
-                string mode = (b.Text("mode") ?? "").ToUpperInvariant();
+                string mode = RadioSettings.ModeWord((b.Text("mode") ?? "").ToUpperInvariant());
                 if (!RadioSettings.IsMode(mode))
                 {
-                    return "\"mode\" must be FM, FMN or DMR.";
+                    return "\"mode\" must be FMW, FMN or DMR.";
                 }
                 ch.Mode = mode;
             }
@@ -2497,7 +2540,7 @@ namespace OpenGD77Companion
                 { "direct", p.Direct },
                 { "info", PacketLog.Printable(p.Frame.InfoText) },
                 { "kind", (d != null) ? d.Kind : null },
-                { "text", (d != null) ? HeardList.PacketText(d, settings.Metric) : "" },
+                { "text", (d != null) ? HeardList.PacketText(d, settings.Metric, settings.WeatherCelsius) : "" },
                 { "position", (d != null) ? ApiPosition(d.Position) : null },
                 { "weather", (d != null) ? ApiWeather(d.Weather) : null },
                 { "object", (d != null) ? d.ObjectName : null },
@@ -2860,22 +2903,27 @@ namespace OpenGD77Companion
                 case "heard.csv":
                     List<HeardStation> all = stations.Stations();
                     all.Sort((a, b) => b.LastHeardUtc.CompareTo(a.LastHeardUtc));
-                    text = Csv.Heard(all, lat, lon, settings.Metric);
+                    text = Csv.Heard(all, lat, lon, settings.Metric, settings.WeatherCelsius);
                     break;
                 case "packets.csv":
                     var packets = new List<PacketRecord>(stations.Packets);
                     packets.Reverse();
-                    text = Csv.Packets(packets, lat, lon, settings.Metric);
+                    text = Csv.Packets(packets, lat, lon, settings.Metric, settings.WeatherCelsius);
                     break;
                 case "messages.csv":
                     text = Csv.Messages(messenger.All);
+                    break;
+                case "dmr":
+                case "dmr.csv":
+                    what = "dmr.csv";
+                    text = Csv.DmrCalls(dmrCalls.Items, DmrFind, DmrTgName);
                     break;
                 case "callsigns.txt":
                     List<HeardStation> calls = stations.Stations();
                     calls.Sort((a, b) => b.LastHeardUtc.CompareTo(a.LastHeardUtc));
                     return ApiResponse.Text(Csv.Callsigns(Csv.BareCallsigns(calls)), "text/plain; charset=utf-8");
                 default:
-                    return ApiResponse.Error(404, "Exports: heard.csv, packets.csv, messages.csv, callsigns.txt.");
+                    return ApiResponse.Error(404, "Exports: heard.csv, packets.csv, messages.csv, callsigns.txt, dmr.csv.");
             }
             var res = ApiResponse.Text(text, "text/csv; charset=utf-8");
             res.FileName = what;
@@ -2894,7 +2942,7 @@ namespace OpenGD77Companion
             MyLocation(out lat, out lon);
             List<PacketRecord> list = stations.PacketsFrom(s.Call);
             list.Reverse();
-            var res = ApiResponse.Text(Csv.Packets(list, lat, lon, settings.Metric), "text/csv; charset=utf-8");
+            var res = ApiResponse.Text(Csv.Packets(list, lat, lon, settings.Metric, settings.WeatherCelsius), "text/csv; charset=utf-8");
             res.FileName = s.Call + ".csv";
             return res;
         }
@@ -3058,6 +3106,15 @@ namespace OpenGD77Companion
                 { "frequencyHz", r.FrequencyHz },
                 { "mode", r.Mode },
                 { "ms", r.Ms },
+                { "caller", r.HasCaller ? new JsonObject
+                    {
+                        { "id", r.CallerId },
+                        { "caller", DmrNaming.Caller(DmrFind(r.CallerId), r.CallerName, r.CallerId) },
+                        { "private", r.CallerPrivate },
+                        { "talkGroup", r.CallerPrivate ? null : (object)r.CallerTo },
+                        { "to", r.CallerTo },
+                        { "radioName", r.CallerName },
+                    } : null },
                 { "url", "/api/recordings/" + Uri.EscapeDataString(r.File) },
             };
         }
@@ -3766,6 +3823,8 @@ namespace OpenGD77Companion
             return new JsonObject
             {
                 { "units", settings.Metric ? "metric" : "imperial" },
+                { "weatherTemperature", settings.WeatherCelsius ? "celsius" : "fahrenheit" },
+                { "radioTemperature", settings.RadioCelsius ? "celsius" : "fahrenheit" },
                 { "location", settings.HasMyLocation ? new JsonObject { { "latitude", settings.MyLatitude }, { "longitude", settings.MyLongitude } } : null },
                 { "locationInUse", double.IsNaN(lat) ? null : new JsonObject { { "latitude", lat }, { "longitude", lon }, { "from", settings.HasMyLocation ? "typed" : "radio" } } },
                 { "messageSound", settings.SoundOnMessage },
@@ -3787,6 +3846,7 @@ namespace OpenGD77Companion
                 { "talkMicrophones", talkMicNames },
                 { "talkFile", settings.TalkFile },
                 { "talkLevel", settings.TalkLevel },
+                { "dmrLookUpNames", settings.DmrLookUpNames },
             };
         }
 
@@ -3809,6 +3869,8 @@ namespace OpenGD77Companion
                 switch (kv.Key)
                 {
                     case "units":
+                    case "weatherTemperature":
+                    case "radioTemperature":
                     case "location":
                     case "messageSound":
                     case "messageFlash":
@@ -3825,6 +3887,7 @@ namespace OpenGD77Companion
                     case "talkMicrophone":
                     case "talkFile":
                     case "talkLevel":
+                    case "dmrLookUpNames":
                         break;
                     default:
                         return ApiBad("\"" + kv.Key + "\" is not a setting the API changes. GET /api/settings shows them.");
@@ -3845,6 +3908,38 @@ namespace OpenGD77Companion
                     unitChoice.Follow(metric ? 1 : 0);
                     SaveSettings();
                     RefreshEverything();
+                });
+            }
+            if (b.Has("weatherTemperature"))
+            {
+                string u = b.Text("weatherTemperature");
+                if (u != "celsius" && u != "fahrenheit")
+                {
+                    return ApiBad("\"weatherTemperature\": \"celsius\" or \"fahrenheit\".");
+                }
+                bool celsius = u == "celsius";
+                todo.Add(() =>
+                {
+                    settings.WeatherCelsius = celsius;
+                    weatherChoice.Follow(celsius ? 1 : 0);
+                    SaveSettings();
+                    RefreshEverything();
+                });
+            }
+            if (b.Has("radioTemperature"))
+            {
+                string u = b.Text("radioTemperature");
+                if (u != "celsius" && u != "fahrenheit")
+                {
+                    return ApiBad("\"radioTemperature\": \"celsius\" or \"fahrenheit\".");
+                }
+                bool celsius = u == "celsius";
+                todo.Add(() =>
+                {
+                    settings.RadioCelsius = celsius;
+                    radioHeatChoice.Follow(celsius ? 1 : 0);
+                    SaveSettings();
+                    header.SetCelsius(celsius);
                 });
             }
             if (b.Has("location"))
@@ -3886,6 +3981,15 @@ namespace OpenGD77Companion
                     settings.SoundOnMessage = v;
                     messageSoundTick.Checked = v;
                     SaveSettings();
+                });
+            }
+            if (b.TryBool("dmrLookUpNames", out flag, ref problem))
+            {
+                bool v = flag;
+                todo.Add(() =>
+                {
+                    dmrLookUpTick.Checked = v;
+                    SetDmrLookUp(v);
                 });
             }
             if (b.TryBool("messageFlash", out flag, ref problem))

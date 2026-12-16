@@ -18,8 +18,15 @@ namespace OpenGD77Companion.Core
     {
         public const string FileName = "settings.ini";
 
-        // Kilometres, km/h, °C and hPa instead of miles, mph, °F and mb.
+        // Kilometres, km/h, metres, mm and hPa instead of miles, mph, feet,
+        // inches and mb.
         public bool Metric { get; set; }
+
+        // Degrees Celsius instead of Fahrenheit: in weather reports, and for
+        // the radio's own temperature on the panel. Each on its own; a
+        // settings file from before they were apart follows Metric.
+        public bool WeatherCelsius { get; set; }
+        public bool RadioCelsius { get; set; }
 
         // When a message for this station arrives.
         public bool SoundOnMessage { get; set; } = true;
@@ -101,6 +108,40 @@ namespace OpenGD77Companion.Core
         public const int ApiPortDefault = 8077;
         public string ApiNetworks { get; set; } = "";
 
+        // DMR (core/DmrIds.cs): callers' names looked up in RadioID.net's
+        // list, fetched by itself the first time and then once a week; and
+        // when it was last looked for (UTC; MinValue: never).
+        public bool DmrLookUpNames { get; set; } = true;
+        public DateTime DmrIdsCheckedUtc { get; set; } = DateTime.MinValue;
+
+        // DMR text messages (core/DmrMessages.cs): the form for a station that
+        // has never texted (0 Motorola and TYT, 1 DMR Standard, 2 short data),
+        // receipts asked for; and which kind the Messages page shows.
+        public int DmrTextForm { get; set; }
+        public bool DmrAskReceipt { get; set; } = true;
+        public bool DmrShowOtherTexts { get; set; }   // texts between other stations, under "Other stations"
+        public bool MessagesDmr { get; set; }
+
+        // Satellites (core/Satellites.cs, app/OrbitFetcher.cs): when the orbit
+        // data was last fetched and last asked for (UTC; MinValue: never),
+        // when CelesTrak last refused (a day's wait), whether it is fetched by
+        // itself, and the lowest pass the list shows (degrees: 0, 5, 10, 20).
+        public DateTime SatOrbitsFetchedUtc { get; set; } = DateTime.MinValue;
+        public DateTime SatOrbitsAskedUtc { get; set; } = DateTime.MinValue;
+        public DateTime SatOrbitsRefusedUtc { get; set; } = DateTime.MinValue;
+        public bool SatFetchByItself { get; set; } = true;
+        public int SatLowest { get; set; }
+        public static readonly int[] SatLowestChoices = { 0, 5, 10, 20 };
+
+        // Which of a satellite's frequency pairs a click on a pass puts the
+        // radio on (SatRadio.Voice, Aprs, Other).
+        public int SatPair { get; set; }
+
+        // The squelch the radio was left on when it was last on a satellite,
+        // 1 (open) to 21 as the radio counts it; 0: none yet, the VFO's own.
+        // A satellite is weak beside a repeater, and its squelch is set once.
+        public int SatSquelch { get; set; }
+
         public bool HasMapView { get { return !double.IsNaN(MapLatitude) && !double.IsNaN(MapLongitude) && MapZoom > 0; } }
 
         public bool HasMyLocation { get { return !double.IsNaN(MyLatitude) && !double.IsNaN(MyLongitude); } }
@@ -114,6 +155,7 @@ namespace OpenGD77Companion.Core
                 return s;
             }
 
+            bool? weatherCelsius = null, radioCelsius = null;
             foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
             {
                 int eq = line.IndexOf('=');
@@ -130,6 +172,12 @@ namespace OpenGD77Companion.Core
                     case "Metric":
                         s.Metric = value == "1";
                         break;
+                    case "WeatherCelsius":
+                        weatherCelsius = value == "1";
+                        break;
+                    case "RadioCelsius":
+                        radioCelsius = value == "1";
+                        break;
                     case "ApiOn":
                         s.ApiOn = value == "1";
                         break;
@@ -144,6 +192,63 @@ namespace OpenGD77Companion.Core
                         break;
                     case "ApiNetworks":
                         s.ApiNetworks = value;
+                        break;
+                    case "DmrLookUpNames":
+                        s.DmrLookUpNames = value != "0";
+                        break;
+                    case "DmrTextForm":
+                        int form;
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out form) && form >= 0 && form <= 2)
+                        {
+                            s.DmrTextForm = form;
+                        }
+                        break;
+                    case "DmrAskReceipt":
+                        s.DmrAskReceipt = value != "0";
+                        break;
+                    case "DmrShowOtherTexts":
+                        s.DmrShowOtherTexts = value == "1";
+                        break;
+                    case "MessagesDmr":
+                        s.MessagesDmr = value == "1";
+                        break;
+                    case "SatOrbitsFetchedUtc":
+                        s.SatOrbitsFetchedUtc = UtcOrNever(value);
+                        break;
+                    case "SatOrbitsAskedUtc":
+                        s.SatOrbitsAskedUtc = UtcOrNever(value);
+                        break;
+                    case "SatOrbitsRefusedUtc":
+                        s.SatOrbitsRefusedUtc = UtcOrNever(value);
+                        break;
+                    case "SatFetchByItself":
+                        s.SatFetchByItself = value != "0";
+                        break;
+                    case "SatLowest":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && Array.IndexOf(SatLowestChoices, n) >= 0)
+                        {
+                            s.SatLowest = n;
+                        }
+                        break;
+                    case "SatPair":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= SatRadio.Voice && n <= SatRadio.Other)
+                        {
+                            s.SatPair = n;
+                        }
+                        break;
+                    case "SatSquelch":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= RadioSettings.SquelchMin && n <= RadioSettings.SquelchMax)
+                        {
+                            s.SatSquelch = n;
+                        }
+                        break;
+                    case "DmrIdsCheckedUtc":
+                        DateTime checkedUtc;
+                        if (DateTime.TryParseExact(value, "yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture,
+                                                   DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out checkedUtc))
+                        {
+                            s.DmrIdsCheckedUtc = checkedUtc;
+                        }
                         break;
                     case "SoundOnMessage":
                         s.SoundOnMessage = value != "0";
@@ -365,6 +470,8 @@ namespace OpenGD77Companion.Core
                         break;
                 }
             }
+            s.WeatherCelsius = weatherCelsius ?? s.Metric;
+            s.RadioCelsius = radioCelsius ?? s.Metric;
             return s;
         }
 
@@ -374,6 +481,8 @@ namespace OpenGD77Companion.Core
             {
                 "# OpenGD77 Companion settings. Changed from the program's Settings page.",
                 "Metric=" + (Metric ? "1" : "0"),
+                "WeatherCelsius=" + (WeatherCelsius ? "1" : "0"),
+                "RadioCelsius=" + (RadioCelsius ? "1" : "0"),
                 "SoundOnMessage=" + (SoundOnMessage ? "1" : "0"),
                 "FlashOnMessage=" + (FlashOnMessage ? "1" : "0"),
                 "Listen=" + (Listen ? "1" : "0"),
@@ -424,9 +533,34 @@ namespace OpenGD77Companion.Core
                 "ApiPassword=" + OneLine(ApiPassword),
                 "ApiPort=" + ApiPort.ToString(CultureInfo.InvariantCulture),
                 "ApiNetworks=" + OneLine(ApiNetworks),
+                "DmrLookUpNames=" + (DmrLookUpNames ? "1" : "0"),
+                "DmrTextForm=" + DmrTextForm.ToString(CultureInfo.InvariantCulture),
+                "DmrAskReceipt=" + (DmrAskReceipt ? "1" : "0"),
+                "DmrShowOtherTexts=" + (DmrShowOtherTexts ? "1" : "0"),
+                "MessagesDmr=" + (MessagesDmr ? "1" : "0"),
+                "DmrIdsCheckedUtc=" + ((DmrIdsCheckedUtc == DateTime.MinValue) ? "" : DmrIdsCheckedUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)),
+                "SatOrbitsFetchedUtc=" + UtcText(SatOrbitsFetchedUtc),
+                "SatOrbitsAskedUtc=" + UtcText(SatOrbitsAskedUtc),
+                "SatOrbitsRefusedUtc=" + UtcText(SatOrbitsRefusedUtc),
+                "SatFetchByItself=" + (SatFetchByItself ? "1" : "0"),
+                "SatLowest=" + SatLowest.ToString(CultureInfo.InvariantCulture),
+                "SatPair=" + SatPair.ToString(CultureInfo.InvariantCulture),
+                "SatSquelch=" + SatSquelch.ToString(CultureInfo.InvariantCulture),
             };
             Directory.CreateDirectory(folder);
             File.WriteAllLines(Path.Combine(folder, FileName), lines.ToArray(), Encoding.UTF8);
+        }
+
+        private static string UtcText(DateTime utc)
+        {
+            return (utc == DateTime.MinValue) ? "" : utc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+        }
+
+        private static DateTime UtcOrNever(string value)
+        {
+            DateTime utc;
+            return DateTime.TryParseExact(value, "yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture,
+                                          DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out utc) ? DateTime.SpecifyKind(utc, DateTimeKind.Utc) : DateTime.MinValue;
         }
 
         private static string OneLine(string text)

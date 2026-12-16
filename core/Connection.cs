@@ -41,7 +41,7 @@ namespace OpenGD77Companion.Core
         Connected,
     }
 
-    public sealed class Connection
+    public sealed partial class Connection
     {
         private enum RequestKind
         {
@@ -80,6 +80,11 @@ namespace OpenGD77Companion.Core
         public const string SetSsid = "SSID";   // this station's SSID, 0 (none) to 15, in the radio's APRS settings
         public const string SetSkip = "SKIP";   // a channel's Scan-skip: SetFinished gives "<channel> on" or "<channel> off"
         public const string SetWatch = "WATCH"; // Channel Watch: SetFinished gives "<channel> on" or "<channel> off"
+        public const string SetTrack = "TRACK"; // the VFO moved for a satellite's Doppler shift: SetFinished gives "<receive Hz> <transmit Hz>"
+        public const string SetInput = "INPUT"; // reverse repeater, the radio listening on a repeater's input: SetFinished gives "on" or "off"
+        public const string SetDcOn = "DCON";   // the radio starting when its DC supply comes back: SetFinished gives "on" or "off"
+        public const string SetLatch = "LATCH"; // the PTT latch: SetFinished gives "on" or "off"
+        public const string SetTimeOut = "TOT"; // the radio's own time-out timer: SetFinished gives its seconds
         public const string SetNewZone = "NEWZONE";  // a zone added to the codeplug: SetFinished gives its name
         public const string SetNewChannel = "NEWCH"; // a channel added to the codeplug: SetFinished gives its name
         public const string SetEditChannel = "EDITCH"; // a channel of the codeplug written again: SetFinished gives its name
@@ -91,6 +96,8 @@ namespace OpenGD77Companion.Core
         public const string ScanStop = "stop";
         public const string ScanNuisance = "nuisance";
         public const string ScanContinue = "continue";
+        public const string ScanUp = "up";             // from link version 18: the scan goes upwards from here, and on from a channel it has stopped on, which stays in the scan
+        public const string ScanDown = "down";         // the same, downwards
         public const string ScanTone = "tone";         // find the tone of a signal heard (the VFO quick menu's Tone scan): PL, then DCS from link version 12
 
         public const int RoundIntervalMs = 2000;
@@ -119,6 +126,14 @@ namespace OpenGD77Companion.Core
         public const string FirmwareForToneScan = "KD7YCX Edition v1.6 or later";    // the first that scans for a tone for the PC (SCAN tone)
         public const string FirmwareForSweep = "KD7YCX Edition v1.7 or later";       // the first that scans a band for the waterfall (link version 12)
         public const string FirmwareForWatch = "KD7YCX Edition v1.8 or later";       // the first that sets Channel Watch for the PC (link version 13)
+        public const string FirmwareForCalls = "KD7YCX Edition v1.9 or later";       // the first that says who is talking on DMR (link version 14)
+        public const string FirmwareForDmrText = "KD7YCX Edition v1.9 or later";     // the first that passes DMR data bursts for text messages (link version 15)
+        public const string FirmwareForDcOn = "KD7YCX Edition v1.9 or later";        // the first that can start when its DC supply comes back (link version 16)
+        public const string FirmwareForTimeOut = "KD7YCX Edition v1.9 or later";     // the first with a time-out timer of the radio's own and a PTT latch set for the PC (link version 19)
+        public const string FirmwareForInput = "KD7YCX Edition v1.9 or later";       // the first with the Input key's request and the scan's way (INPUT, SCAN up and down, link version 18)
+        public const string FirmwareForTrack = "KD7YCX Edition v1.9 or later";       // the first that follows a satellite's shift in fine steps (TRACK, link version 17)
+        public const byte PersistenceDefault = 63;  // KISS's own: a waiting packet goes in a free slot one time in four
+        public const byte PersistenceAtOnce = 255;  // in the first free slot: through a satellite, where nobody on the ground is heard anyway
         public const int TgListAnswerMs = 15000;      // TGLISTSET makes a contact for each new talk group: up to 32 writes of the radio's memory
         public const int PttAnswerMs = 600;           // PTT on or off asked again when not answered this soon
         public const int PttTries = 3;
@@ -209,6 +224,9 @@ namespace OpenGD77Companion.Core
         // The radio's lights and signal meter as it last reported them; null
         // when not connected, or when its firmware does not report them.
         public RadioMeter Meter { get; private set; }
+
+        // Who is talking on DMR, as the radio last said it; null when nobody is.
+        public DmrTalker Call { get; private set; }
         public long PacketsReceived { get; private set; }
 
         // The strength the radio heard the packet being handed out in dBm, while
@@ -257,6 +275,12 @@ namespace OpenGD77Companion.Core
 
         // The radio's lights or its meter have changed: up to twenty times a second.
         public event Action<RadioMeter> MeterChanged;
+
+        // Who is talking on DMR has changed, as the radio's CALL says it: a
+        // talker, or null when nobody is (CALL end, the link lost or closed).
+        // A CALL the same as the one before is passed over: the radio says
+        // it again after every HELLO.
+        public event Action<DmrTalker> CallChanged;
 
         // The radio's zones, All Channels last; null when the radio did not finish the list.
         public event Action<List<RadioZone>> ZonesListed;
@@ -513,13 +537,13 @@ namespace OpenGD77Companion.Core
             return Ask(new Request { Kind = RequestKind.Scan, What = ScanTone, Text = text });
         }
 
-        // The mode of the channel the radio is on: FM (25 kHz), FMN (12.5) or
+        // The mode of the channel the radio is on: FMW (25 kHz), FMN (12.5) or
         // DMR, as its own keys set it. The channel in the radio's memory is
         // changed, not the codeplug. SetFinished answers, with SetMode and
         // the mode. False when not connected, or the firmware cannot do it.
         public bool Mode(string mode)
         {
-            return RadioSettings.IsMode(mode) && Set(SetMode, mode, "MODE " + mode);
+            return RadioSettings.IsMode(mode) && Set(SetMode, RadioSettings.ModeWord(mode), "MODE " + RadioSettings.LinkMode(mode));
         }
 
         // The transmit power: one of RadioSettings.PowerLevels, in milliwatts.
@@ -527,6 +551,18 @@ namespace OpenGD77Companion.Core
         {
             string value = milliwatts.ToString(CultureInfo.InvariantCulture);
             return RadioSettings.IsPowerLevel(milliwatts) && Set(SetPower, value, "POWER mw=" + value);
+        }
+
+        // Reverse repeater, the radio's own (# held on a channel): it listens
+        // on the frequency it transmits on, a repeater's input, and transmits
+        // on the one it listened on. A scan is stopped first. SetFinished
+        // answers, with SetInput and "on" or "off"; INFO then says it
+        // (RadioStatus.Reversed). False when not connected, or the firmware
+        // cannot do it.
+        public bool Input(bool on)
+        {
+            string word = on ? "on" : "off";
+            return Radio != null && Radio.KnowsInput && Set(SetInput, word, "INPUT " + word);
         }
 
         // The squelch of an FM channel, 1 (open) to 21 as the radio counts it.
@@ -573,7 +609,7 @@ namespace OpenGD77Companion.Core
                 return false;
             }
             string value = hz.ToString(CultureInfo.InvariantCulture);
-            string text = "TUNE freq=" + value + " mode=" + mode;
+            string text = "TUNE freq=" + value + " mode=" + RadioSettings.LinkMode(mode);
             if (squelch != 0 && mode != "DMR")
             {
                 text += " sq=" + squelch.ToString(CultureInfo.InvariantCulture);
@@ -598,7 +634,7 @@ namespace OpenGD77Companion.Core
 
         // Tunes the VFO to a repeater or a simplex frequency a station names
         // (VoiceChannel): its frequency, the one to transmit on, and its tones,
-        // in FM or FMN, with the VFO's squelch; on DMR its colour code and
+        // in FMW or FMN, with the VFO's squelch; on DMR its colour code and
         // time slot in place of the tones, those it names. Firmware before link version 9
         // takes the frequency alone (Radio.KnowsRepeater says which). SetFinished
         // answers as for Tune().
@@ -613,7 +649,7 @@ namespace OpenGD77Companion.Core
                 return Tune(v.RxHz, v.Mode, 0);
             }
             string value = v.RxHz.ToString(CultureInfo.InvariantCulture);
-            string text = "TUNE freq=" + value + " mode=" + v.Mode + " tx=" + v.TxHz.ToString(CultureInfo.InvariantCulture);
+            string text = "TUNE freq=" + value + " mode=" + RadioSettings.LinkMode(v.Mode) + " tx=" + v.TxHz.ToString(CultureInfo.InvariantCulture);
             if (v.Dmr)
             {
                 text += ((v.ColourCode >= 0) ? " cc=" + v.ColourCode.ToString(CultureInfo.InvariantCulture) : "") +
@@ -643,7 +679,7 @@ namespace OpenGD77Companion.Core
                 return Tune(was.FrequencyHz, mode, 0);
             }
             string value = was.FrequencyHz.ToString(CultureInfo.InvariantCulture);
-            string text = "TUNE freq=" + value + " mode=" + mode;
+            string text = "TUNE freq=" + value + " mode=" + RadioSettings.LinkMode(mode);
             if (mode == "DMR")
             {
                 text += ((was.ColourCode >= 0) ? " cc=" + was.ColourCode.ToString(CultureInfo.InvariantCulture) : "") +
@@ -667,6 +703,51 @@ namespace OpenGD77Companion.Core
             return Set(SetTune, value, text);
         }
 
+        // Moves the VFO the radio is on to a frequency to receive on and one
+        // to transmit on, in Hz, and changes nothing else about it (TRACK,
+        // link version 17): a satellite's Doppler shift followed through a
+        // pass. Unlike Tune() it leaves no screen on the radio, so it works
+        // with a menu open there, and it does not wait for a packet of ours
+        // that waits for a quiet moment: that packet is for the satellite.
+        // txTone, as the link says a tone ("744"), changes the tone sent (a
+        // satellite's arm tone, then its access tone again); null leaves it.
+        // The radio counts itself as kept on a satellite for 15 seconds after
+        // each, and its Channel Watch stands down meanwhile. SetFinished
+        // answers, with SetTrack and TrackValue(rxHz, txHz); it is not asked
+        // again by itself when the radio does not answer, because the
+        // figures are for this moment.
+        public bool Track(long rxHz, long txHz, string txTone)
+        {
+            if (Radio == null || !Radio.KnowsTrack || rxHz <= 0 || rxHz > int.MaxValue || txHz <= 0 || txHz > int.MaxValue)
+            {
+                return false;
+            }
+            string text = "TRACK rx=" + rxHz.ToString(CultureInfo.InvariantCulture) + " tx=" + txHz.ToString(CultureInfo.InvariantCulture);
+            if (txTone != null)
+            {
+                text += " txtone=" + txTone;
+            }
+            return Set(SetTrack, TrackValue(rxHz, txHz), text);
+        }
+
+        public static string TrackValue(long rxHz, long txHz)
+        {
+            return rxHz.ToString(CultureInfo.InvariantCulture) + " " + txHz.ToString(CultureInfo.InvariantCulture);
+        }
+
+        // KISS's persistence (command 02), which the radio keeps: how readily
+        // a packet of ours that waits takes a free slot, 0 to 255. Not
+        // answered. False when not connected.
+        public bool Persistence(byte value)
+        {
+            if (step != Step.Connected || Radio == null)
+            {
+                return false;
+            }
+            Write(Kiss.Encode(Kiss.CommandPersistence, new[] { value }));
+            return true;
+        }
+
         // This station's SSID, 0 (none) to 15. Like Skip() it is written to
         // the radio's codeplug: the sender's SSID in the APRS settings the
         // radio sends with now, which its own menu sets as well, so the
@@ -676,6 +757,44 @@ namespace OpenGD77Companion.Core
         {
             string value = ssid.ToString(CultureInfo.InvariantCulture);
             return ssid >= 0 && ssid <= 15 && Radio != null && Radio.KnowsSsid && Set(SetSsid, value, "SSID ssid=" + value);
+        }
+
+        // Whether the radio starts by itself when its DC supply comes back,
+        // even when it was switched off with its power key before the supply
+        // went. Kept in the radio's settings. INFO follows, with dcon=1 when
+        // it does. SetFinished answers, with SetDcOn and "on" or "off".
+        public bool DcOn(bool on)
+        {
+            string word = on ? "on" : "off";
+            return Radio != null && Radio.KnowsDcOn && Set(SetDcOn, word, "DCON " + word);
+        }
+
+        // The times the radio's own time-out timer can be set to, in seconds.
+        // There is no off: it is what keeps a PTT left on, or latched and
+        // forgotten, from transmitting until the radio overheats.
+        public static readonly int[] TimeOutChoices = { 60, 120, 180, 300 };
+
+        // The radio's own time-out timer: the longest any transmission made
+        // with a PTT may last, the microphone's as well as this program's. A
+        // channel's own timer still counts when it is the shorter. Kept in
+        // the radio's settings. INFO follows, and says it (tot=). SetFinished
+        // answers, with SetTimeOut and the seconds.
+        public bool TimeOut(int seconds)
+        {
+            string value = seconds.ToString(CultureInfo.InvariantCulture);
+            return Array.IndexOf(TimeOutChoices, seconds) >= 0 && Radio != null && Radio.KnowsTimeOut && Set(SetTimeOut, value, "TOT s=" + value);
+        }
+
+        // The radio's PTT latch: one press of the PTT starts a transmission
+        // and the next ends it. The radio's own option (Radio options, PTT
+        // latch), for the microphone's PTT; this program's PTT key does the
+        // same while it is on. Kept in the radio's settings. INFO follows,
+        // with latch=1 while it is on. SetFinished answers, with SetLatch and
+        // "on" or "off".
+        public bool PttLatch(bool on)
+        {
+            string word = on ? "on" : "off";
+            return Radio != null && Radio.KnowsTimeOut && Set(SetLatch, word, "LATCH " + word);
         }
 
         // Leaves channel number channel (RadioChannel.Number) out of the
@@ -1143,6 +1262,10 @@ namespace OpenGD77Companion.Core
                     Say("Sound from the radio in a form this program does not know (" + f.Data.Length + " bytes): it is not played.");
                 }
             }
+            else if (f.IsDmrData)
+            {
+                TakeDmr(now, f.Data);
+            }
             else if (f.IsSweep)
             {
                 SweepFrame readings = SweepFrame.Parse(f.Data);
@@ -1189,6 +1312,10 @@ namespace OpenGD77Companion.Core
                     }
                     Finish(result);
                 }
+                else if (text.StartsWith("DMRTX ", StringComparison.Ordinal))
+                {
+                    DmrAnswer(text);
+                }
                 else if (text.StartsWith("STAT ", StringComparison.Ordinal))
                 {
                     // Not written to the Details page: there are ten a second.
@@ -1212,6 +1339,15 @@ namespace OpenGD77Companion.Core
                 else if (text.StartsWith("PTT ", StringComparison.Ordinal))
                 {
                     PttAnswer(text);
+                }
+                else if (text.StartsWith("CALL", StringComparison.Ordinal))
+                {
+                    // Not written to the Details page: one for every over.
+                    DmrTalker talker;
+                    if (DmrTalker.TryParse(text, out talker))
+                    {
+                        SetCall(talker);
+                    }
                 }
                 else if (text.StartsWith("SWEEP end", StringComparison.Ordinal))
                 {
@@ -1237,7 +1373,7 @@ namespace OpenGD77Companion.Core
             }
         }
 
-        // ": APRS, 144.390 MHz FM", for a line on the Details page.
+        // ": APRS, 144.390 MHz FMW", for a line on the Details page.
         private string Where()
         {
             return (Radio == null) ? "" : ": " + Radio.WhereText + " " + Radio.ModeText;
@@ -1315,6 +1451,8 @@ namespace OpenGD77Companion.Core
             {
                 return;
             }
+
+            TickDmr(now);
 
             if (sending == null && sendQueue.Count > 0)
             {
@@ -1474,10 +1612,11 @@ namespace OpenGD77Companion.Core
                 // Nuisance and Continue are for the channel the scan has stopped
                 // on now: asked again three seconds later, they could land on
                 // the next one it stops on.
-                bool forThisMoment = r.Kind == RequestKind.Scan && (r.What == ScanNuisance || r.What == ScanContinue);
+                bool forThisMoment = r.Kind == RequestKind.Scan && (r.What == ScanNuisance || r.What == ScanContinue || r.What == ScanUp || r.What == ScanDown);
                 // A zone or a channel added may have been added, its answer lost.
                 bool writesOnce = r.Kind == RequestKind.Set && (r.What == SetNewZone || r.What == SetNewChannel);
-                forThisMoment = forThisMoment || writesOnce;
+                // A satellite's frequencies are for the moment they were worked out.
+                forThisMoment = forThisMoment || writesOnce || (r.Kind == RequestKind.Set && r.What == SetTrack);
                 if (r.Tries < RequestTries && !forThisMoment)
                 {
                     Say("No answer from the radio to " + r.Text + ": asking again.");
@@ -1499,7 +1638,7 @@ namespace OpenGD77Companion.Core
             bool startsScan = next.Kind == RequestKind.Scan && next.What == ScanStart;
             bool movesRadio = next.Kind == RequestKind.Select || (next.Kind == RequestKind.Set && (next.What == SetMode || next.What == SetTune));
             startsScan = startsScan || (next.Kind == RequestKind.Sweep && next.What == SweepStartWord);
-            if ((movesRadio || startsScan) && (sending != null || sendQueue.Count > 0))
+            if ((movesRadio || startsScan) && (sending != null || sendQueue.Count > 0 || DmrWaiting > 0))
             {
                 // A packet of ours would go out on the new channel or in the
                 // new mode, or be refused by a radio that is scanning: it
@@ -1612,7 +1751,10 @@ namespace OpenGD77Companion.Core
                     result = result.Substring(3);
                 }
                 asking = null;
-                Say((result == "ok") ? "The radio did as asked: " + r.Text + "." : "The radio refused " + r.Text + ": " + result + ".");
+                if (r.What != SetTrack || result != "ok")   // one every few seconds through a pass: only a refusal is worth a line
+                {
+                    Say((result == "ok") ? "The radio did as asked: " + r.Text + "." : "The radio refused " + r.Text + ": " + result + ".");
+                }
                 SetFinished?.Invoke(r.What, r.Value, result);
             }
             else if (r.Kind == RequestKind.Sweep && text.StartsWith("SWEEP ", StringComparison.Ordinal))
@@ -1748,6 +1890,7 @@ namespace OpenGD77Companion.Core
             nextRoundAt = now;
             Radio = null;
             Meter = null;
+            SetCall(null);
             PortName = "";
             lastPortList = null;
             PttReset();
@@ -1764,6 +1907,7 @@ namespace OpenGD77Companion.Core
             {
                 SendFinished?.Invoke(f, "link lost");
             }
+            DmrLose();
 
             var unanswered = new List<Request>();
             if (asking != null)
@@ -1890,6 +2034,18 @@ namespace OpenGD77Companion.Core
             }
             ClosePort();
             step = Step.Idle;
+            SetCall(null);
+        }
+
+        // Who is talking, as the radio has just said it.
+        private void SetCall(DmrTalker talker)
+        {
+            if ((talker == null) ? (Call == null) : talker.Same(Call))
+            {
+                return;
+            }
+            Call = talker;
+            CallChanged?.Invoke(talker);
         }
 
         private void Say(string text)

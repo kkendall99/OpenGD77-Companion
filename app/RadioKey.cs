@@ -4,11 +4,15 @@
 // One of the keys on the radio's front panel in the band (RadioDisplay.cs):
 // channel up and channel down, each with a triangle on it, and Scan, Nuisance
 // and Continue. A dark key with its word in small capitals, as the keys beside
-// a radio's display are. The Scan key has a lamp, lit in the display's own
-// green while the radio scans. The Listen key, under the volume knob
-// (VolumeKnob.cs), has a loudspeaker on it: lit, with the key's edge, while
-// the radio's sound is played on this PC, and its waves lit while sound is
-// arriving. The knob's ring of dots is its lamp.
+// a radio's display are. A key that is on is lit all over in the display's
+// own green, its word in the display's dark, as the glass beside it is: Scan
+// while the radio scans (it has a lamp as well), Input while the radio listens
+// on a repeater's input, SQL while the squelch is on, a channel key while the
+// scan goes its way. The Listen key, under the volume knob (VolumeKnob.cs),
+// has a loudspeaker on it: lit while the radio's sound is played on this PC,
+// its waves dark while sound is arriving and faint while none is. The knob's
+// ring of dots is its lamp. (Until the user found a key that was on hard to
+// tell from one that was off, only its word and its edge were lit.)
 //
 // Unlike the panel it is a control of its own, so that a click is Windows'
 // own, Tab reaches it and Space or Enter presses it: once for each press of
@@ -67,6 +71,7 @@ namespace OpenGD77Companion
         private KeyPicture picture;
         private bool redLamp;
         private bool holding;      // HoldToUse: held now, HoldStarted raised and HoldEnded not yet
+        private bool litFace;      // as last drawn: on, and lit all over in the display's green
 
         // Drawn as the page's own keys are (Theme.Key), on a light panel: the
         // Audio page's deck. Off, the key is the band's dark key.
@@ -484,12 +489,22 @@ namespace OpenGD77Companion
             else if (Light)
             {
             }
+            else if (lit && ready)
+            {
+                // The key is on: lit all over in the display's light, with a
+                // dark edge and its word in the display's dark, so that on
+                // and off are plain from across the room.
+                top = pressed ? Color.FromArgb(0x9C, 0xB6, 0x48) : hover ? Color.FromArgb(0xDA, 0xEB, 0x92) : Color.FromArgb(0xCC, 0xE0, 0x7A);
+                bottom = pressed ? Color.FromArgb(0xB4, 0xCC, 0x5E) : hover ? Color.FromArgb(0xB2, 0xCB, 0x58) : Color.FromArgb(0xA4, 0xBE, 0x4C);
+                edge = RadioDisplay.Rim;
+                ink = RadioDisplay.Dark;
+            }
             else if (lit)
             {
-                // The key is on: its word and its edge take the display's light.
                 edge = Theme.Mix(edge, Glow, 0.55f);
                 ink = Glow;
             }
+            litFace = lit && ready && !redLamp && !Light;
 
             using (GraphicsPath path = Theme.RoundPath(body, radius))
             {
@@ -552,6 +567,14 @@ namespace OpenGD77Companion
                 Theme.DrawCentre(g, Text, Font, new Rectangle(0, (int)Math.Round(upper + bulb * 2f + gap), Width, line), ink);
                 return;
             }
+            if (!hasLamp)
+            {
+                // The word alone: Windows centres it, by the measure it draws
+                // with. Placed by Theme.Measure it stood to the left on the
+                // user's PC (SQL, 16 December 2026).
+                Theme.DrawCentre(g, Text, Font, new Rectangle(0, drop, Width, Height), ink);
+                return;
+            }
             int words = Theme.Measure(Text, Font).Width;
             float lamp = hasLamp ? Theme.S(3f) : 0f;
             int lampRoom = hasLamp ? (int)Math.Ceiling(lamp * 2f) + Theme.S(6) : 0;
@@ -607,7 +630,8 @@ namespace OpenGD77Companion
                 return;
             }
             // On the red face of a lit REC key, the lamp burns nearly white.
-            Color light = !redLamp ? Glow : lit ? Color.FromArgb(0xFF, 0xD8, 0xDA) : RadioDisplay.RedOn;
+            // And on the green face of a key that is on, nearly white as well.
+            Color light = !redLamp ? (litFace ? Color.FromArgb(0xF8, 0xFF, 0xE0) : Glow) : lit ? Color.FromArgb(0xFF, 0xD8, 0xDA) : RadioDisplay.RedOn;
             if (lit)
             {
                 Theme.FillCircle(g, Color.FromArgb(46, light), cx, cy, lamp + Theme.S(3f));
@@ -669,14 +693,14 @@ namespace OpenGD77Companion
             }
             if (trouble)
             {
-                using (var pen = new Pen(Theme.Amber, Math.Max(1.4f, 1.8f * u)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                using (var pen = new Pen(litFace ? Color.FromArgb(0x9A, 0x12, 0x1A) : Theme.Amber, Math.Max(1.4f, 1.8f * u)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                 {
                     g.DrawLine(pen, at(12.5f, 7.5f), at(17.5f, 12.5f));
                     g.DrawLine(pen, at(17.5f, 7.5f), at(12.5f, 12.5f));
                 }
                 return;
             }
-            Color waves = sounding ? Glow : Color.FromArgb(lit ? 70 : 150, ink);
+            Color waves = litFace ? (sounding ? ink : Color.FromArgb(70, ink)) : sounding ? Glow : Color.FromArgb(lit ? 70 : 150, ink);
             using (var pen = new Pen(waves, Math.Max(1.2f, 1.6f * u)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
                 PointF c = at(9.5f, 10f);

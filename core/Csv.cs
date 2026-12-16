@@ -72,7 +72,7 @@ namespace OpenGD77Companion.Core
             dir = Geo.Compass(Geo.BearingDeg(myLat, myLon, p.Latitude, p.Longitude));
         }
 
-        public static string Heard(IEnumerable<HeardStation> stations, double myLat, double myLon, bool metric)
+        public static string Heard(IEnumerable<HeardStation> stations, double myLat, double myLon, bool metric, bool? celsius = null)
         {
             var sb = new StringBuilder();
             Line(sb, "Station", "Last heard", "Packets", "What it sent", "Latitude", "Longitude",
@@ -82,7 +82,7 @@ namespace OpenGD77Companion.Core
                 string lat, lon, dist, dir;
                 Where(s.Position, myLat, myLon, metric, out lat, out lon, out dist, out dir);
                 Line(sb, Text(s.Call), Time(s.LastHeardUtc), s.Count.ToString(CultureInfo.InvariantCulture), Text(s.What),
-                     lat, lon, dist, dir, Text(s.Via), Text(HeardList.DetailsText(s.LastDecoded, metric)), Text(PacketLog.Printable(s.LastText ?? "")));
+                     lat, lon, dist, dir, Text(s.Via), Text(HeardList.DetailsText(s.LastDecoded, metric, celsius)), Text(PacketLog.Printable(s.LastText ?? "")));
             }
             return sb.ToString();
         }
@@ -116,7 +116,7 @@ namespace OpenGD77Companion.Core
             return sb.ToString();
         }
 
-        public static string Packets(IEnumerable<PacketRecord> packets, double myLat, double myLon, bool metric)
+        public static string Packets(IEnumerable<PacketRecord> packets, double myLat, double myLon, bool metric, bool? celsius = null)
         {
             var sb = new StringBuilder();
             // "Destination" is the AX.25 one (APRS, APOG77...), not whom a
@@ -129,20 +129,60 @@ namespace OpenGD77Companion.Core
                 Where((p.Decoded != null) ? p.Decoded.Position : null, myLat, myLon, metric, out lat, out lon, out dist, out dir);
                 Line(sb, Time(p.WhenUtc), Text(p.From), Text(p.Frame.Destination.ToString()), Text(p.PathText), Text(p.Via),
                      Text((p.Decoded != null) ? p.Decoded.Kind : ""), lat, lon, dist, dir,
-                     Text(HeardList.PacketText(p.Decoded, metric)), Text(PacketLog.Printable(p.Frame.InfoText)),
+                     Text(HeardList.PacketText(p.Decoded, metric, celsius)), Text(PacketLog.Printable(p.Frame.InfoText)),
                      p.On.Known ? (p.On.FrequencyHz / 1000000m).ToString("0.000##", CultureInfo.InvariantCulture) : "",
                      Text(p.On.ChannelText), p.On.Dbm.HasValue ? p.On.Dbm.Value.ToString(CultureInfo.InvariantCulture) : "");
             }
             return sb.ToString();
         }
 
-        public static string Messages(IEnumerable<ChatMessage> messages)
+        // dmr: DMR's texts, with two more columns: the DMR ID that sent a
+        // text to a talk group or to another station, and for a text between
+        // other stations the DMR ID it was for.
+        public static string Messages(IEnumerable<ChatMessage> messages, bool dmr = false)
         {
             var sb = new StringBuilder();
-            Line(sb, "Time", "Station", "Direction", "Message", "Identifier", "State");
+            if (dmr)
+            {
+                Line(sb, "Time", "Station", "Direction", "Message", "Identifier", "State", "From DMR ID", "To DMR ID");
+            }
+            else
+            {
+                Line(sb, "Time", "Station", "Direction", "Message", "Identifier", "State");
+            }
             foreach (ChatMessage m in messages)
             {
-                Line(sb, Time(m.WhenUtc), Text(m.Peer), m.Outgoing ? "Sent" : "Received", Text(m.Text), Text(m.Id), Text(m.StateText));
+                if (dmr)
+                {
+                    Line(sb, Time(m.WhenUtc), Text(m.Peer), m.Outgoing ? "Sent" : (m.Peer == DmrMessages.OtherPeer) ? "Heard" : "Received", Text(m.Text), Text(m.Id), Text(m.StateText),
+                         (m.Sender != 0) ? m.Sender.ToString(CultureInfo.InvariantCulture) : "", (m.To != 0) ? m.To.ToString(CultureInfo.InvariantCulture) : "");
+                }
+                else
+                {
+                    Line(sb, Time(m.WhenUtc), Text(m.Peer), m.Outgoing ? "Sent" : "Received", Text(m.Text), Text(m.Id), Text(m.StateText));
+                }
+            }
+            return sb.ToString();
+        }
+
+        // The DMR page's list as it is shown (Save List, and the API's
+        // export): names from the names list when it has them (find: null
+        // when it has none), talk groups by the radio's name for them
+        // (tgName: "" when it has none).
+        public static string DmrCalls(IEnumerable<DmrCall> calls, Func<int, DmrIdRecord> find, Func<int, string> tgName)
+        {
+            var sb = new StringBuilder();
+            Line(sb, "Time", "Callsign", "Name", "From", "DMR ID", "Talk group", "Called", "Channel", "Frequency (MHz)", "Time slot", "Colour code",
+                 "Length (s)", "Signal (dBm)");
+            foreach (DmrCall c in calls)
+            {
+                DmrIdRecord known = (find != null) ? find(c.Id) : null;
+                Line(sb, Time(c.StartUtc), Text(DmrNaming.Callsign(known, c.RadioName)), Text(DmrNaming.Name(known, c.RadioName)), Text(DmrNaming.From(known)),
+                     c.Id.ToString(CultureInfo.InvariantCulture), Text(DmrNaming.CallTalkGroup(c, (tgName != null) ? tgName(c.To) : "")),
+                     c.To.ToString(CultureInfo.InvariantCulture), Text(c.Channel),
+                     (c.FrequencyHz > 0) ? (c.FrequencyHz / 1e6).ToString("0.00000", CultureInfo.InvariantCulture) : "",
+                     (c.Slot > 0) ? c.Slot.ToString(CultureInfo.InvariantCulture) : "", (c.ColourCode >= 0) ? c.ColourCode.ToString(CultureInfo.InvariantCulture) : "",
+                     ((Math.Max(0, c.Ms) + 500) / 1000).ToString(CultureInfo.InvariantCulture), c.HasSignal ? c.Dbm.ToString(CultureInfo.InvariantCulture) : "");
             }
             return sb.ToString();
         }

@@ -225,7 +225,7 @@ namespace OpenGD77Companion
                 case HeardColumn.Through:
                     return new Cell { Text = s.Via, Soft = !forYou, Bold = forYou };
                 default:
-                    return new Cell { Text = HeardList.DetailsText(s.LastDecoded, settings.Metric), Bold = forYou };
+                    return new Cell { Text = HeardList.DetailsText(s.LastDecoded, settings.Metric, settings.WeatherCelsius), Bold = forYou };
             }
         }
 
@@ -244,7 +244,7 @@ namespace OpenGD77Companion
             foreach (HeardStation s in stations.Stations())
             {
                 if (find.Length > 0 && !Has(s.Call, find) && !Has(s.What, find) && !Has(s.Via, find) &&
-                    !Has(HeardList.DetailsText(s.LastDecoded, metric), find))
+                    !Has(HeardList.DetailsText(s.LastDecoded, metric, settings.WeatherCelsius), find))
                 {
                     continue;
                 }
@@ -275,7 +275,7 @@ namespace OpenGD77Companion
                     order = (a, b) => string.Compare(a.Via, b.Via, StringComparison.OrdinalIgnoreCase);
                     break;
                 case HeardColumn.Details:
-                    order = (a, b) => string.Compare(HeardList.DetailsText(a.LastDecoded, metric), HeardList.DetailsText(b.LastDecoded, metric), StringComparison.OrdinalIgnoreCase);
+                    order = (a, b) => string.Compare(HeardList.DetailsText(a.LastDecoded, metric, settings.WeatherCelsius), HeardList.DetailsText(b.LastDecoded, metric, settings.WeatherCelsius), StringComparison.OrdinalIgnoreCase);
                     break;
                 default:
                     order = (a, b) => b.LastHeardUtc.CompareTo(a.LastHeardUtc);
@@ -412,7 +412,7 @@ namespace OpenGD77Companion
             double lat, lon;
             MyLocation(out lat, out lon);
             List<HeardStation> rows = HeardRows();
-            SaveCsv("APRS heard", "the " + Count(rows.Count, "station", "stations") + " shown in the list", () => Csv.Heard(rows, lat, lon, settings.Metric));
+            SaveCsv("APRS heard", "the " + Count(rows.Count, "station", "stations") + " shown in the list", () => Csv.Heard(rows, lat, lon, settings.Metric, settings.WeatherCelsius));
         }
 
         // Export Callsigns: the callsigns of the stations shown, in the list's

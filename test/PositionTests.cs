@@ -356,9 +356,9 @@ namespace OpenGD77Companion.Tests
             Program.Equal("", VoiceChannel.DcsSameAs("1000"), "a PL tone has no other name");
 
             VoiceChannel v = VoiceChannel.Find("145.310MHz C107 -060 Back in Q_%", 144390000);
-            Program.Check(v != null && v.RxHz == 145310000 && v.TxHz == 144710000 && v.TxTone == "1072" && v.RxTone == "1072" && v.Mode == "FM" && !v.ShiftAssumed,
+            Program.Check(v != null && v.RxHz == 145310000 && v.TxHz == 144710000 && v.TxTone == "1072" && v.RxTone == "1072" && v.Mode == "FMW" && !v.ShiftAssumed,
                   "the spec's repeater: " + (v == null ? "none" : v.Text));
-            Program.Equal("145.310 MHz FM, -600 kHz, tone 107.2 Hz both ways", v == null ? "" : v.Text, "what the card says");
+            Program.Equal("145.310 MHz FMW, -600 kHz, tone 107.2 Hz both ways", v == null ? "" : v.Text, "what the card says");
             v = VoiceChannel.Find("442.440MHz T107 -500 Repeater", 0);
             Program.Check(v != null && v.TxHz == 437440000 && v.TxTone == "1072" && v.RxTone == "0", "T, 5 MHz down: " + (v == null ? "none" : v.Text));
             v = VoiceChannel.Find("146.52 MHz Enroute Alabama", 0);
@@ -407,7 +407,7 @@ namespace OpenGD77Companion.Tests
                 Program.Equal(tones[i, 1], v == null ? "none" : v.TxTone, "the tone in \"" + tones[i, 0] + "\"");
             }
             v = VoiceChannel.Find("147.240MHz pl 131.8", 0);
-            Program.Check(v != null && v.Mode == "FM", "pl in small letters is not narrow FM");
+            Program.Check(v != null && v.Mode == "FMW", "pl in small letters is not narrow FM");
             v = VoiceChannel.Find("147.240MHz 100 watts", 0);
             Program.Check(v != null && v.TxTone == "0", "a bare 100 is not a tone: " + (v == null ? "none" : v.Text));
         }
