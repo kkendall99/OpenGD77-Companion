@@ -2,6 +2,27 @@
 
 Every version needs the TYT MD-9600 to run the [KD7YCX Edition firmware](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX) with the USB link, version 1.2 or later. Where a version of the program uses something newer in the link, an older firmware still works with it, without that part, and the program says what is missing.
 
+## 1.18, 20 December 2026: your callsign and DMR ID, Talk around, back to a DMR caller, channels and zones deleted, Track Live
+
+Needs newer firmware for some of it: KD7YCX Edition v1.10 or later (link version 26) for the callsign and DMR ID, Talk around, Tune radio and text, deleting channels, changing zones, Receive only, and scanning a repeater's input and output apart. With v1.9 those say that newer firmware is needed, and everything else works as before.
+
+- **Station**, the first group on the Settings page: **your callsign** and **your DMR ID**, typed here and saved in the radio with **Set**, over the SSID. **Look up** finds the DMR ID registered to your callsign, and **Registered to** shows whose the ID in the box is.
+- **The offset and tones panel drawn again** (click the offset or the tone on the display). The **input tone** and the **output tone** each have a box of their own, empty for none, and a **Scan** tick of their own; tick both and the output is scanned first, then the input. While a scan runs, the display reads SCAN when a station is on the air and WAIT when nobody is.
+- **Talk around**, a tick in that panel, for when a repeater is down: the radio transmits on the repeater's output, where the others are listening. The display reads TALK AROUND while it is on. It goes off by itself when the radio goes to another channel.
+- **Tune radio and text**, in a DMR caller's window beside Send text: puts the radio on the channel, time slot, colour code and talk group the caller was last heard on, then opens the text to them. **Back** puts the radio where it was. A right-click on a call in the DMR page's list does it for that call, with or without the text. **Send text** still leaves the radio where it is.
+- **The talk group the radio is on** shows on the display on DMR while nobody talks.
+- **Delete channel**, in the Edit window, on a right-click or with the Delete key. It asks first. A deleted channel cannot be brought back, so keep a copy of your codeplug.
+- **Zones**, in the Edit window: tick the zones a channel is in, as many as you like. Double-click a zone, or right-click it, to **rename** or **delete** it; its channels stay in the radio.
+- **Receive only**, a tick beside Transmit power in the Edit, New and Channel Watch windows.
+- **APRS, DMR and FM** keys over the zones on the Channel page show every channel of that kind, whatever its zone. Click the lit key again for the zones.
+- **Track Live** on the Satellites page puts the radio on each satellite in the list as it rises, and back where it was afterwards, by itself. It checks every 15 seconds and puts the radio back on the satellite if it was moved off; **Back** makes it leave that pass alone.
+- **Each satellite has its mode**, FMW or FMN, in My satellites. Double-click a pass to change its satellite.
+- **Sensitivity** on the Waterfall page: how strong a signal has to be to turn yellow and red. It starts more sensitive than before, so an ordinary strong station is no longer blue.
+- **The display shows the frequency the radio transmits on** while it transmits, so on a repeater you see the offset.
+- **SAVE TRANSMISSION** is a key set into the rim of the Audio page's display, and works while a station is talking. A **red dot** on the Audio tab says that recording is on and waiting for a signal.
+- **PTT is dim** while the radio cannot transmit: during a scan, a tone scan, or on a receive-only channel. Its tip says why.
+- **The API** has the callsign and DMR ID, deleting channels, a channel's zones, zones renamed and deleted, `rxOnly`, the radio put where a DMR call was heard, Track Live, and the talk group the radio is on.
+
 ## 1.17, 16 December 2026: Satellites, who is talking on DMR, DMR texts, the panel's new keys, the radio's temperature
 
 Needs newer firmware for some of it: KD7YCX Edition v1.9 or later (link version 20) for the DMR page, DMR texts, INPUT and the scan's direction, the temperature, the Transmitting and Radio power settings, and satellites followed in fine steps. With v1.8 those say that newer firmware is needed, a satellite is followed in 2.5 kHz steps, and everything else works as before.

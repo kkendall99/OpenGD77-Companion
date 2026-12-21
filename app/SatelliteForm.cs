@@ -4,10 +4,11 @@
 // My satellites (docs/satellites.md 4.8): the satellites the Companion knows,
 // each with a tick for whether its passes are shown. Here they are added
 // (from the orbit data, by name or number), changed (the pencil: name,
-// frequencies, tones, the APRS path, a note), removed, and the built-in list
-// put back; and orbit data is read from a file, for a PC without the
-// internet. Changes are made to the list as they are done; the page keeps
-// the list when the window closes.
+// mode, frequencies, tones, the APRS path, a note), removed, and the
+// built-in list put back; and orbit data is read from a file, for a PC
+// without the internet. Changes are made to the list as they are done; the
+// page keeps the list when the window closes. A double click on a pass of
+// the Satellites page opens it on that satellite's change.
 
 using System;
 using System.Collections.Generic;
@@ -44,17 +45,20 @@ namespace OpenGD77Companion
         private List<OrbitElements> foundRows = new List<OrbitElements>();
         private readonly FlatButton addThis;
         private readonly Dictionary<string, InputBox> boxes = new Dictionary<string, InputBox>();
+        private readonly Segmented modeChoice;   // FMW, FMN
         private readonly List<EditRow> editRows = new List<EditRow>();
         private readonly FlatButton saveKey, cancelKey;
         private SatelliteEntry editing;
+        private SatelliteEntry openOn;   // shown changing when the window opens
 
         public bool Changed { get; private set; }
 
         // Orbit data read from a file, for the page to merge: how many were new or newer.
         public event Func<List<OrbitElements>, int> ReadFile;
 
-        public SatelliteForm(SatelliteList list, OrbitStore orbits, Observer here, DateTime nowUtc, float scale)
+        public SatelliteForm(SatelliteList list, OrbitStore orbits, Observer here, DateTime nowUtc, float scale, SatelliteEntry change = null)
         {
+            openOn = change;
             this.scale = scale;
             this.list = list;
             this.orbits = orbits;
@@ -220,6 +224,10 @@ namespace OpenGD77Companion
             editPanel = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface, Visible = false };
             Field("Name", "name", "The name shown in the list of passes");
             Field("Note", "note", "Anything to remember about it");
+            modeChoice = new Segmented { AccessibleName = "Mode", Compact = true };
+            modeChoice.SetChoices(new[] { "FMW", "FMN" }, 0);
+            Field("Mode", modeChoice, "The mode the radio is put on it in. FMW (25 kHz) for amateur FM satellites,\n" +
+                                      "which send 5 kHz deviation; FMN (12.5 kHz) if one sounds better that way.");
             Group("Voice");
             Field("Receive, MHz", "vDown", "What the radio listens on: the satellite's downlink");
             Field("Transmit, MHz", "vUp", "What the radio sends on: the satellite's uplink", true);
@@ -293,6 +301,18 @@ namespace OpenGD77Companion
         {
             base.OnHandleCreated(e);
             NativeMethods.DarkTitleBar(this);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            int at = (openOn == null) ? -1 : list.Items.IndexOf(openOn);
+            if (at >= 0)
+            {
+                view.SelectedIndex = at;
+                ShowEdit(openOn);
+            }
+            openOn = null;
         }
 
         private FlatButton Key(string text, Glyph icon, string tip)
@@ -486,7 +506,7 @@ namespace OpenGD77Companion
         {
             public TextLabel Group;
             public readonly List<TextLabel> Labels = new List<TextLabel>();
-            public readonly List<InputBox> Boxes = new List<InputBox>();
+            public readonly List<Control> Boxes = new List<Control>();
         }
 
         private void Group(string title)
@@ -499,9 +519,7 @@ namespace OpenGD77Companion
         // A field on a row of its own, or beside the one before it.
         private void Field(string label, string key, string tip, bool beside = false)
         {
-            TextLabel l = Words.Line(label, Theme.Small, Theme.TextSoft);
             var box = new InputBox { Height = S(30) };
-            tips.SetToolTip(l, tip);
             tips.SetToolTip(box.Box, tip);
             box.Box.KeyDown += (s, e) =>
             {
@@ -511,6 +529,18 @@ namespace OpenGD77Companion
                 }
             };
             boxes[key] = box;
+            Field(label, box, tip, beside);
+        }
+
+        // A control of its own on the row: kept at its own width.
+        private void Field(string label, Control box, string tip, bool beside = false)
+        {
+            TextLabel l = Words.Line(label, Theme.Small, Theme.TextSoft);
+            tips.SetToolTip(l, tip);
+            if (!(box is InputBox))
+            {
+                tips.SetToolTip(box, tip);
+            }
             EditRow row = (beside && editRows.Count > 0) ? editRows[editRows.Count - 1] : null;
             if (row == null || row.Group != null)
             {
@@ -536,10 +566,14 @@ namespace OpenGD77Companion
                     y += S(22);
                     continue;
                 }
-                InputBox first = r.Boxes[0];
+                Control first = r.Boxes[0];
                 int boxY = y + (rowHigh - first.Height) / 2;
                 r.Labels[0].SetBounds(pad, y, labelWidth - S(8), rowHigh);
-                if (r.Boxes.Count == 1)
+                if (!(first is InputBox))
+                {
+                    first.Location = new Point(pad + labelWidth, boxY);
+                }
+                else if (r.Boxes.Count == 1)
                 {
                     first.SetBounds(pad + labelWidth, boxY, Math.Max(S(80), inner - labelWidth), first.Height);
                 }
@@ -577,6 +611,7 @@ namespace OpenGD77Companion
             boxes["oUp"].Text = Mhz(s.OtherUp);
             boxes["use"].Text = s.OtherUse;
             boxes["note"].Text = s.Note;
+            modeChoice.SelectedIndex = s.Narrow ? 1 : 0;
             addPanel.Visible = false;
             editPanel.Visible = true;
             side.Visible = true;
@@ -610,20 +645,33 @@ namespace OpenGD77Companion
             n.OtherUp = ReadMhz("oUp", ref problem);
             n.OtherUse = boxes["use"].Text.Trim();
             n.Note = boxes["note"].Text.Trim();
+            n.Narrow = modeChoice.SelectedIndex == 1;
             if (problem != null)
             {
                 Say(problem);
                 return;
             }
-            int at = list.Items.IndexOf(editing);
-            if (at >= 0)
-            {
-                list.Items[at] = n;
-            }
+            // Changed where it is, not replaced: the Satellites page may have
+            // the radio on it, and knows it as this entry.
+            SatelliteEntry e = editing;
+            e.Name = n.Name;
+            e.VoiceDown = n.VoiceDown;
+            e.VoiceUp = n.VoiceUp;
+            e.Tone = n.Tone;
+            e.ArmTone = n.ArmTone;
+            e.AprsDown = n.AprsDown;
+            e.AprsUp = n.AprsUp;
+            e.AprsPath = n.AprsPath;
+            e.AprsCalls = n.AprsCalls;
+            e.OtherDown = n.OtherDown;
+            e.OtherUp = n.OtherUp;
+            e.OtherUse = n.OtherUse;
+            e.Note = n.Note;
+            e.Narrow = n.Narrow;
             Changed = true;
             CloseSide();
             view.Reload();
-            Say(n.Name + " changed.");
+            Say(e.Name + " changed.");
         }
 
         private void CloseSide()

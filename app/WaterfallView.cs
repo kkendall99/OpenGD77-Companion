@@ -28,7 +28,9 @@
 //
 // Colours run from a little under the level the empty parts of the range
 // sit at (the board's floor), so that the hiss shows as a dark grain, to
-// 54 dB over it; the scale in dBm beside the spikes says what each is.
+// red as many dB over it as Sensitivity says (ReachDb: fewer, and weaker
+// signals show brighter); the fill under the spikes, against the scale in
+// dBm beside them, says what each colour is.
 
 using System;
 using System.Collections.Generic;
@@ -62,8 +64,7 @@ namespace OpenGD77Companion
         private static readonly Color TraceInk = Color.FromArgb(0xEE, 0xF3, 0xF8);
         private static readonly Color PeakInk = Color.FromArgb(120, 0xEE, 0xF3, 0xF8);
 
-        public const int SpanDb = 60;          // of the colours
-        private const int LeadDb = 6;          // they begin this far under the floor: the hiss is a grain, not black
+        private const int FloorShade = 26;     // where in the colours the floor is, a tenth of the way: the hiss is a dark grain, not black
         private const int AxisDb = 80;         // of the spikes' scale
 
         private static readonly int[] shade = MakeShades();
@@ -80,6 +81,7 @@ namespace OpenGD77Companion
         private byte[] rowShade = new byte[0];
         private float[] column = new float[0], peakColumn = new float[0], slope = new float[0];
         private Point pointer = new Point(-1, -1);
+        private int reachDb = Settings.WaterReachDefault;
         private string note;
         private Tone noteTone;
 
@@ -105,6 +107,24 @@ namespace OpenGD77Companion
 
         public bool Scanning { get; set; }      // the light on the scale where the scan is
         public bool ShowPeaks { get; set; }
+
+        // How many dB over the floor a signal has to be for the last of the
+        // colours, red. Changed, every line of the waterfall is painted again
+        // in the new colours.
+        public int ReachDb
+        {
+            get { return reachDb; }
+            set
+            {
+                value = Math.Max(Settings.WaterReachLeast, Math.Min(Settings.WaterReachMost, value));
+                if (reachDb != value)
+                {
+                    reachDb = value;
+                    waterOf = null;
+                    Invalidate();
+                }
+            }
+        }
         public List<WaterMark> Marks { get; set; }
 
         // With no scan to show: what to do, in the middle.
@@ -329,14 +349,15 @@ namespace OpenGD77Companion
         }
 
         // Where in the colours a level is: 0 to 255, and 0 for one not read.
-        // floor: the board's.
-        private static int ShadeOf(float level, int floor)
+        // floor: the board's, which is a tenth of the way along; red is
+        // ReachDb over it.
+        private int ShadeOf(float level, int floor)
         {
             if (level < 0f)
             {
                 return 0;
             }
-            int i = (int)((level - floor + LeadDb) * 255f / SpanDb);
+            int i = (int)(FloorShade + (level - floor) * (255f - FloorShade) / reachDb);
             return (i < 1) ? 1 : (i > 255) ? 255 : i;
         }
 

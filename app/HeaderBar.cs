@@ -37,6 +37,7 @@ namespace OpenGD77Companion
         public Glyph Icon;
         public string Badge = "";       // "52", "2 new"; "" for none
         public Tone BadgeTone;          // Amber and Red stand out; anything else is quiet
+        public const string Dot = "\u25CF"; // as Badge: a red dot, no words (the Audio page waiting to record)
         internal Rectangle Bounds;
     }
 
@@ -426,6 +427,24 @@ namespace OpenGD77Companion
             }
         }
 
+        // The talk group the radio is on, for the display with nobody talking
+        // (RadioDisplay.TalkGroup): in full and as its number; "" for none.
+        public void SetTalkGroup(string full, string brief)
+        {
+            full = full ?? "";
+            brief = brief ?? "";
+            if (display.TalkGroup == full && display.TalkGroupShort == brief)
+            {
+                return;
+            }
+            display.TalkGroup = full;
+            display.TalkGroupShort = brief;
+            if (PanelShown)
+            {
+                Invalidate(displayBox);
+            }
+        }
+
         // The radio as it last described itself; null when not connected.
         // The frequency the figures on the glass were clicked to, shown until
         // the radio is on it; -1 for the radio's own.
@@ -664,21 +683,24 @@ namespace OpenGD77Companion
         // sound (dim when not), is it on the air (the key lit red), and where
         // the sound comes from, for its tip. Called many times a second:
         // nothing is drawn unless it changes. latched: the radio's PTT latch is
-        // on, so one press starts it and the next stops it.
-        public void SetTalk(bool can, bool onAir, string from, bool latched = false)
+        // on, so one press starts it and the next stops it. whyNot: why the
+        // radio cannot transmit now (it is scanning, the channel is receive
+        // only): the key is dim, and its tip says why; null when it can.
+        public void SetTalk(bool can, bool onAir, string from, bool latched = false, string whyNot = null)
         {
-            string state = (can ? "c" : "") + (onAir ? "o" : "") + (latched ? "l" : "") + "|" + (from ?? "");
+            string state = (can ? "c" : "") + (onAir ? "o" : "") + (latched ? "l" : "") + "|" + (from ?? "") + "|" + (whyNot ?? "");
             if (state == talkState)
             {
                 return;
             }
             talkState = state;
             RadioKey key = keys[RadioDisplay.KeyPtt];
-            key.Ready = can;
+            key.Ready = can && whyNot == null;
             key.Lit = can && onAir;
             key.AccessibleName = (can && onAir) ? (latched ? "PTT: on the air, press to stop" : "PTT: on the air, let go to stop")
                                : latched ? "PTT: press to talk, press again to stop" : "PTT: hold to talk";
             SetKeyTip(key, !can ? "Talking from this PC needs newer firmware on the radio."
+                : whyNot != null ? whyNot
                 : onAir ? "On the air with " + from + (latched ? ". Press again to stop." : ". Let go to stop.")
                 : latched ? "Press to talk, and once more to stop. The radio sends " + from + "."
                 : "Hold to talk. The radio sends " + from + ".");
@@ -780,7 +802,7 @@ namespace OpenGD77Companion
 
         private static string Described(RadioStatus r)
         {
-            return (r == null) ? "" : r.CallWithSsid + "|" + r.ChannelName + "|" + r.FrequencyText + "|" + r.ModeText + "|" + r.Slot + "|" + r.ColourCode + "|" + r.ChannelShown + "|" + r.OffsetText + "|" + r.ToneText + "|" + (r.ToneScanning ? r.RxTone : "") + "|" + (r.KnowsScan ? "s" : "") + (r.IsVfo ? "v" : "") + (r.Reversed ? "r" : "");
+            return (r == null) ? "" : r.CallWithSsid + "|" + r.ChannelName + "|" + r.FrequencyText + "|" + r.ModeText + "|" + r.Slot + "|" + r.ColourCode + "|" + r.ChannelShown + "|" + r.OffsetText + "|" + r.ToneText + "|" + (r.ToneScanning ? r.RxTone : "") + "|" + (r.KnowsScan ? "s" : "") + (r.IsVfo ? "v" : "") + (r.Reversed ? "r" : "") + (r.Talkaround ? "t" : "");
         }
 
         // counts: packets in each of the last Minutes minutes, the newest last;
@@ -983,6 +1005,12 @@ namespace OpenGD77Companion
             Fit();
         }
 
+        // The red dot on a tab (HeaderTab.Dot), across.
+        private static int DotSide
+        {
+            get { return Theme.S(9); }
+        }
+
         private void PlaceTabs()
         {
             int versionWidth = Theme.Measure(Version, Theme.Small).Width + Theme.S(24);
@@ -1001,7 +1029,11 @@ namespace OpenGD77Companion
                     {
                         w += TabIcon + Theme.S(6);
                     }
-                    if (t.Badge.Length > 0)
+                    if (t.Badge == HeaderTab.Dot)
+                    {
+                        w += Theme.S(8) + DotSide;
+                    }
+                    else if (t.Badge.Length > 0)
                     {
                         w += Theme.S(8) + Theme.PillWidth(t.Badge);
                     }
@@ -1735,7 +1767,16 @@ namespace OpenGD77Companion
                 int words = Theme.Measure(t.Text, TabFont).Width;
                 Theme.Draw(g, t.Text, TabFont, new Rectangle(x, inside.Y, words + Theme.S(2), inside.Height), ink);
                 x += words + Theme.S(8);
-                if (t.Badge.Length > 0)
+                if (t.Badge == HeaderTab.Dot)
+                {
+                    int d = DotSide;
+                    Theme.Smooth(g);
+                    using (var red = new SolidBrush(Theme.Red))
+                    {
+                        g.FillEllipse(red, x, mid - d / 2f, d, d);
+                    }
+                }
+                else if (t.Badge.Length > 0)
                 {
                     var pill = new Rectangle(x, inside.Y, Theme.PillWidth(t.Badge), inside.Height);
                     if (t.BadgeTone == Tone.Amber)

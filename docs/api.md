@@ -119,6 +119,8 @@ When a request needs the radio's zones, channels or TG lists and the Companion h
 | `POST /api/radio/frequency` | Tune the VFO: `{"mhz": 146.52}` or `{"hz": 146520000}`, with `"mode"` and `"squelch"` if wanted. |
 | `POST /api/radio/offset` | Offset and tone of the VFO or the channel the radio is on: `{"offsetHz": 600000, "tone": "100.0", "toneSquelch": true}`. A tone is a PL tone (`"100.0"`) or a DCS code (`"D023"`, `"D023I"` inverted); `""` or `null` for none; `0` offset for simplex. |
 | `POST /api/radio/tonescan` | Find the tone of a signal heard; `{"input": true}` listens on the repeater's input. |
+| `POST /api/radio/callsign` | This station's callsign in the radio: `{"callsign": "KD7YCX"}`, 3 to 6 letters and digits, without an SSID. Firmware v1.10 or later. |
+| `POST /api/radio/dmrid` | This station's DMR ID in the radio: `{"dmrId": 3186234}`. Firmware v1.10 or later; `GET /api/status` then gives it as `dmrId`. |
 | `POST /api/radio/ssid` | This station's APRS SSID in the radio: `{"ssid": 9}`. |
 
 ### Zones, channels, talk groups, Channel Watch
@@ -129,10 +131,16 @@ When a request needs the radio's zones, channels or TG lists and the Companion h
 | `POST /api/zones` | Add a zone: `{"name": "Hiking"}`. |
 | `GET /api/zones/{zone}/channels` | A zone's channels; the zone by number or name. |
 | `GET /api/channels` | Every channel. |
-| `POST /api/channels` | Add a channel: `{"name", "zone", "rxHz", "txHz" or "offsetHz", "mode", "rxTone", "txTone", "colourCode", "slot", "talkGroup", "tgList", "power"}`. Name and receive frequency are needed; the rest as the New window has them. |
+| `POST /api/channels` | Add a channel: `{"name", "zone", "rxHz", "txHz" or "offsetHz", "mode", "rxTone", "txTone", "colourCode", "slot", "talkGroup", "tgList", "power", "rxOnly"}`. Name and receive frequency are needed; the rest as the New window has them. `"rxOnly": true` makes it receive only (firmware v1.10 or later). |
 | `GET /api/channels/{number}` | One channel, by its number in the codeplug (1 to 1024). |
 | `PUT /api/channels/{number}` | Change a channel: any of the fields of `POST /api/channels`. |
 | `PUT /api/channels/{number}/skip` | Leave it out of the radio's scan, or put it back: `{"skip": true}`. |
+| `DELETE /api/channels/{number}` | Delete a channel from the radio. It leaves every zone it is in and cannot be brought back. Firmware v1.10 or later, as the five below. |
+| `GET /api/channels/{number}/zones` | The zones a channel is in, read from the radio: `[{"number": 0, "name": "Phoenix FM"}]`. All Channels is never listed. |
+| `PUT /api/channels/{number}/zones/{zone}` | Put the channel in a zone; the zone by number or name. Already there is `ok`. 409 when the zone is full. |
+| `DELETE /api/channels/{number}/zones/{zone}` | Take the channel out of a zone. It stays in the radio. |
+| `PUT /api/zones/{zone}` | Rename a zone: `{"name": "Hiking"}`. |
+| `DELETE /api/zones/{zone}` | Delete a zone. Its channels stay in the radio. **The zones after it move down one number:** read `GET /api/zones` again. |
 | `GET /api/watch`, `PUT /api/watch` | Channel Watch: `{"channel": 12, "active": true, "scanOutput": true, "scanInput": false}`. |
 | `GET /api/talkgroups` | The radio's TG lists. |
 | `PUT /api/talkgroups/{list}` | Write a TG list: `{"name": "Local", "talkGroups": [91, 3100]}`. |
@@ -211,6 +219,7 @@ Needs firmware KD7YCX Edition v1.9 or later. A call is one press of a station's 
 | `GET /api/dmr/calls` | The calls heard, newest first, the station talking now first (`"talking": true`). `?limit=` (1000 if not given), `?before=2026-12-13T15:04:05Z` (those that began before), `?search=` (each word looked for in the callsign, name, place, talk group, channel and ID, as the page's search). |
 | `GET /api/dmr/callers/{id}` | What RadioID.net's list says of a DMR ID (`known`, `callsign`, `firstName`, `lastName`, `city`, `state`, `country`, `from`), `talking` (they talk now), and `calls`: the keys of their calls kept. |
 | `POST /api/dmr/calls/delete` | Delete calls from the list: `{"keys": ["...", "..."]}`. Their recordings are kept. |
+| `POST /api/dmr/calls/tune` | Put the radio where a call was heard: `{"key": "..."}`. It goes to its own channel for the call, with the call's time slot, colour code and talk group (a private call's talk group is left alone); with no channel for it, its VFO is tuned. `{"already": true}` when it is there. Needs firmware v1.10 or later. |
 | `GET /api/dmr/names` | The names list: `names` (how many), `listDate`, `fetching`, `problem` (why the last fetch failed, or `null`), `lookUp` (the Settings tick). |
 | `POST /api/dmr/names/fetch` | Look for a newer list now, as **Fetch now** does. |
 
@@ -250,12 +259,14 @@ What the Satellites page shows and does. The passes are those the page lists: th
 
 | Request | What it does |
 |---|---|
-| `GET /api/satellites` | My satellites: each with `name`, `catalogue`, `show`, `tell`, `go` (the three ticks), `uses`, its `voice`, `aprs` and `other` frequencies (`downHz`, `upHz`, `tone`, `armTone` in Hz, `path`, `callsigns`), `orbitDataDays` and `orbit` (`"ok"`, `"none"`, `"too old"`, or why it is not worked out). |
+| `GET /api/satellites` | My satellites: each with `name`, `catalogue`, `show`, `tell`, `go` (the three ticks), `uses`, `mode` (`"FMW"` or `"FMN"`: the mode the radio is put on it in), its `voice`, `aprs` and `other` frequencies (`downHz`, `upHz`, `tone`, `armTone` in Hz, `path`, `callsigns`), `orbitDataDays` and `orbit` (`"ok"`, `"none"`, `"too old"`, or why it is not worked out). |
 | `GET /api/satellites/passes` | The passes, soonest first, one up now first. `?satellite=` (a name or catalogue number), `?limit=`. Also `location` (where they are worked out for) and `problem` (why there are none, or `null`). |
 | `GET /api/satellites/now` | Where each satellite shown is now: `up`, `azimuth`, `elevation`, `rangeKm`, `rangeRateKmS`, and `receiveHz` and `transmitHz` with the Doppler shift taken off. |
-| `GET /api/satellites/track` | The satellite the radio is kept on: `{"on": false}` when none. |
+| `GET /api/satellites/track` | The satellite the radio is kept on: `{"on": false}` when none. `live` is whether **Track Live** is on. |
 | `POST /api/satellites/track` | Put the radio on a satellite, as a click on its pass does: `{"satellite": "ISS", "use": "aprs"}`. `satellite` is a name or catalogue number; the pass is the one under way, or the next. `use` is `"voice"`, `"aprs"` or `"other"`, and is kept as the page's **Radio on**; left out, it is as the page has it. The radio goes to its VFO and is kept on the shifted frequencies until 30 seconds after the satellite has set. `404` when the satellite has no pass listed. |
 | `DELETE /api/satellites/track` | Put the radio back where it was (**Back**). |
+| `POST /api/satellites/live` | Turn **Track Live** on: the radio is put on each listed pass as its satellite rises, as a click would, and put back where it was after it. Kept, as the page's key. |
+| `DELETE /api/satellites/live` | Turn **Track Live** off. A radio on a satellite stays on it until it has set. |
 | `POST /api/satellites/arm` | Send the arm tone of the satellite the radio is on for two and a half seconds (SO-50's 74.4 Hz), then its own tone again. The radio transmits. `409` when the satellite has none, or the radio is not on its voice frequencies. |
 | `POST /api/satellites/beacon` | Send this station's place through the satellite the radio is on (**Send beacon**), with the satellite's path. `409` with the reason when it cannot go: the radio is not on a satellite's APRS frequencies, this station has no place or callsign, or a beacon went out less than 30 seconds ago. |
 | `GET /api/satellites/orbits` | The orbit data: `satellites` (how many), `fetchedUtc`, `fetching`, `problem`, `mayFetch`, `mayFetchAtUtc`. |

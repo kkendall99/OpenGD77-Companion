@@ -186,9 +186,13 @@ namespace OpenGD77Companion.Tests
             Check(!moving.ScanDown && !RadioMeter.Parse("STAT rx=0 tx=0 s=-121 pw=25000 scan=1 dir=1").ScanDown, "no dir, or another: upwards");
             RadioStatus onInput = RadioStatus.Parse("INFO v=18 fw=1.9 call=KD7YCX ssid=7 freq=147180000 tx=147780000 rev=1 mode=FM zone=0 ch=4 name=Shaw Butte");
             Check(onInput.Reversed && onInput.ListenHz == 147780000 && onInput.FrequencyHz == 147180000, "rev=1: it listens on the transmit frequency");
+            Check(onInput.TransmitHz == 147180000, "rev=1: it transmits on the output");
             Check(onInput.KnowsInput && onInput.KnowsScanWay, "link 18 knows INPUT and the scan's way");
             RadioStatus notOnInput = RadioStatus.Parse("INFO v=17 fw=1.9 call=KD7YCX ssid=7 freq=147180000 tx=147780000 mode=FM zone=0 ch=4 name=Shaw Butte");
             Check(!notOnInput.Reversed && notOnInput.ListenHz == 147180000 && !notOnInput.KnowsInput && !notOnInput.KnowsScanWay, "no rev, link 17: its own frequency, no INPUT");
+            Check(notOnInput.TransmitHz == 147780000, "an offset: it transmits on the repeater's input");
+            Check(RadioStatus.Parse("INFO v=25 fw=1.9 call=KD7YCX ssid=7 freq=147180000 tx=147780000 ta=1 mode=FM zone=0 ch=4 name=Shaw Butte").TransmitHz == 147180000, "ta=1: it transmits where it listens");
+            Check(RadioStatus.Parse("INFO v=25 fw=1.9 call=KD7YCX ssid=7 freq=146520000 mode=FM zone=0 ch=5 name=Simplex").TransmitHz == 146520000, "simplex: it transmits where it listens");
             // Link version 19: the radio's own time-out timer and the PTT latch.
             RadioStatus latched = RadioStatus.Parse("INFO v=19 fw=1.9 call=KD7YCX ssid=7 freq=147180000 mode=FM heard=0 good=0 lost=0 tot=180 zone=0 ch=4 au=0 latch=1 name=Shaw Butte");
             Check(latched.KnowsTimeOut && latched.TimeOutSeconds == 180 && latched.PttLatch, "tot=180 latch=1, link 19: a three-minute time-out and the latch on");

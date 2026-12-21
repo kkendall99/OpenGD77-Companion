@@ -78,7 +78,7 @@ namespace OpenGD77Companion
             if (!r.HasCall)
             {
                 brief = "the radio has no callsign";
-                return "The radio has no callsign. Set it on the radio (Radio Setup > Callsign) or in the CPS.";
+                return "The radio has no callsign. " + r.WhereToSetCall;
             }
             if (s.Meter != null && s.Meter.Scanning)
             {

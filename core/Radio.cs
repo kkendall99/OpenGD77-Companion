@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 namespace OpenGD77Companion.Core
@@ -153,7 +154,10 @@ namespace OpenGD77Companion.Core
         public string RxTone { get; private set; } = "0"; // on FM, the tones as the link says them ("0" none, "1000", "D023I"); "0" when the radio does not say
         public string TxTone { get; private set; } = "0";
         public bool ToneScanning { get; private set; } // the VFO is scanning for a tone: RxTone is the one it is trying (tscan=1)
+        public string ToneSide { get; private set; } = ""; // that scan is of the input, for the tone sent ("in"), or of the output, for the tone waited for ("out"); "" for both tones, or none running (tside=)
+        public int ToneFound { get; private set; }     // the tones the radio's scans have found since it was switched on, counted round to 255 (tfound=)
         public bool Reversed { get; private set; }     // reverse repeater is on (rev=1): the radio listens on TxHz, a repeater's input, and transmits on FrequencyHz
+        public bool Talkaround { get; private set; }   // talkaround is on (ta=1): the radio transmits on FrequencyHz, where it listens, a repeater's output, and not on TxHz
         public int Squelch { get; private set; }       // 1 (open) to 21 (100%) on FM; 0 on DMR and when the radio does not say
         public int Sound { get; private set; } = -1;   // 1 while the radio sends what it plays to the PC, 0 while it does not; -1 when it does not say
         public int WatchChannel { get; private set; }  // Channel Watch's channel (its number in the codeplug), on or off; 0 for none, and when the radio does not say
@@ -161,6 +165,9 @@ namespace OpenGD77Companion.Core
         public int WatchScan { get; private set; }     // its tone scans still wanted: 1 the output's (receive tone), 2 the input's (transmit tone) (watchscan=)
         public string WatchScanWhy { get; private set; } // why the last would not start (watchwhy=), null when it did
         public int MyDmrId { get; private set; }       // on DMR, the radio's own DMR ID (myid=); 0 on FM and when the radio does not say
+        public int DmrId { get; private set; }         // the DMR ID the radio is set up with, on FM as well (dmrid=); 0 when it has none or does not say. MyDmrId is another on a channel with its own
+        public int TalkGroup { get; private set; }     // on DMR, the talk group the radio calls when its PTT is pressed (tg=); 0 on FM, with a private call picked, and when the radio does not say
+        public int PrivateTo { get; private set; }     // on DMR, the DMR ID of the private call picked on the radio (pc=); 0 for none
         public bool DcOn { get; private set; }         // the radio starts by itself when its DC supply comes back (dcon=1); false when it does not, or does not say
         public bool PttLatch { get; private set; }     // the PTT latch is on (latch=1): one press starts a transmission, the next ends it; false when it is off, or the radio does not say
         public int TimeOutSeconds { get; private set; } // the radio's own time-out timer (tot=): the longest any transmission lasts; 0 when the radio does not say
@@ -203,6 +210,10 @@ namespace OpenGD77Companion.Core
         // the PC (Connection.Ssid).
         public bool KnowsSsid { get { return Version >= 9; } }
 
+        // Firmware that writes this station's callsign and DMR ID for the PC
+        // (CALLSIGN, DMRID), and says that ID on FM as well (dmrid=).
+        public bool KnowsOwnIds { get { return Version >= 26; } }
+
         // Firmware that adds a zone or a channel to its codeplug for the PC
         // (NEWZONE, NEWCH), and lists its TG lists (TGLISTS): the New key.
         public bool KnowsNew { get { return Version >= 10; } }
@@ -229,13 +240,33 @@ namespace OpenGD77Companion.Core
         // (SCAN tone in=): the tone found is then the one sent only.
         public bool KnowsInputScan { get { return Version >= 12; } }
 
+        // Firmware that scans one side of the channel it is on for that
+        // side's tone alone (SCAN tone on=in, on=out), says which runs
+        // (ToneSide) and counts the tones found (ToneFound). Its tone scans
+        // also wait for a station with the squelch open.
+        public bool KnowsToneSides { get { return Version >= 21; } }
+
         // Firmware whose channels say their transmit power (CHANNEL pw=) and
         // whose NEWCH and EDITCH set it.
         public bool KnowsChannelPower { get { return Version >= 12; } }
 
+        // Firmware whose NEWCH and EDITCH set whether a channel is receive
+        // only (rxonly=), as its CHANNEL lines have always said it.
+        public bool KnowsChannelRxOnly { get { return Version >= 22; } }
+
         // Firmware whose INFO says Channel Watch's channel and whether it is
         // on (watch=, watchon=), and that sets them for the PC (WATCH).
         public bool KnowsWatch { get { return Version >= 13; } }
+
+        // Firmware that deletes a channel (DELCH), says the zones a channel
+        // is in and changes them (ZONES ch=, ZONEADD, ZONEDROP), and renames
+        // or deletes a zone (ZONENAME, DELZONE).
+        public bool KnowsZoneEdit { get { return Version >= 23; } }
+
+        // Firmware whose SELECT and TUNE take the time slot, the colour code
+        // and the talk group a DMR station was heard on, and whose INFO says
+        // the talk group the radio is on (tg=, pc=).
+        public bool KnowsDmrPlace { get { return Version >= 24; } }
 
         // Firmware that says who is talking on DMR (CALL), and its own DMR ID
         // in INFO (myid=).
@@ -268,11 +299,19 @@ namespace OpenGD77Companion.Core
         // to go (SCAN up, SCAN down) and says in STAT when it goes downwards
         // (dir=-1).
         public bool KnowsInput { get { return Version >= 18; } }
+
+        // Firmware that switches its talkaround for the PC (TALKAROUND), on a
+        // channel or the VFO, and says in INFO when it is on (ta=1).
+        public bool KnowsTalkaround { get { return Version >= 25; } }
         public bool KnowsScanWay { get { return Version >= 18; } }
 
         // The frequency the radio listens on now: the one it would transmit
         // on while reverse repeater is on, a repeater's input.
         public long ListenHz { get { return (Reversed && TxHz != 0) ? TxHz : FrequencyHz; } }
+
+        // The frequency it transmits on now: a repeater's input, or the one
+        // it is heard on when simplex, talking around or reversed.
+        public long TransmitHz { get { return (TxHz != 0 && !Reversed && !Talkaround) ? TxHz : FrequencyHz; } }
 
         // The same radio under another name: a satellite's, while the VFO is
         // kept on it, where the display and a recording would say VFO A.
@@ -313,6 +352,67 @@ namespace OpenGD77Companion.Core
 
         public bool HasCall { get { return Call.Length > 0; } }
 
+        // Said after "the radio has no callsign": where one is set.
+        public string WhereToSetCall
+        {
+            get { return KnowsOwnIds ? "Type it on the Settings page, under Station." : "Set it on the radio (Radio Setup > Callsign) or in the CPS."; }
+        }
+
+        // A callsign as typed, made ready for the radio: upper case, 3 to 6
+        // letters and digits with at least one of each, which is what an APRS
+        // packet has room for. Null when it is not one, and problem says why.
+        public static string CleanCallsign(string typed, out string problem)
+        {
+            string call = (typed ?? "").Trim().ToUpperInvariant();
+            problem = null;
+            if (call.Length == 0)
+            {
+                problem = "Type a callsign";
+            }
+            else if (call.IndexOf('-') >= 0)
+            {
+                problem = "Leave out the dash: the SSID is set below";
+            }
+            else if (!call.All(c => (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')))
+            {
+                problem = "Letters and digits only";
+            }
+            else if (call.Length < 3 || call.Length > 6)
+            {
+                problem = "A callsign is 3 to 6 letters and digits";
+            }
+            else if (!call.Any(char.IsLetter) || !call.Any(char.IsDigit))
+            {
+                problem = "A callsign has letters and a digit";
+            }
+            return (problem == null) ? call : null;
+        }
+
+        // A DMR ID as typed; 0 when it is not one, and problem says why.
+        public static int CleanDmrId(string typed, out string problem)
+        {
+            string text = (typed ?? "").Trim();
+            int id;
+            problem = null;
+            if (text.Length == 0)
+            {
+                problem = "Type a DMR ID";
+            }
+            else if (!text.All(c => c >= '0' && c <= '9'))
+            {
+                problem = "Digits only";
+            }
+            else if (int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out id) && id > 0 && id <= DmrTalker.MaxId)
+            {
+                return id;
+            }
+            else
+            {
+                problem = "A radio's DMR ID has 7 digits";
+            }
+            return 0;
+        }
+
         public string CallWithSsid { get { return (Ssid == 0) ? Call : Call + "-" + Ssid.ToString(CultureInfo.InvariantCulture); } }
 
         public Ax25Address Address { get { return HasCall ? new Ax25Address(Call.ToUpperInvariant(), Ssid) : null; } }
@@ -352,7 +452,11 @@ namespace OpenGD77Companion.Core
             s.RxTone = fields.ContainsKey("rxtone") ? Field(fields, "rxtone") : "0";
             s.TxTone = fields.ContainsKey("txtone") ? Field(fields, "txtone") : "0";
             s.ToneScanning = Field(fields, "tscan") == "1";
+            string side = s.ToneScanning ? Field(fields, "tside") : "";
+            s.ToneSide = (side == "in" || side == "out") ? side : "";
+            s.ToneFound = (int)Number(fields, "tfound");
             s.Reversed = Field(fields, "rev") == "1";
+            s.Talkaround = Field(fields, "ta") == "1";
             long squelch = Number(fields, "sq");
             s.Squelch = (squelch >= RadioSettings.SquelchMin && squelch <= RadioSettings.SquelchMax) ? (int)squelch : 0;
             long slot = Number(fields, "ts");
@@ -368,6 +472,12 @@ namespace OpenGD77Companion.Core
             s.WatchScanWhy = (s.WatchScan != 0 && why.Length > 0) ? why.Replace('_', ' ') : null;
             long myId = Number(fields, "myid");
             s.MyDmrId = (myId > 0 && myId <= DmrTalker.MaxId) ? (int)myId : 0;
+            long dmrId = Number(fields, "dmrid");
+            s.DmrId = (dmrId > 0 && dmrId <= DmrTalker.MaxId) ? (int)dmrId : 0;
+            long talkGroup = Number(fields, "tg");
+            s.TalkGroup = (talkGroup > 0 && talkGroup <= DmrTalker.MaxId) ? (int)talkGroup : 0;
+            long privateTo = Number(fields, "pc");
+            s.PrivateTo = (privateTo > 0 && privateTo <= DmrTalker.MaxId) ? (int)privateTo : 0;
             s.DcOn = Field(fields, "dcon") == "1";
             s.PttLatch = Field(fields, "latch") == "1";
             long tot = Number(fields, "tot");

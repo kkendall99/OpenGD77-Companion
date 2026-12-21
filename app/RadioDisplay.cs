@@ -31,6 +31,10 @@
 // the one it listens on, the repeater's input, and the offset's line reads ON
 // INPUT.
 //
+// While the radio transmits, the frequency is the one it transmits on, as on
+// any radio: a repeater's input, the offset away from the one it listens on.
+// (With reverse repeater on that is the output, and the line reads ON OUTPUT.)
+//
 // At the right end of the meter's row stands the radio's temperature
 // (firmware with link version 20 says it), in the units of the Settings page.
 // While the radio is hot (RadioHeat: over the firmware's own limit) the
@@ -135,6 +139,13 @@ namespace OpenGD77Companion
         // are from on the two small lines that read OFFSET and PL on FM.
         // Null: nobody is talking, and the channel's own.
         public DisplayCaller Caller;
+
+        // On DMR with nobody talking (link 24): the talk group the radio is
+        // on, on the small line under OFFSET, where PL stands on FM: "TG USA
+        // 3100", and for a narrow window "TG 3100". "" when the radio does
+        // not say.
+        public string TalkGroup = "";
+        public string TalkGroupShort = "";
 
         // A knob's setting, shown in the meter's row while the knob is
         // turned: the volume's (VOL) or the squelch's (SQL).
@@ -941,7 +952,8 @@ namespace OpenGD77Companion
         {
             Theme.Smooth(g);
             float h = row.Height;
-            long hz = Math.Max(0, (TypedHz >= 0) ? TypedHz : radio.ListenHz);
+            bool sending = meter != null && meter.Transmitting;
+            long hz = Math.Max(0, (TypedHz >= 0) ? TypedHz : sending ? radio.TransmitHz : radio.ListenHz);
             string mhz = (hz / 1000000).ToString(CultureInfo.InvariantCulture).PadLeft(3);
             string khz = (hz / 1000 % 1000).ToString("000", CultureInfo.InvariantCulture);
             string rest = (hz / 10 % 100).ToString("00", CultureInfo.InvariantCulture);
@@ -958,17 +970,18 @@ namespace OpenGD77Companion
                 // the pointer on a faint block, as a radio's cursor is.
                 float small = (float)Math.Round(h * 0.62f);
                 float smallLeft = row.X + NumberWidth(mhz + "." + khz, h) + (FigureStep(h) - FigureWidth(h)) + h * 0.10f;
-                // Not on a repeater's input: the figures there are not the
-                // channel's own, and a click counts from those.
+                // Not on a repeater's input, listening or transmitting: the
+                // figures there are not the channel's own, and a click counts
+                // from those.
                 int at = 0;
-                if (!radio.Reversed)
+                if (!radio.Reversed && (!sending || hz == radio.FrequencyHz))
                 {
                     PlaceFigures(mhz + "." + khz, row.X, row.Y, h, 100000000L, ref at);
                     PlaceFigures(rest, smallLeft, row.Bottom - small, small, 100L, ref at);
                 }
                 for (int i = 0; i < figureBoxes.Length; i++)
                 {
-                    if (HotFigure != 0 && figurePlaces[i] == HotFigure)
+                    if (HotFigure != 0 && figurePlaces[i] == HotFigure && !figureBoxes[i].IsEmpty)
                     {
                         Theme.FillRound(g, Color.FromArgb(FigureDown ? 70 : 38, Dark), RectangleF.Inflate(figureBoxes[i], Theme.S(1.5f), Theme.S(1.5f)), Theme.S(2f));
                     }
@@ -1072,15 +1085,28 @@ namespace OpenGD77Companion
             }
             bool settable = ShiftSettable(radio);
             string offset = radio.OffsetText;
-            string tone = !radio.IsFm ? "" : radio.ToneScanning ? "SCAN " + RadioChannel.ToneWords(radio.RxTone, "0") : radio.ToneText;
+            // A tone scan tries its tones only while a station is on the air:
+            // SCAN and the tone it is trying while one is, WAIT and the tone
+            // it has reached while the radio waits for the next.
+            bool waits = radio.ToneScanning && meter != null && !meter.Receiving;
+            string tone = !radio.IsFm ? "" : radio.ToneScanning ? (waits ? "WAIT " : "SCAN ") + RadioChannel.ToneWords(radio.RxTone, "0") : radio.ToneText;
             var lines = new System.Collections.Generic.List<string>();
             var flags = new System.Collections.Generic.List<int>();
             if (radio.Reversed && offset.Length > 0)
             {
                 // Reverse repeater: the frequency shown is the repeater's
-                // input. Not clicked: the offset is set from the channel's own.
-                lines.Add("ON INPUT");
+                // input, or its output while the radio transmits. Not clicked:
+                // the offset is set from the channel's own.
+                lines.Add((meter != null && meter.Transmitting) ? "ON OUTPUT" : "ON INPUT");
                 flags.Add(FlagNone);
+            }
+            else if (radio.Talkaround && offset.Length > 0)
+            {
+                // Talk around: the radio transmits on the frequency shown, not
+                // the offset away. Clicked as the offset is, for its panel,
+                // where the tick is.
+                lines.Add("TALK AROUND");
+                flags.Add(settable ? FlagOffset : FlagNone);
             }
             else if (offset.Length > 0 || settable)
             {
@@ -1091,6 +1117,19 @@ namespace OpenGD77Companion
             {
                 lines.Add((tone.Length > 0) ? tone : "NO TONE");
                 flags.Add(FlagTone);
+            }
+            if (!radio.IsFm && TalkGroup.Length > 0)
+            {
+                // The talk group it is on: in full where there is room for
+                // it beside the reading, else its number.
+                float high = (float)Math.Round(h * 0.80f);
+                float reading = row.Right - Theme.Measure("dBm", Theme.Caps).Width - high * 0.14f - NumberWidth("-120", high);
+                string group = Fit(TalkGroup, TalkGroupShort, (int)reading - Theme.S(12) - (unit.Right + Theme.S(16)));
+                if (group.Length > 0)
+                {
+                    lines.Add(group);
+                    flags.Add(FlagNone);
+                }
             }
             if (lines.Count == 0)
             {

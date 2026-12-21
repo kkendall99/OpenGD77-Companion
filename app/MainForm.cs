@@ -44,6 +44,7 @@ namespace OpenGD77Companion
         private string scanNotePendingKey;
         private Action scanNotePendingAction;
         private int scanNotePendingMs = 12000;
+        private Tone scanNotePendingTone = Tone.Amber;
         private readonly Notice scanNote;
         private readonly Timer scanNoteTimer;
         private RadioStatus bandRadio;         // what the band was last told the radio is on
@@ -449,6 +450,7 @@ namespace OpenGD77Companion
             worker.ZonesListed += OnZonesListed;
             worker.ChannelsListed += OnChannelsListed;
             worker.TgListsListed += list => newForm?.SetTgLists(list);
+            worker.ZonesOfListed += (channel, list) => newForm?.SetZonesOf(channel, list);
             worker.SelectFinished += OnSelectFinished;
             worker.ScanFinished += OnScanFinished;
             worker.SetFinished += OnSetFinished;
@@ -777,8 +779,9 @@ namespace OpenGD77Companion
         //
         // keyText and keyAction: a key at the sentence's right and what it
         // does; the sentence goes when it is pressed. forMs: how long the
-        // sentence stays.
-        private void SayScan(string text, string keyText = null, Action keyAction = null, int forMs = 12000)
+        // sentence stays. tone: amber for why something was not done, green
+        // for something asked from another window that was.
+        private void SayScan(string text, string keyText = null, Action keyAction = null, int forMs = 12000, Tone tone = Tone.Amber)
         {
             ApiHears(text);
             if (string.IsNullOrEmpty(text))
@@ -797,6 +800,7 @@ namespace OpenGD77Companion
                 scanNotePendingKey = (keyAction != null) ? keyText : null;
                 scanNotePendingAction = keyAction;
                 scanNotePendingMs = Math.Max(1000, forMs);
+                scanNotePendingTone = tone;
                 scanNotePendingSince = Clock.Now;
                 scanNoteGoing = false;
             }
@@ -821,7 +825,7 @@ namespace OpenGD77Companion
                         scanNoteKeyHost.Width = scanNoteKey.Width + S(8);
                     }
                     scanNoteKeyHost.Visible = scanNotePendingKey != null;
-                    scanNote.Say(scanNotePending, Tone.Amber);
+                    scanNote.Say(scanNotePending, scanNotePendingTone);
                     scanNotePending = null;
                     scanNoteTimer.Stop();
                     scanNoteTimer.Interval = scanNotePendingMs;
@@ -962,7 +966,7 @@ namespace OpenGD77Companion
             UpdateChannelHeader();
             UpdateMessagesHeader();
             UpdateSettingsPlace();
-            UpdateSettingsSsid();
+            UpdateSettingsStation();
             UpdateSettingsPower();
             UpdateSettingsTransmit();
             SatTick();

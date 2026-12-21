@@ -25,6 +25,13 @@
 // whether it watches it, over that channel's own settings as Edit has them.
 // Save writes the channel when something of it was changed (EDITCH), then
 // Channel Watch when that was (WATCH).
+// Edit also has the zones the channel is in (link version 23): a key beside
+// the name that opens the radio's zones with a tick on each that holds the
+// channel (ZONES ch=). Save puts it in those newly ticked, then takes it out
+// of those unticked (ZONEADD, ZONEDROP), one at a time. And Delete channel,
+// at the bottom left, which asks first (DELCH).
+// A double click on a zone opens the window on that zone alone: its name to
+// change (ZONENAME), and Delete zone (DELZONE).
 
 using System;
 using System.Collections.Generic;
@@ -73,6 +80,9 @@ namespace OpenGD77Companion
         private readonly TextLabel powerLegend, powerNote;
         private readonly ChoiceButton power;
         private readonly bool knowsPower;     // the radio says and sets a channel's power (link version 12): the Transmit power row
+        private readonly TickLabel rxOnlyTick; // in that row: the radio never transmits on the channel; null without the row
+        private readonly bool knowsRxOnly;    // the radio's firmware writes it (link version 22); otherwise the tick shows the channel's and is dim
+        private readonly TextLabel rxOnlyNote; // under the row: why the tick is dim
         private readonly ChoiceButton colourCode, tgList;
         private readonly Segmented slot;
         private readonly InputBox talkGroup;
@@ -95,6 +105,14 @@ namespace OpenGD77Companion
         private bool openedOut, openedIn;     // the ticks as the window showed them for the channel
         private long watchRxHz, watchTxHz;    // the frequencies typed, for the ticks' words
         private string sentAs;                // the channel as Save handed it (its EDITCH)
+        private readonly Keeper keeper;       // Edit: the channel's zones and Delete; null for New and Channel Watch
+        private readonly ZoneKeeper zoneKeeper; // a zone edited: its name and Delete; null otherwise
+        private readonly TickChoice inZones;  // Edit: the zones the channel is in
+        private readonly FlatButton deleteKey; // Delete channel, or Delete zone
+        private bool[] zonesAtRadio;          // whether each of zones (less All Channels, the last) holds the channel, as the radio has it; null until read
+        private int zoneStep = -1;            // the zone whose ZONEADD or ZONEDROP is with the radio, an index of zones; -1 for none
+        private bool zoneStepAdds;
+        private bool deleting;                // DELCH or DELZONE handed to the radio, its answer awaited
 
         private List<RadioTgList> lists;      // the radio's TG lists; null until read
         private bool listsAsked;
@@ -125,6 +143,31 @@ namespace OpenGD77Companion
 
         // The channel the window shows when it closes: Channel Watch's may have been changed.
         public RadioChannel ShownChannel { get { return editing; } }
+
+        // The radio deleted the channel, or the zone.
+        public bool Deleted { get; private set; }
+
+        // The radio put the channel in a zone or took it out of one, at least once.
+        public bool ZonesChanged { get; private set; }
+
+        // Edit: the zones the channel is in, and Delete. Knows: the radio's
+        // firmware has them (link version 23); without, the Zones key is dim
+        // and Delete says what is needed.
+        public sealed class Keeper
+        {
+            public bool Knows;
+            public Action AskZones;                    // asks the radio which zones hold the channel; SetZonesOf brings them
+            public Action<int, bool> ZoneChannel;      // a zone (RadioZone.Number), and put in or taken out: handed to the radio
+            public Func<IList<string>, bool> Delete;   // asks the person, told the names of the channel's zones (null when not known), then hands it to the radio; false when they said no
+        }
+
+        // A zone edited.
+        public sealed class ZoneKeeper
+        {
+            public RadioZone Zone;
+            public Action<string> Rename;   // the new name: handed to the radio
+            public Func<bool> Delete;       // asks the person, then hands it to the radio; false when they said no
+        }
 
         // Channel Watch: the radio's channels to pick from (All Channels), how
         // the radio has it now (Kept, the channel's number, 0 for none; Active),
@@ -166,13 +209,17 @@ namespace OpenGD77Companion
         // radio for its TG lists; SetTgLists brings them. writer names talk
         // groups and writes TG lists; null when the radio's firmware cannot.
         // now: what the radio is on, for a new channel to start from its
-        // offset, tones, colour code and time slot too (a VFO saved).
+        // offset, tones, colour code and time slot too (a VFO saved); for
+        // Edit, only what its firmware can set (Receive only).
         public NewForm(float scale, IList<RadioZone> zones, int zonePicked, long rxHz, string radioMode,
                        Func<string, string> sendZone, Func<NewChannel, string> sendChannel, Action askTgLists,
-                       TalkGroupWriter writer, RadioChannel editing = null, ToneScanner scanner = null, RadioStatus now = null, Watcher watch = null)
+                       TalkGroupWriter writer, RadioChannel editing = null, ToneScanner scanner = null, RadioStatus now = null, Watcher watch = null,
+                       Keeper keeper = null, ZoneKeeper zoneKeeper = null)
         {
             this.writer = writer;
             this.watch = (editing != null) ? watch : null;
+            this.keeper = (editing != null && watch == null) ? keeper : null;
+            this.zoneKeeper = (editing == null) ? zoneKeeper : null;
             this.scanner = (editing != null) ? scanner : null;
             writesLists = writer != null;
             this.editing = editing;
@@ -183,7 +230,7 @@ namespace OpenGD77Companion
             this.sendChannel = sendChannel;
             this.askTgLists = askTgLists;
             Theme.Start(scale);
-            Text = ((this.watch != null) ? "Channel Watch" : (editing != null) ? "Edit " + editing.Name : "New") + " - " + Program.Name;
+            Text = ((this.watch != null) ? "Channel Watch" : (editing != null) ? "Edit " + editing.Name : (this.zoneKeeper != null) ? "Zone " + this.zoneKeeper.Zone.Name : "New") + " - " + Program.Name;
             Font = Theme.Body;
             BackColor = Theme.Page;
             ForeColor = Theme.Text;
@@ -199,7 +246,7 @@ namespace OpenGD77Companion
 
             kindLegend = Words.Legend("Add to the radio");
             kind = new Segmented { AccessibleName = "Add a channel or a zone" };
-            kind.SetChoices(new[] { "Channel", "Zone" }, KindChannel);
+            kind.SetChoices(new[] { "Channel", "Zone" }, (this.zoneKeeper != null) ? 1 : KindChannel);
 
             // A zone: its name.
             zoneNameLegend = Words.Legend("Zone name");
@@ -207,6 +254,11 @@ namespace OpenGD77Companion
             zoneNameCount.AlignRight = true;
             zoneName = NameBox("Like Mesa Repeaters", "Zone name");
             zoneNote = Words.Line("The zone starts empty. Add channels to it with New, Channel.", Theme.Small, Theme.TextSoft);
+            if (this.zoneKeeper != null)
+            {
+                zoneName.Text = this.zoneKeeper.Zone.Name;
+                zoneNote.Text = "Put a channel in this zone, or take it out, in the channel's own window.";
+            }
 
             // A channel: its mode first.
             modeLegend = Words.Legend("Mode");
@@ -236,6 +288,19 @@ namespace OpenGD77Companion
             }
             inZone.SetChoices(zoneNames, zoneIndex);
             inZone.RuleAfter = zones.Count - 2;
+            if (this.keeper != null)
+            {
+                // Edit: every zone the channel is in, in place of the one a new channel goes in.
+                inZoneLegend.Text = "Zones";
+                inZones = new TickChoice
+                {
+                    AccessibleName = "Zones this channel is in",
+                    NoneText = "All Channels only",
+                    CountWord = "zones",
+                    Waiting = !this.keeper.Knows ? "Needs newer firmware" : (zones.Count < 2) ? "The radio has no zones" : "Reading the radio...",
+                };
+                inZones.TicksChanged += (s, e) => Changed();
+            }
 
             rxLegend = Words.Legend("Receive frequency (MHz)");
             rxBox = new InputBox { Cue = "446.150" };
@@ -257,6 +322,15 @@ namespace OpenGD77Companion
             power.SetChoices(PowerNames(), 0);
             power.RuleAfter = 0;
             powerNote = Words.Line("", Theme.Small, Theme.TextSoft);
+            knowsRxOnly = now != null && now.KnowsChannelRxOnly;
+            rxOnlyNote = Words.Line("To change Receive only, the radio needs newer firmware: " + Connection.FirmwareForRxOnly + ".", Theme.Small, Theme.TextSoft);
+            if (knowsPower)
+            {
+                // Shown with older firmware too, dim, with the note saying why.
+                rxOnlyTick = new TickLabel { Text = "Receive only", AccessibleName = "Receive only: the radio never transmits on this channel", Enabled = knowsRxOnly };
+                rxOnlyTick.FitWidth();
+                rxOnlyTick.CheckedChanged += (s, e) => Changed();
+            }
 
             // FM and FMN: the tones.
             txToneLegend = Words.Legend("Transmit tone");
@@ -381,6 +455,18 @@ namespace OpenGD77Companion
             saveKey.Width = Math.Max(saveKey.WidthFor(), S(140));
             saveKey.Click += (s, e) => Save();
             CancelButton = cancel;
+            if (this.keeper != null || this.zoneKeeper != null)
+            {
+                deleteKey = new FlatButton { Text = (this.zoneKeeper != null) ? "Delete zone" : "Delete channel", Kind = ButtonKind.Quiet, Icon = Glyph.Trash };
+                deleteKey.AccessibleName = (this.zoneKeeper != null) ? "Delete this zone from the radio" : "Delete this channel from the radio";
+                deleteKey.FitWidth();
+                deleteKey.Click += (s, e) => DeleteClicked();
+                Controls.Add(deleteKey);
+            }
+            if (inZones != null)
+            {
+                card.Controls.Add(inZones);
+            }
             if (scanKey != null)
             {
                 card.Controls.Add(scanKey);
@@ -389,12 +475,17 @@ namespace OpenGD77Companion
             {
                 card.Controls.Add(inputTick);
             }
+            if (rxOnlyTick != null)
+            {
+                card.Controls.Add(rxOnlyTick);
+                card.Controls.Add(rxOnlyNote);
+            }
             Controls.Add(card);
             Controls.Add(cancel);
             Controls.Add(saveKey);
 
             int tab = 0;
-            foreach (Control c in new Control[] { watchChoice, activeTick, kind, mode, zoneName, channelName, inZone, rxBox, offset, offsetBox, power, txTone, rxTone, scanKey, inTick, outTick, colourCode, slot, copyList, talkGroup, tgName, addTg, share, tgList, saveKey, cancel })
+            foreach (Control c in new Control[] { watchChoice, activeTick, kind, mode, zoneName, channelName, inZone, inZones, rxBox, offset, offsetBox, power, rxOnlyTick, txTone, rxTone, scanKey, inTick, outTick, colourCode, slot, copyList, talkGroup, tgName, addTg, share, tgList, saveKey, cancel, deleteKey })
             {
                 if (c != null)
                 {
@@ -517,6 +608,10 @@ namespace OpenGD77Companion
             colourCode.SetChoices(Codes(), Math.Max(0, Math.Min(15, c.ColourCode)));
             slot.SelectedIndex = (c.Slot == 2) ? 1 : 0;
             power.SetChoices(PowerNames(), Math.Max(0, Array.IndexOf(PowerValues, c.Power)));
+            if (rxOnlyTick != null)
+            {
+                rxOnlyTick.Checked = c.RxOnly;
+            }
             if (!writesLists)
             {
                 talkGroup.Text = (c.TalkGroup > 0) ? c.TalkGroup.ToString(CultureInfo.InvariantCulture) : "";
@@ -581,11 +676,135 @@ namespace OpenGD77Companion
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
-            channelName.Box.Focus();
-            if ((scanner != null || watch != null) && editing != null)
+            if (zoneKeeper != null)
+            {
+                zoneName.Box.Focus();
+            }
+            else
+            {
+                channelName.Box.Focus();
+            }
+            if (editing != null)
             {
                 openedAs = OpenedText();
             }
+            if (keeper != null && keeper.Knows && zones.Count > 1)
+            {
+                keeper.AskZones();
+            }
+        }
+
+        // The zones that hold the channel edited, as the radio listed them;
+        // null when it did not. The key then shows them ticked.
+        public void SetZonesOf(int channel, List<RadioZone> found)
+        {
+            if (inZones == null || editing == null || channel != editing.Number || zonesAtRadio != null || !keeper.Knows)
+            {
+                return;
+            }
+            if (found == null)
+            {
+                inZones.Waiting = "The radio did not say";
+                return;
+            }
+            var names = new string[zones.Count - 1];
+            var holds = new bool[names.Length];
+            for (int i = 0; i < names.Length; i++)
+            {
+                int number = zones[i].Number;
+                names[i] = zones[i].Name;
+                holds[i] = found.Exists(z => z.Number == number);
+            }
+            zonesAtRadio = holds;
+            inZones.SetChoices(names, holds);
+            inZones.Waiting = null;
+        }
+
+        // A zone ticked that does not hold the channel, or one unticked that does.
+        private bool ZoneTicksChanged
+        {
+            get
+            {
+                for (int i = 0; zonesAtRadio != null && i < zonesAtRadio.Length; i++)
+                {
+                    if (inZones.IsTicked(i) != zonesAtRadio[i])
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+
+        // The next zone still to change, handed to the radio: those to put
+        // the channel in first, then those to take it out of, so that a
+        // refusal leaves it where it was. False when the radio has them all
+        // as ticked.
+        private bool NextZoneStep()
+        {
+            for (int pass = 0; zonesAtRadio != null && pass < 2; pass++)
+            {
+                bool add = pass == 0;
+                for (int i = 0; i < zonesAtRadio.Length; i++)
+                {
+                    if (inZones.IsTicked(i) == add && zonesAtRadio[i] != add)
+                    {
+                        zoneStep = i;
+                        zoneStepAdds = add;
+                        saving = true;
+                        saveKey.Enabled = false;
+                        deleteKey.Enabled = false;
+                        Say((add ? "Putting it in " : "Taking it out of ") + zones[i].Name + "...", Tone.Grey);
+                        keeper.ZoneChannel(zones[i].Number, add);
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        // Delete channel, or Delete zone: asked first, then the radio's answer awaited.
+        private void DeleteClicked()
+        {
+            if (saving)
+            {
+                return;
+            }
+            bool sent;
+            if (zoneKeeper != null)
+            {
+                sent = zoneKeeper.Delete();
+            }
+            else if (!keeper.Knows)
+            {
+                Say("Deleting a channel needs newer firmware on the radio: " + Connection.FirmwareForZoneEdit + ".", Tone.Amber);
+                return;
+            }
+            else
+            {
+                List<string> names = null;
+                if (zonesAtRadio != null)
+                {
+                    names = new List<string>();
+                    for (int i = 0; i < zonesAtRadio.Length; i++)
+                    {
+                        if (zonesAtRadio[i])
+                        {
+                            names.Add(zones[i].Name);
+                        }
+                    }
+                }
+                sent = keeper.Delete(names);
+            }
+            if (!sent)
+            {
+                return;
+            }
+            deleting = true;
+            saving = true;
+            saveKey.Enabled = false;
+            deleteKey.Enabled = false;
+            Say("Deleting " + ((zoneKeeper != null) ? zoneKeeper.Zone.Name : editing.Name) + " from the radio...", Tone.Grey);
         }
 
         // The channel as the window shows it now, as EDITCH would say it: to
@@ -734,7 +953,7 @@ namespace OpenGD77Companion
                 }
                 tgRows.Empty = (found == null && editing != null && !editing.IsFm) ? "The radio did not list its talk groups." : "None yet. Type a talk group below and press Add.";
             }
-            if (watch != null && openedAs == null && !tgRows.Touched)
+            if (editing != null && openedAs == null && !tgRows.Touched)
             {
                 openedAs = OpenedText(); // a DMR channel can be read now
             }
@@ -932,6 +1151,68 @@ namespace OpenGD77Companion
                 Changed();
                 return;
             }
+            if (what == Connection.SetZoneAdd || what == Connection.SetZoneDrop)
+            {
+                // The channel is in that zone now, or out of it: the next, or done.
+                if (!saving || zoneStep < 0)
+                {
+                    return;
+                }
+                int index = zoneStep;
+                zoneStep = -1;
+                saving = false;
+                if (result == "ok")
+                {
+                    zonesAtRadio[index] = zoneStepAdds;
+                    ZonesChanged = true;
+                    if (!NextZoneStep())
+                    {
+                        DialogResult = DialogResult.OK;
+                        Close();
+                    }
+                    return;
+                }
+                ScanAsked = false;
+                Say(ZoneRefusal(result, zones[index].Name), Tone.Amber);
+                Changed();
+                return;
+            }
+            if (what == Connection.SetDeleteChannel || what == Connection.SetDeleteZone)
+            {
+                if (!deleting)
+                {
+                    return;
+                }
+                deleting = false;
+                saving = false;
+                if (result == "ok")
+                {
+                    Deleted = true;
+                    DialogResult = DialogResult.OK;
+                    Close();
+                    return;
+                }
+                Say(DeleteRefusal(result), Tone.Amber);
+                Changed();
+                return;
+            }
+            if (what == Connection.SetZoneName)
+            {
+                if (!saving || zoneKeeper == null || deleting)
+                {
+                    return;
+                }
+                saving = false;
+                if (result == "ok")
+                {
+                    DialogResult = DialogResult.OK;
+                    Close();
+                    return;
+                }
+                Say(Refusal(result, SavedName), Tone.Amber);
+                Changed();
+                return;
+            }
             if (what == Connection.SetTgName || what == Connection.SetTgList)
             {
                 // A name or the list is written: the next step, the channel last.
@@ -971,6 +1252,14 @@ namespace OpenGD77Companion
                         return;
                     }
                 }
+                if (keeper != null)
+                {
+                    openedAs = sentAs; // saved: Save again sends only what is still to go
+                    if (NextZoneStep())
+                    {
+                        return; // the zones ticked and unticked, one at a time
+                    }
+                }
                 DialogResult = DialogResult.OK;
                 Close();
                 return;
@@ -978,6 +1267,55 @@ namespace OpenGD77Companion
             ScanAsked = false;
             Say(Refusal(result, name), Tone.Amber);
             Changed();
+        }
+
+        // Why the radio did not put the channel in a zone, or take it out.
+        private string ZoneRefusal(string result, string zone)
+        {
+            switch (result)
+            {
+                case "zone full":
+                    return zone + " is full: the radio has no room in it for another channel. Untick it, or take a channel out of " + zone + " first.";
+                case "no such zone":
+                    return "The radio does not have the zone " + zone + " any more. Close this window: the zones are read again.";
+                case "no answer from the radio":
+                    return "The radio did not answer. Press Save again.";
+                default:
+                    return Refusal(result, zone);
+            }
+        }
+
+        // Why the radio did not delete the channel, or the zone.
+        private string DeleteRefusal(string result)
+        {
+            bool zone = zoneKeeper != null;
+            switch (result)
+            {
+                case "transmitting":
+                    return "The radio is transmitting. Press Delete again when it has finished.";
+                case "menu open":
+                    return "A menu is open on the radio. Close it on the radio, then press Delete again.";
+                case "typing":
+                    return "Figures are half typed on the radio. Press Back on the radio, then press Delete again.";
+                case "sending":
+                    return "The radio is sending a packet. Press Delete again in a moment.";
+                case "last channel":
+                    return "This is the radio's only channel, and the radio keeps one. Add another with New first.";
+                case "no such channel":
+                    return "The radio does not have this channel any more. Close this window: the list is read again.";
+                case "no such zone":
+                    return "The radio does not have this zone any more. Close this window: the zones are read again.";
+                case "write failed":
+                    return "The radio could not write its memory. Press Delete again.";
+                case "no answer from the radio":
+                    return "The radio did not answer. It may have deleted it all the same: close this window and look at the list before trying again.";
+                case "link lost":
+                    return "The radio is not connected.";
+                case "bad request":
+                    return "Deleting a " + (zone ? "zone" : "channel") + " needs newer firmware on the radio: " + Connection.FirmwareForZoneEdit + ".";
+                default:
+                    return "The radio did not delete it: " + result + ".";
+            }
         }
 
         private string WatchRefusal(string result, string name)
@@ -1056,7 +1394,7 @@ namespace OpenGD77Companion
             }
             ScanAsked = true;
             ScanInputHz = (inputTick != null && inputTick.Checked && Mode != "DMR") ? inputHz : 0;
-            if (c.RequestText() != openedAs || WatchChanged)
+            if (c.RequestText() != openedAs || WatchChanged || ZoneTicksChanged)
             {
                 Save(); // the scan is asked for once the radio has saved it and the window closed
                 if (!saving)
@@ -1079,6 +1417,8 @@ namespace OpenGD77Companion
                     return "A menu is open on the radio. Close it on the radio, then press Save again.";
                 case "typing":
                     return "Figures are half typed on the radio. Press Back on the radio, then press Save again.";
+                case "sending":
+                    return "The radio is sending a packet. Press Save again in a moment.";
                 case "name exists":
                     return "The radio has a zone called " + name + " already. Give this one another name.";
                 case "no room":
@@ -1086,7 +1426,8 @@ namespace OpenGD77Companion
                 case "zone full":
                     return "That zone is full. Put the channel in another zone.";
                 case "no such zone":
-                    return "The radio does not have that zone any more. Close this window and press New again.";
+                    return (zoneKeeper != null) ? "The radio does not have this zone any more. Close this window: the zones are read again."
+                                                : "The radio does not have that zone any more. Close this window and press New again.";
                 case "no such channel":
                     return "The radio does not have this channel any more. Close this window: the list is read again.";
                 case "no such TG list":
@@ -1135,14 +1476,19 @@ namespace OpenGD77Companion
             }
             offsetBox.Enabled = offset.SelectedIndex != OffsetSimplex;
             string pw = PowerValues[Math.Max(0, power.SelectedIndex)];
-            powerNote.Text = (pw == "radio") ? "The power set on the radio, with its power keys."
+            bool rxOnly = rxOnlyTick != null && rxOnlyTick.Checked;
+            power.Enabled = !rxOnly;
+            powerNote.Text = rxOnly ? "The radio will not transmit on this channel."
+                           : (pw == "radio") ? "The power set on the radio, with its power keys."
                            : (pw == "+W-") ? "The User Power set in the radio's Options."
                            : "Always this power on this channel.";
 
             long rx, tx;
             string problem;
             Frequencies(out rx, out tx, out problem);
-            freqNote.Text = (problem == null) ? "Receives on " + RadioSettings.FrequencyText(rx) + " MHz, transmits on " + RadioSettings.FrequencyText(tx) + " MHz." : "";
+            freqNote.Text = (problem != null) ? ""
+                          : rxOnly ? "Receives on " + RadioSettings.FrequencyText(rx) + " MHz."
+                          : "Receives on " + RadioSettings.FrequencyText(rx) + " MHz, transmits on " + RadioSettings.FrequencyText(tx) + " MHz.";
             if (outTick != null)
             {
                 watchRxHz = (problem == null) ? rx : 0;
@@ -1168,6 +1514,10 @@ namespace OpenGD77Companion
                 }
             }
             saveKey.Enabled = !saving;
+            if (deleteKey != null)
+            {
+                deleteKey.Enabled = !saving;
+            }
             if (!saving && noticeShown && notice.Tone == Tone.Grey)
             {
                 Say(null, Tone.None);
@@ -1205,6 +1555,26 @@ namespace OpenGD77Companion
                 return;
             }
             string problem;
+            if (zoneKeeper != null)
+            {
+                // A zone edited: its name, when it was changed.
+                string name = NewChannel.CleanName(zoneName.Text);
+                if (name == zoneKeeper.Zone.Name)
+                {
+                    DialogResult = DialogResult.Cancel;
+                    Close();
+                    return;
+                }
+                problem = (name.Length == 0) ? "Give the zone a name." : ZoneNameTaken(name) ? "The radio has a zone called " + name + " already. Give this one another name." : null;
+                if (problem == null)
+                {
+                    zoneKeeper.Rename(name);
+                    Handed("zone", name, null);
+                    return;
+                }
+                Say(problem, Tone.Amber);
+                return;
+            }
             if (IsZone)
             {
                 string name = NewChannel.CleanName(zoneName.Text);
@@ -1238,6 +1608,19 @@ namespace OpenGD77Companion
                         SendWatch();
                     }
                     else
+                    {
+                        DialogResult = DialogResult.Cancel;
+                        Close();
+                    }
+                    return;
+                }
+                if (problem == null && keeper != null && openedAs != null && c.RequestText() == openedAs)
+                {
+                    // Nothing of the channel changed: its zones alone, or nothing at all.
+                    SavedKind = "channel";
+                    SavedName = c.Name;
+                    SavedZone = null;
+                    if (!NextZoneStep())
                     {
                         DialogResult = DialogResult.Cancel;
                         Close();
@@ -1318,6 +1701,10 @@ namespace OpenGD77Companion
             SavedName = name;
             SavedZone = zone;
             saveKey.Enabled = false;
+            if (deleteKey != null)
+            {
+                deleteKey.Enabled = false;
+            }
             Say("Saving " + name + " to the radio...", Tone.Grey);
         }
 
@@ -1343,6 +1730,7 @@ namespace OpenGD77Companion
                 Zone = zones[Math.Max(0, inZone.SelectedIndex)].Number,
                 Mode = Mode,
                 Power = knowsPower ? PowerValues[Math.Max(0, power.SelectedIndex)] : "",
+                RxOnly = (rxOnlyTick != null && knowsRxOnly) ? rxOnlyTick.Checked : (bool?)null,
             };
             long rx, tx;
             Frequencies(out rx, out tx, out problem);
@@ -1510,10 +1898,14 @@ namespace OpenGD77Companion
             {
                 c.Visible = !zone;
             }
-            foreach (Control c in new Control[] { powerLegend, power, powerNote })
+            foreach (Control c in new Control[] { powerLegend, power, powerNote, rxOnlyTick })
             {
-                c.Visible = !zone && knowsPower;
+                if (c != null)
+                {
+                    c.Visible = !zone && knowsPower;
+                }
             }
+            rxOnlyNote.Visible = !zone && rxOnlyTick != null && !knowsRxOnly;
             foreach (Control c in new Control[] { txToneLegend, txTone, rxToneLegend, rxTone, toneNote })
             {
                 c.Visible = fm;
@@ -1560,9 +1952,15 @@ namespace OpenGD77Companion
                 watchRule.SetBounds(pad, y, width, Theme.EdgeWidth);
                 y += watchRule.Height + S(14);
             }
-            kindLegend.Visible = kind.Visible = !edit;
-            inZoneLegend.Visible = inZone.Visible = !zone && !edit;
-            if (!edit)
+            bool inMany = edit && inZones != null; // Edit: the Zones key beside the name
+            kindLegend.Visible = kind.Visible = !edit && zoneKeeper == null;
+            inZone.Visible = !zone && !edit;
+            inZoneLegend.Visible = !zone && (!edit || inMany);
+            if (inZones != null)
+            {
+                inZones.Visible = inMany;
+            }
+            if (!edit && zoneKeeper == null)
             {
                 kindLegend.SetBounds(pad, y, width, kindLegend.Height);
                 y += kindLegend.Height + S(4);
@@ -1588,13 +1986,17 @@ namespace OpenGD77Companion
                 modeNote.SetBounds(mode.Right + S(14), y, Math.Max(S(40), pad + width - mode.Right - S(14)), mode.Height);
                 y += mode.Height + S(18);
 
-                int nameWidth = edit ? width : half;
+                int nameWidth = (edit && !inMany) ? width : half;
                 nameLegend.SetBounds(pad, y, nameWidth - countWidth, nameLegend.Height);
                 nameCount.SetBounds(pad + nameWidth - countWidth, y, countWidth, nameCount.Height);
                 inZoneLegend.SetBounds(right, y, half, inZoneLegend.Height);
                 y += nameLegend.Height + S(4);
                 channelName.SetBounds(pad, y, nameWidth, channelName.Height);
                 inZone.SetBounds(right, y, half, inZone.Height);
+                if (inMany)
+                {
+                    inZones.SetBounds(right, y, half, inZone.Height);
+                }
                 y += channelName.Height + S(16);
 
                 rxLegend.SetBounds(pad, y, half, rxLegend.Height);
@@ -1613,8 +2015,25 @@ namespace OpenGD77Companion
                     powerLegend.SetBounds(pad, y, half, powerLegend.Height);
                     y += powerLegend.Height + S(4);
                     power.SetBounds(pad, y, half, power.Height);
-                    powerNote.SetBounds(right, y, half, power.Height);
-                    y += power.Height + S(16);
+                    if (rxOnlyTick != null)
+                    {
+                        // Receive only beside the power, the note under both.
+                        rxOnlyTick.Location = new Point(right, y + (power.Height - rxOnlyTick.Height) / 2);
+                        y += power.Height + S(6);
+                        powerNote.SetBounds(pad, y, width, powerNote.Height);
+                        y += powerNote.Height;
+                        if (!knowsRxOnly)
+                        {
+                            rxOnlyNote.SetBounds(pad, y + S(2), width, rxOnlyNote.Height);
+                            y += rxOnlyNote.Height + S(2);
+                        }
+                        y += S(16);
+                    }
+                    else
+                    {
+                        powerNote.SetBounds(right, y, half, power.Height);
+                        y += power.Height + S(16);
+                    }
                 }
 
                 if (fm)
@@ -1708,6 +2127,10 @@ namespace OpenGD77Companion
             int keysTop = card.Bottom + S(14);
             saveKey.Location = new Point(ClientSize.Width - outer - saveKey.Width, keysTop);
             cancel.Location = new Point(saveKey.Left - S(10) - cancel.Width, keysTop);
+            if (deleteKey != null)
+            {
+                deleteKey.SetBounds(outer, keysTop, deleteKey.Width, saveKey.Height);
+            }
             int height = keysTop + saveKey.Height + outer;
             if (ClientSize.Height != height)
             {

@@ -8,12 +8,22 @@
 // puts the radio on it, as its knob would (ZONES, CHANNELS, SELECT). The
 // lists are read from the radio when it connects, and kept.
 //
+// Over the zones, three keys, APRS, DMR and FM: a second way to the channels.
+// A lit key shows every channel of that kind the radio has, whatever zone it
+// is in (they are All Channels' own, the zone picked while a key is lit). The
+// lit key clicked again goes back to the zone that was picked; so does a
+// click on a zone, to that zone.
+//
 // The same page answers for the keys and flags on the radio's panel in the
 // band: channel up and down go through the channels of the zone picked here,
 // and a click on the mode or the power there goes to the next one round.
 //
 // New, between the mode and the squelch, adds a channel or a zone to the
 // radio's memory (NewForm; NEWCH, NEWZONE).
+// A channel is deleted with Delete channel in its Edit window, a right-click
+// on its row, or the Delete key (DELCH); its Edit window also sets the zones
+// it is in. A zone is renamed or deleted with a double click or a right-click
+// on it, or the Delete key (ZONENAME, DELZONE). Each delete asks first.
 //
 // The radio says no while a menu is open on it, while it transmits, while it
 // sends a packet and while it scans: the reason is shown in words, with what
@@ -53,6 +63,7 @@ namespace OpenGD77Companion
         private NewForm newForm;                      // open while a zone or a channel is being added
         private string zoneToPick;                    // the zone to show once the zones are read again: where something was just added
         private string newSaid;                       // what was added, said again once the lists have been read again (the reading says its own words meanwhile)
+        private bool newSaidAmber;                    // those words are why the radio refused (a delete), not what it did
         private ToolTip tuneTips;
         private InputBox channelSearch;
         private TextLabel channelCount;
@@ -60,6 +71,12 @@ namespace OpenGD77Companion
         private Panel channelNoteGap;
         private LegendStrip zonesLabel;
         private DataList zoneList;
+        private Panel kindStrip;                      // over the zones: the three kind keys
+        private readonly FlatButton[] kindKeys = new FlatButton[3];
+        private static readonly string[] KindNames = { "APRS", "DMR", "FM" };
+        private int channelKind = -1;                 // the kind key lit, an index of KindNames; -1 for none: the zone picked is shown whole
+        private int shownKind = -1;                   // the kind the rows were found with
+        private int zoneBeforeKind = int.MinValue;    // the zone gone back to when the lit key is let out: the one picked before, or where the radio has gone since
         private DataList channelList;
         private Notice channelResult;
 
@@ -104,7 +121,15 @@ namespace OpenGD77Companion
         private int toneScanChannel;                  // the channel it was scanning on (RadioChannel.Number), 0 on the VFO
         private bool toneScanDcs;                     // the radio's scan tries the DCS codes after the PL tones (link 12)
         private bool toneScanInput;                   // the scan listens on the repeater's input: it finds the transmit tone only
+        private bool toneScanOutput;                  // the scan is of the output alone: it finds the receive tone only (the tone menu's, firmware of link 21)
+        private bool toneWantIn, toneWantOut;         // the tone menu's Scan ticks: scans that run or wait their turn, on toneWantChannel
+        private int toneWantChannel;                  // RadioChannel.Number, 0 for the VFO
+        private int toneFoundSeen = -1;               // RadioStatus.ToneFound at the last look; -1 before the first
+        private long toneStopAskedAt;                 // the tone menu's Set ended a scan to start another: that end is no find, and takes no tick with it
         private bool channelsStale;                   // a tone was saved in a channel while the Edit window was open: read the lists again when it closes
+        private string deleteAsked;                   // the name of the channel or zone a delete was asked for from the lists, until the radio answers
+        private RadioChannel menuChannel;             // the channel a right-click opened the menu on: the mark may follow the radio elsewhere while the menu is open
+        private RadioZone menuZone;                   // and the zone
         private string shiftSavedWords;               // the panel's Set on a channel, written with EDITCH: what to say when the radio has it
         // Changes of channel the radio has not answered yet, by the place asked
         // for: for each time it was asked, in that order, whether it was with
@@ -280,11 +305,61 @@ namespace OpenGD77Companion
             {
                 if (!fillingZones)
                 {
+                    LetKindOut(); // a zone clicked: that zone, whole
                     ShowChannelsOfSelectedZone();
                 }
             };
+            zoneList.AccessibleDescription = "Click a zone to see its channels, double-click it to rename or delete it";
+            zoneList.RowDoubleClicked += OpenZoneRow;
+            zoneList.RowDelete += row => AskDeleteZone(ZoneAt(row));
+            ContextMenuStrip zoneMenu = Menus.Make();
+            Menus.Add(zoneMenu, "Rename this zone...", () => OpenZoneEdit(menuZone));
+            Menus.Add(zoneMenu, "Delete this zone...", () => AskDeleteZone(menuZone));
+            zoneMenu.Opening += (s, e) =>
+            {
+                // Not for All Channels: it is the radio's own list of every channel.
+                menuZone = ZoneAt(zoneList.SelectedIndex);
+                e.Cancel = menuZone == null || menuZone.Number == AllChannelsZone();
+            };
+            zoneList.ContextMenuStrip = zoneMenu;
+            zoneList.RowClicked += row =>
+            {
+                // All Channels clicked while a kind key is lit: it is the zone
+                // picked already, and is now shown whole.
+                if (channelKind >= 0)
+                {
+                    LetKindOut();
+                    ShowChannelsOfSelectedZone();
+                }
+            };
+
+            // Over the zones, the kind keys: every channel of one kind,
+            // whatever zone it is in (PickKind).
+            kindStrip = new Panel { Dock = DockStyle.Top, Height = StripHigh, BackColor = Theme.Legend, TabIndex = 0 };
+            for (int i = 0; i < kindKeys.Length; i++)
+            {
+                int kind = i;
+                kindKeys[i] = new FlatButton { Text = KindNames[i], Height = StripKey, Compact = true, TabIndex = i, AccessibleName = "Show every " + KindNames[i] + " channel in the radio" };
+                kindKeys[i].Click += (s, e) => PickKind(kind);
+                tuneTips.SetToolTip(kindKeys[i], "Every " + KindNames[i] + " channel in the radio, whatever zone it is in.\nClick it again to go back to the zone.");
+                kindStrip.Controls.Add(kindKeys[i]);
+            }
+            kindStrip.Resize += (s, e) =>
+            {
+                // Three of one width, across the strip.
+                int pad = StripPad, gap = S(6);
+                int w = (kindStrip.Width - pad * 2 - gap * 2) / 3;
+                for (int i = 0; i < kindKeys.Length; i++)
+                {
+                    kindKeys[i].SetBounds(pad + i * (w + gap), (StripHigh - Theme.EdgeWidth - StripKey) / 2, w, StripKey);
+                }
+                kindStrip.Invalidate();
+            };
+            kindStrip.Paint += (s, e) => Theme.Hairline(e.Graphics, Theme.LineStrong, 0, kindStrip.Height - Theme.EdgeWidth, kindStrip.Width);
+            zoneList.TabIndex = 1;
             left.Controls.Add(zoneList);
             left.Controls.Add(zonesLabel);
+            left.Controls.Add(kindStrip);
 
             // Right: the channels of the zone picked. One click on a channel
             // puts the radio on it; with the keyboard, the arrows and Enter.
@@ -328,6 +403,16 @@ namespace OpenGD77Companion
             channelList.RowClicked += SwitchToRow;
             channelList.RowActivated += SwitchToRow;
             channelList.RowDoubleClicked += OpenEdit;   // the first click has put the radio on it
+            channelList.RowDelete += row => AskDeleteChannel(ChannelAt(row));
+            ContextMenuStrip channelMenu = Menus.Make();
+            Menus.Add(channelMenu, "Edit this channel...", () => OpenEditOf(menuChannel, SelectedZone()));
+            Menus.Add(channelMenu, "Delete this channel...", () => AskDeleteChannel(menuChannel));
+            channelMenu.Opening += (s, e) =>
+            {
+                menuChannel = ChannelAt(channelList.SelectedIndex);
+                e.Cancel = menuChannel == null;
+            };
+            channelList.ContextMenuStrip = channelMenu;
             right.Controls.Add(channelList);
 
             // Under the lists: what came of the last thing asked on this page.
@@ -428,8 +513,90 @@ namespace OpenGD77Companion
         {
             RadioStatus radio = ConnectedRadio();
             RadioZone z = SelectedZone();
-            return radio != null && z != null && row >= 0 && row < shownChannels.Count && !ScanMoving() &&
-                   z.Number == radio.Zone && shownChannels[row].Number == radio.Channel;
+            return row >= 0 && row < shownChannels.Count && !ScanMoving() &&
+                   RadioAmongRows(radio, z) && shownChannels[row].Number == radio.Channel;
+        }
+
+        // The radio is on one of the rows only when it is in the zone they
+        // are of. Under a kind key the rows are channels of every zone, and a
+        // channel has one number in all of them: the radio is on one of the
+        // rows in whatever zone it is.
+        private bool RadioAmongRows(RadioStatus radio, RadioZone z)
+        {
+            return radio != null && z != null && (z.Number == radio.Zone || (channelKind >= 0 && !radio.IsVfo));
+        }
+
+        private static bool IsOfKind(RadioChannel c, int kind)
+        {
+            return (kind == 0) ? c.HasAprs : (kind == 1) ? !c.IsFm : (kind == 2) ? c.IsFm : true;
+        }
+
+        // A kind key clicked. Not lit: it is lit in place of any other, and
+        // All Channels is the zone picked, its rows the channels of that
+        // kind; a click on one takes the radio there. Lit: let out, and the
+        // zone picked before is shown again, or the one the radio has been
+        // taken to since.
+        private void PickKind(int kind)
+        {
+            RadioStatus radio = ConnectedRadio();
+            bool on = kind != channelKind;
+            if (on && channelKind < 0)
+            {
+                RadioZone was = SelectedZone();
+                zoneBeforeKind = (was != null) ? was.Number : int.MinValue;
+            }
+            channelKind = on ? kind : -1;
+            ShowKindKeys();
+            if (zones == null || zones.Count == 0)
+            {
+                EnsureChannels(); // All Channels is picked when the zones are read (OnZonesListed)
+                return;
+            }
+            int go = zones.Count - 1;
+            if (!on)
+            {
+                go = zones.FindIndex(z => z.Number == zoneBeforeKind);
+                if (go < 0 && radio != null)
+                {
+                    go = zones.FindIndex(z => z.Number == radio.Zone);
+                }
+                if (go < 0)
+                {
+                    go = zoneList.SelectedIndex;
+                }
+            }
+            fillingZones = true;
+            try
+            {
+                zoneList.SelectedIndex = go;
+                zoneList.EnsureVisible(go);
+            }
+            finally
+            {
+                fillingZones = false;
+            }
+            ShowChannelsOfSelectedZone();
+        }
+
+        private void LetKindOut()
+        {
+            if (channelKind >= 0)
+            {
+                channelKind = -1;
+                ShowKindKeys();
+            }
+        }
+
+        private void ShowKindKeys()
+        {
+            for (int i = 0; i < kindKeys.Length; i++)
+            {
+                if (kindKeys[i] != null && kindKeys[i].Lit != (i == channelKind))
+                {
+                    kindKeys[i].Lit = i == channelKind;
+                    kindKeys[i].Invalidate();
+                }
+            }
         }
 
         private bool ScanMoving()
@@ -536,6 +703,7 @@ namespace OpenGD77Companion
         private void OnConnectedChanged(bool connected)
         {
             // Another radio, or the same one with its codeplug changed meanwhile.
+            LetKindOut();
             ForgetChannels();
             selectsOut.Clear();
             whereAsked.Clear();
@@ -547,6 +715,9 @@ namespace OpenGD77Companion
             radioZoneSeen = int.MinValue;
             tuneTyping = false;
             tuneAwaitHz = -1;
+            deleteAsked = null;
+            DmrGoForget();   // a radio put where a DMR station was heard, or back: the link that was asked is gone
+            dmrBackTo = null;
             if (connected)
             {
                 // Whatever page is open: the channel keys on the radio's
@@ -624,6 +795,10 @@ namespace OpenGD77Companion
                 pick = (added >= 0) ? added : pick;
                 zoneToPick = null;
             }
+            if (channelKind >= 0 && list.Count > 0)
+            {
+                pick = list.Count - 1; // a kind key is lit: its channels are All Channels' own
+            }
             fillingZones = true;
             try
             {
@@ -667,7 +842,8 @@ namespace OpenGD77Companion
         }
 
         // How many zones, over the list of them; how many channels the zone
-        // picked has and how many of them the search finds, beside the search.
+        // picked has and how many of them the search and the kind key lit
+        // leave, beside the search.
         private void UpdateChannelCounts()
         {
             if (zonesLabel == null)
@@ -678,7 +854,7 @@ namespace OpenGD77Companion
             string text = "";
             if (shownSource != null)
             {
-                text = (shownSearch.Length == 0) ? Count(shownSource.Count, "channel", "channels")
+                text = (shownSearch.Length == 0 && shownKind < 0) ? Count(shownSource.Count, "channel", "channels")
                      : shownChannels.Count.ToString("N0", CultureInfo.CurrentCulture) + " of " + Count(shownSource.Count, "channel", "channels");
             }
             if (channelCount.Text != text)
@@ -744,8 +920,9 @@ namespace OpenGD77Companion
             ShowChannelsOfSelectedZone();
             if (newSaid != null && askingChannelsOf == int.MinValue)
             {
-                SayOutcome(newSaid, Tone.Green);
+                SayOutcome(newSaid, newSaidAmber ? Tone.Amber : Tone.Green);
                 newSaid = null;
+                newSaidAmber = false;
             }
         }
 
@@ -783,17 +960,20 @@ namespace OpenGD77Companion
             bool sameList = ReferenceEquals(list, shownSource);
             int selected = (was != null && sameList) ? was.Number : -1;
             string search = (channelSearch != null) ? channelSearch.Text.Trim() : "";
-            bool sameRows = sameList && search == shownSearch;
+            int kind = channelKind;
+            bool sameRows = sameList && search == shownSearch && kind == shownKind;
 
             shownSource = list;
             shownSearch = search;
+            shownKind = kind;
             if (sameRows)
             {
                 // The same rows: the list is only drawn again.
             }
             else
             {
-                shownChannels = (search.Length == 0) ? list : list.FindAll(c => ChannelMatches(c, search));
+                shownChannels = (search.Length == 0 && kind < 0) ? list
+                              : list.FindAll(c => IsOfKind(c, kind) && (search.Length == 0 || ChannelMatches(c, search)));
                 channelList.ForgetPress(); // a button held down on a row that was there is not a click on the one there now
             }
             List<RadioChannel> rows = shownChannels;
@@ -801,7 +981,7 @@ namespace OpenGD77Companion
             channelList.RowCount = rows.Count;
             channelList.SelectedIndex = (selected >= 0) ? rows.FindIndex(c => c.Number == selected) : -1;
             channelList.Reload();
-            if (selected == -1 && radio != null && z != null && z.Number == radio.Zone && !ScanMoving() && !PointerOnChannelList())
+            if (selected == -1 && RadioAmongRows(radio, z) && !ScanMoving() && !PointerOnChannelList())
             {
                 // Nothing picked: bring the channel the radio is on into view.
                 channelList.EnsureVisible(rows.FindIndex(c => c.Number == radio.Channel));
@@ -819,6 +999,11 @@ namespace OpenGD77Companion
         // zone picked and its channels have been read.
         private string NoMatchText(RadioZone z, string search)
         {
+            if (channelKind >= 0)
+            {
+                return (search.Length == 0) ? "The radio has no " + KindNames[channelKind] + " channels."
+                                            : "No " + KindNames[channelKind] + " channel in the radio matches \"" + search + "\".";
+            }
             string text = "No channel in " + ((z != null) ? z.Name : "this zone") + " matches \"" + search + "\".";
             List<RadioChannel> all;
             int allZone = AllChannelsZone();
@@ -999,6 +1184,17 @@ namespace OpenGD77Companion
                 SayScan("The radio's channels are still being read. Press the key again in a moment.");
                 return;
             }
+            if (channelKind >= 0)
+            {
+                // Under a kind key the two keys go through the channels of that kind.
+                int kind = channelKind;
+                list = list.FindAll(c => IsOfKind(c, kind));
+                if (list.Count == 0)
+                {
+                    SayScan("The radio has no " + KindNames[kind] + " channels. Pick a zone on the Channel page.");
+                    return;
+                }
+            }
             if (list.Count == 0)
             {
                 SayScan("The zone " + z.Name + " has no channels. Pick another zone on the Channel page.");
@@ -1013,6 +1209,11 @@ namespace OpenGD77Companion
             if (from.StartsWith(prefix, StringComparison.Ordinal))
             {
                 int.TryParse(from.Substring(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out number);
+            }
+            else if (channelKind >= 0 && from.IndexOf('/') >= 0)
+            {
+                // In another zone: the channel has the same number there.
+                int.TryParse(from.Substring(from.IndexOf('/') + 1), NumberStyles.None, CultureInfo.InvariantCulture, out number);
             }
             RadioChannel next = RadioChannel.Neighbour(list, number, up);
             bool scanning = now.Meter != null && now.Meter.Scanning;
@@ -1036,6 +1237,10 @@ namespace OpenGD77Companion
             if (MapBackFinished(0, zone, channel, result) || MapChannelFinished(zone, channel, result))
             {
                 return;   // Back or Tune radio on the Maps page: said there
+            }
+            if (DmrSelectFinished(zone, channel, result))
+            {
+                return;   // the radio put where a DMR station was heard, or its Back: said under the band
             }
             string key = WhereKey(zone, channel);
             bool fromBand = false;
@@ -1523,30 +1728,192 @@ namespace OpenGD77Companion
                 SayVfoOnly(now);
                 return;
             }
-            if (now.Radio.ToneScanning)
-            {
-                SayScan("The radio is scanning for the tone. Press SCAN to stop it first.");
-                return;
-            }
+            // While a tone scan runs the radio reports the tone it is trying:
+            // the boxes show the tones as they were before it, and the scan's
+            // tick is on, with that of one still waiting its turn.
+            RadioStatus radio = now.Radio;
+            bool scanning = radio.ToneScanning;
+            bool here = toneWantChannel == (radio.IsVfo ? 0 : radio.Channel);
+            bool scanIn = scanning ? (radio.ToneSide == "in" || (radio.ToneSide.Length == 0 && toneScanInput) || (here && toneWantIn)) : false;
+            bool scanOut = scanning ? (radio.ToneSide == "out" || (radio.ToneSide.Length == 0 && !toneScanInput) || (here && toneWantOut)) : false;
+            string[] before = tonesBefore.Split(' ');
+            Point at = new Point(line.Left, line.Bottom + S(4));
             if (channel != null)
             {
                 // As the radio has the channel now: its screen's copy, which is the stored one.
-                string tx = (now.Radio.TxTone.Length > 0) ? now.Radio.TxTone : "0";
-                string rx = (now.Radio.RxTone.Length > 0) ? now.Radio.RxTone : "0";
-                ShiftTonePanel.Open(header, new Point(line.Left, line.Bottom + S(4)), channel.RxHz, now.Radio.ShiftHz,
-                                    tx, rx != "0", channel.IsFm, now.Radio.IsFm, toneFirst,
-                                    (shift, tone, squelch) => AskChannelShiftAndTone(channel, shift, tone, squelch), () => AskToneScan(false));
+                string tx = scanning ? before[0] : (radio.TxTone.Length > 0) ? radio.TxTone : "0";
+                string rx = scanning ? before[1] : (radio.RxTone.Length > 0) ? radio.RxTone : "0";
+                ShiftTonePanel.Open(header, at, channel.RxHz, radio.ShiftHz, tx, rx, channel.IsFm, radio.IsFm, scanIn, scanOut, radio.Talkaround, toneFirst,
+                                    (shift, txTone, rxTone, wantIn, wantOut, talk) => ApplyTones(channel, shift, txTone, rxTone, wantIn, wantOut, talk));
                 return;
             }
-            string[] tones = TonesNow(now.Radio);
-            bool fm = ModeToTune(now.Radio) != "DMR";
-            ShiftTonePanel.Open(header, new Point(line.Left, line.Bottom + S(4)), now.Radio.FrequencyHz, shiftAsked.From(now.Radio.ShiftHz),
-                                tones[0], tones[1] != "0", fm, true, toneFirst, AskShiftAndTone, () => AskToneScan(false));
+            string[] tones = scanning ? before : TonesNow(radio);
+            bool fm = ModeToTune(radio) != "DMR";
+            ShiftTonePanel.Open(header, at, radio.FrequencyHz, shiftAsked.From(radio.ShiftHz), tones[0], tones[1], fm, true, scanIn, scanOut, radio.Talkaround, toneFirst,
+                                (shift, txTone, rxTone, wantIn, wantOut, talk) => ApplyTones(null, shift, txTone, rxTone, wantIn, wantOut, talk));
+        }
+
+        // The tone menu's Set, on a stored channel (c) or the VFO (null): the
+        // offset and the two tones as typed, when they are not what the radio
+        // has, and the scans ticked. A tone scan that runs is stopped first
+        // when anything is to be written, or when it is not the one to run
+        // now: of two ticked, the output's runs first, the input's when that
+        // has found its tone (FollowToneScan). Unticked and Set, a scan is
+        // dropped. Talk around is switched on the radio when its tick is not
+        // as the radio has it, after the offset: on the VFO, tuning it again
+        // ends talk around, so there it is asked for again. The requests go to
+        // the radio one after the other.
+        private void ApplyTones(RadioChannel c, long shift, string tx, string rx, bool wantIn, bool wantOut, bool talk)
+        {
+            LinkSnapshot now = Fresh();
+            if (!CanSet(now, true, "the tones"))
+            {
+                return;
+            }
+            RadioStatus radio = now.Radio;
+            if (c != null && (radio.IsVfo || radio.Channel != c.Number))
+            {
+                SayScan("The radio has moved off " + c.Name + ". Click the offset or the tone again.");
+                return;
+            }
+            if (c == null && !VfoSettable(now))
+            {
+                SayVfoOnly(now);
+                return;
+            }
+            bool fm = (c != null) ? c.IsFm : ModeToTune(radio) != "DMR";
+            bool scanning = radio.ToneScanning;
+            string[] had = scanning ? tonesBefore.Split(' ') : (c != null) ? new[] { radio.TxTone, radio.RxTone } : TonesNow(radio);
+            long hadShift = (c != null) ? radio.ShiftHz : shiftAsked.From(radio.ShiftHz);
+            bool changed = shift != hadShift || (fm && (tx != had[0] || rx != had[1]));
+            bool runsIn = scanning && (radio.ToneSide == "in" || (radio.ToneSide.Length == 0 && toneScanInput));
+            bool runsOut = scanning && !runsIn;
+            bool first = wantOut ? runsOut : wantIn ? runsIn : false; // the scan to run now is the one running
+
+            toneWantIn = fm && wantIn;
+            toneWantOut = fm && wantOut;
+            toneWantChannel = (c != null) ? c.Number : 0;
+            if (scanning && (changed || !first))
+            {
+                AddDetail("Asking the radio to end its scan for a tone.");
+                worker.Scan(Connection.ScanStop);
+                scanning = false;
+                toneStopAskedAt = Clock.Now; // ended from here: the ticks stay (FollowToneScan)
+            }
+            if (changed)
+            {
+                tonesBefore = tx + " " + rx;
+                if (c != null)
+                {
+                    SaveChannelShiftAndTones(c, shift, tx, rx);
+                }
+                else
+                {
+                    AskShiftAndTones(shift, tx, rx);
+                }
+            }
+            if (talk != radio.Talkaround || (talk && changed))
+            {
+                AskTalkaround(talk);
+            }
+            if (!scanning && (toneWantIn || toneWantOut))
+            {
+                StartSideScan(!toneWantOut);
+            }
+            else if (!scanning)
+            {
+                toneScanChannel = 0; // none runs, none is to start
+                toneScanInput = false;
+                toneScanOutput = false;
+            }
+        }
+
+        // The panel's Talk around tick: the radio's own talkaround, on or off.
+        // It transmits on the frequency it listens on, a repeater's output,
+        // until it is switched off or the radio is on another channel. The
+        // display says it (TALK AROUND, where the offset is); only a refusal
+        // is put in words.
+        private void AskTalkaround(bool on)
+        {
+            LinkSnapshot now = Fresh();
+            if (now == null || now.Radio == null)
+            {
+                return;
+            }
+            if (!now.Radio.KnowsTalkaround)
+            {
+                if (on)
+                {
+                    SayScan("Talk around from this program needs newer firmware on the radio: " + Connection.FirmwareForTalkaround + ".");
+                }
+                return;
+            }
+            AddDetail("Asking the radio to switch talk around " + (on ? "on" : "off") + ".");
+            worker.Talkaround(on);
+        }
+
+        private void OnTalkaroundFinished(string value, string result)
+        {
+            switch (result)
+            {
+                case "ok":
+                    break;
+                case "simplex":
+                    SayScan("The radio listens and transmits on one frequency here. Talk around is for a channel with an offset, a repeater.");
+                    break;
+                case "out of band":
+                    SayScan("The radio may not transmit on the frequency it listens on here, so it cannot talk around.");
+                    break;
+                case "menu open":
+                    SayScan("The radio has a menu open. Press Back on the radio until it shows the channel, then try again.");
+                    break;
+                case "transmitting":
+                    SayScan("The radio is transmitting. Try again when it has finished.");
+                    break;
+                case "link lost":
+                    SayScan("The radio is not connected.");
+                    break;
+                default:
+                    SayScan("The radio did not switch talk around: " + result + ".");
+                    break;
+            }
+        }
+
+        // One of the tone menu's scans: of the output, for the tone the
+        // repeater sends, or of the input, for the tone stations send it.
+        private void StartSideScan(bool input)
+        {
+            LinkSnapshot now = Fresh();
+            if (now == null)
+            {
+                return;
+            }
+            RadioStatus radio = now.Radio;
+            toneScanChannel = radio.IsVfo ? 0 : radio.Channel;
+            toneScanDcs = radio.KnowsDcsScan;
+            toneScanInput = input;
+            toneScanOutput = !input && radio.KnowsToneSides;
+            long inputHz = radio.FrequencyHz + ((toneWantChannel == 0) ? shiftAsked.From(radio.ShiftHz) : radio.ShiftHz);
+            AddDetail("Asking the radio to scan the " + (input ? "input, " + RadioSettings.FrequencyText(inputHz) : "output, " + RadioSettings.FrequencyText(radio.FrequencyHz)) +
+                      " MHz, for its tone" + (radio.IsVfo ? "" : " on " + radio.ChannelName) + ".");
+            worker.ToneScanSide(input, inputHz);
+        }
+
+        // The API's offset and tone (docs/api.md), one tone with or without
+        // tone squelch: the tone sent, and waited for as well with squelch.
+        private void AskChannelShiftAndTone(RadioChannel c, long shift, string tone, bool squelch)
+        {
+            SaveChannelShiftAndTones(c, shift, tone, squelch ? tone : "0");
+        }
+
+        private void AskShiftAndTone(long shift, string tone, bool squelch)
+        {
+            AskShiftAndTones(shift, tone, squelch ? tone : "0");
         }
 
         // The panel's Set on a stored channel: the channel written again with
-        // the offset and the tone typed, the rest of it as the radio has it.
-        private void AskChannelShiftAndTone(RadioChannel c, long shift, string tone, bool squelch)
+        // the offset and the tones typed, the rest of it as the radio has it.
+        private void SaveChannelShiftAndTones(RadioChannel c, long shift, string tone, string rxTone)
         {
             LinkSnapshot now = Fresh();
             if (!CanSet(now, true, "the offset"))
@@ -1566,7 +1933,7 @@ namespace OpenGD77Companion
                 TxHz = c.RxHz + shift,
                 Mode = c.ModeText,
                 TxTone = c.IsFm ? tone : "0",
-                RxTone = (c.IsFm && squelch) ? tone : "0",
+                RxTone = c.IsFm ? rxTone : "0",
                 ColourCode = c.ColourCode,
                 Slot = c.Slot,
                 TalkGroup = c.TalkGroup,
@@ -1579,7 +1946,7 @@ namespace OpenGD77Companion
                 return;
             }
             string offsetWords = (shift == 0) ? "simplex" : "offset " + RadioChannel.Offset(0, shift);
-            string toneWords = !c.IsFm ? "" : (tone == "0") ? ", no tone" : ", tone " + RadioChannel.ToneWords(ch.TxTone, ch.RxTone);
+            string toneWords = !c.IsFm ? "" : ", " + TonesInWords(ch.TxTone, ch.RxTone);
             shiftSavedWords = c.Name + " is saved in the radio: " + offsetWords + toneWords + ".";
             AddDetail("Asking the radio to save " + c.Name + " with " + offsetWords + toneWords + ".");
             worker.EditChannel(ch);
@@ -1649,7 +2016,13 @@ namespace OpenGD77Companion
             return (t.Length == 2) ? t : new[] { t[0], "0" };
         }
 
-        private void AskShiftAndTone(long shift, string tone, bool squelch)
+        // The two tones as a sentence says them: each by name, or off.
+        private static string TonesInWords(string tx, string rx)
+        {
+            return "input tone " + ((tx == "0") ? "off" : RadioChannel.ToneWords(tx, "0")) + ", output tone " + ((rx == "0") ? "off" : RadioChannel.ToneWords(rx, "0"));
+        }
+
+        private void AskShiftAndTones(long shift, string tone, string rx)
         {
             LinkSnapshot now = Fresh();
             if (!CanSet(now, true, "the offset") || !VfoSettable(now))
@@ -1666,7 +2039,6 @@ namespace OpenGD77Companion
             }
             string mode = ModeToTune(radio);
             bool fm = mode != "DMR";
-            string rx = squelch ? tone : "0";
             shiftAsked.Set(shift);
             shiftSent = shift;
             toneSent = null;
@@ -1678,7 +2050,7 @@ namespace OpenGD77Companion
             tuneFromBand = true;
             tuneOkWords = null;
             AddDetail("Asking the radio to set its VFO's offset to " + ((shift == 0) ? "simplex" : RadioChannel.Offset(0, shift)) + " on " + RadioSettings.FrequencyText(hz) + " MHz" +
-                      (fm ? ", tone " + ((tone == "0") ? "none" : RadioChannel.ToneWords(tone, rx)) : "") + ".");
+                      (fm ? ", " + TonesInWords(tone, rx) : "") + ".");
             worker.Tune(hz, mode, 0, (shift != 0) ? tx : 0, fm ? tone : null, fm ? rx : null);
             header.Invalidate();
         }
@@ -1703,6 +2075,8 @@ namespace OpenGD77Companion
             toneScanChannel = now.Radio.IsVfo ? 0 : now.Radio.Channel;
             toneScanDcs = now.Radio.KnowsDcsScan;
             toneScanInput = inputHz != 0;
+            toneScanOutput = false;
+            toneWantIn = toneWantOut = false; // not one of the tone menu's
             AddDetail("Asking the radio to scan for the tone on " + (now.Radio.IsVfo ? "" : now.Radio.ChannelName + ", ") +
                       (toneScanInput ? "its input, " + RadioSettings.FrequencyText(inputHz) : RadioSettings.FrequencyText(now.Radio.FrequencyHz)) + " MHz.");
             worker.ToneScan(inputHz);
@@ -1749,6 +2123,16 @@ namespace OpenGD77Companion
             string words;
             switch (result)
             {
+                case "ok" when toneScanOutput:
+                    words = "Scanning the output for the tone the repeater sends" + (toneScanDcs ? ": every PL tone, then every DCS code" : "") +
+                            ". The tones move on only while the repeater is on the air. The radio stops on the tone it hears and " +
+                            ((toneScanChannel != 0) ? "saves it in the channel as the output tone" : "waits for it from then on") + "; the input tone stays as it is." +
+                            (toneWantIn ? " Then it scans the input." : "") + " Press the lit SCAN key to end it.";
+                    break;
+                case "ok" when toneScanInput && toneScanChannel == 0:
+                    words = "Scanning the input for the tone stations send" + (toneScanDcs ? ": every PL tone, then every DCS code" : "") +
+                            ". The tones move on only while a station is on the air there. The radio stops on the tone it hears and sends it from then on; the output tone stays as it is. Press the lit SCAN key to end it.";
+                    break;
                 case "ok" when toneScanInput:
                     words = "Listening on the repeater's input for the tone stations send it" + (toneScanDcs ? ": every PL tone, then every DCS code" : "") +
                             ". The tones move on only while a station is on the air there. It stops on the tone it hears and saves it in the channel as the transmit tone. Press the lit SCAN key to end it.";
@@ -1798,6 +2182,10 @@ namespace OpenGD77Companion
                     words = "The radio did not scan for the tone: " + result + ".";
                     break;
             }
+            if (result != "ok")
+            {
+                toneWantIn = toneWantOut = false; // refused: nothing runs, nothing waits
+            }
             SayScan(words);
         }
 
@@ -1806,6 +2194,16 @@ namespace OpenGD77Companion
         private void FollowToneScan(RadioStatus radio)
         {
             bool scanning = radio != null && radio.ToneScanning;
+            // Firmware of link 21 counts the tones its scans find: a scan
+            // that has ended with the count moved found its tone, and one
+            // that ended without was stopped. Older firmware is read from
+            // the tones it is left with.
+            bool counts = radio != null && radio.KnowsToneSides;
+            bool counted = counts && toneFoundSeen >= 0 && radio.ToneFound != toneFoundSeen;
+            if (radio != null)
+            {
+                toneFoundSeen = counts ? radio.ToneFound : -1;
+            }
             if (radio != null && !scanning && !toneScanWasOn)
             {
                 tonesBefore = radio.TxTone + " " + radio.RxTone;
@@ -1813,6 +2211,12 @@ namespace OpenGD77Companion
             if (scanning)
             {
                 toneScanTried = radio.RxTone;
+                if (radio.ToneSide.Length > 0)
+                {
+                    // The radio's own word for the scan that runs (link 21).
+                    toneScanInput = radio.ToneSide == "in";
+                    toneScanOutput = !toneScanInput;
+                }
                 if (!toneScanWasOn && toneScanChannel == 0 && !radio.IsVfo)
                 {
                     toneScanChannel = radio.Channel; // started at the radio, or by Channel Watch
@@ -1825,6 +2229,7 @@ namespace OpenGD77Companion
                 toneScanTried = null;
                 toneScanChannel = 0;
                 toneScanInput = false;
+                toneScanOutput = false;
                 toneScanIsWatch = false;
             }
             else if (toneScanWasOn && radio != null)
@@ -1833,36 +2238,90 @@ namespace OpenGD77Companion
                 // steps faster than INFO comes (250 ms), so the tone found may
                 // not be the last one seen tried; stopped first, the tones are
                 // as before it.
-                // On the input, the tone found is the one sent only.
-                bool found = toneScanInput
+                // On the input, the tone found is the one sent only; on the
+                // output alone, the one waited for only.
+                bool found = counts ? counted
+                    : toneScanInput
                     ? radio.TxTone != "0" && (radio.TxTone != tonesBefore.Split(' ')[0] || radio.TxTone == toneScanTried)
                     : radio.RxTone != "0" && radio.RxTone == radio.TxTone &&
                       ((radio.TxTone + " " + radio.RxTone) != tonesBefore || radio.RxTone == toneScanTried);
                 bool channel = toneScanChannel != 0 && !radio.IsVfo && radio.Channel == toneScanChannel;
-                string toneWords = found ? RadioChannel.ToneWords(radio.TxTone, "0") : null;
-                string sameAs = found ? VoiceChannel.DcsSameAs(radio.TxTone) : "";
+                string foundTone = toneScanOutput ? radio.RxTone : radio.TxTone;
+                string toneWords = found ? RadioChannel.ToneWords(foundTone, "0") : null;
+                string sameAs = found ? VoiceChannel.DcsSameAs(foundTone) : "";
                 if (sameAs.Length > 0)
                 {
                     // A code found is named upright; a station may call it by its inverted name.
                     toneWords += " (on the air the same as " + RadioChannel.ToneWords(sameAs, "0") + ")";
                 }
-                if (found && channel)
+                // The tone menu's ticks: the scan that found its tone is done
+                // and the other, if ticked, starts now. A scan ended any other
+                // way (the SCAN key, a key at the radio, another channel) takes
+                // both ticks with it, unless the menu's own Set ended it.
+                bool menu = (toneWantIn || toneWantOut) && toneWantChannel == (radio.IsVfo ? 0 : radio.Channel);
+                bool endedHere = toneStopAskedAt != 0 && Clock.Now - toneStopAskedAt < 3000;
+                toneStopAskedAt = 0;
+                if (found && menu)
+                {
+                    if (toneScanInput)
+                    {
+                        toneWantIn = false;
+                    }
+                    else
+                    {
+                        toneWantOut = false;
+                    }
+                }
+                else if (!endedHere)
+                {
+                    toneWantIn = toneWantOut = false;
+                }
+                bool next = found && menu && (toneWantIn || toneWantOut);
+                if (found)
                 {
                     string name = (radio.ChannelName.Length > 0) ? radio.ChannelName : "the channel";
-                    string words = toneScanInput
-                        ? "Found the tone on the input: " + toneWords + ", saved in " + name + " as the transmit tone. The radio sends it with your voice; the receive tone is as it was."
-                        : "Found the tone: " + toneWords + ", saved in " + name + ". The radio sends it with your voice, and its speaker opens only for signals that send it.";
-                    AddDetail("The radio found the tone " + toneWords + (toneScanInput ? " on the input" : "") + " and saved it in " + name + ".");
+                    string saved = channel ? ", saved in " + name : "";
+                    string words;
+                    if (toneScanOutput)
+                    {
+                        words = "Found the output tone: " + toneWords + saved + ". The speaker opens only for signals that send it. The input tone is as it was" +
+                                ((radio.TxTone == "0" && !next) ? ": off. If the repeater takes the same tone, click the tone and type it under Input." : ".");
+                    }
+                    else if (toneScanInput)
+                    {
+                        words = channel
+                            ? "Found the tone on the input: " + toneWords + ", saved in " + name + " as the transmit tone. The radio sends it with your voice; the receive tone is as it was."
+                            : "Found the input tone: " + toneWords + ". The radio now sends it with your voice; the output tone is as it was.";
+                    }
+                    else
+                    {
+                        words = channel
+                            ? "Found the tone: " + toneWords + ", saved in " + name + ". The radio sends it with your voice, and its speaker opens only for signals that send it."
+                            : "Found the tone: " + toneWords + ". The radio now sends it with your voice, and its speaker opens only for signals that send it.";
+                    }
+                    if (next)
+                    {
+                        words += " Now scanning the " + (toneWantOut ? "output." : "input.");
+                    }
+                    AddDetail("The radio found the tone " + toneWords + (toneScanInput ? " on the input" : toneScanOutput ? " on the output" : "") + (channel ? " and saved it in " + name : "") + ".");
                     SayScan(words);
-                    ReadChannelsAgain(words);
-                }
-                else if (found)
-                {
-                    SayScan("Found the tone: " + toneWords + ". The radio now sends it with your voice, and its speaker opens only for signals that send it.");
+                    if (channel)
+                    {
+                        ReadChannelsAgain(words);
+                    }
                 }
                 toneScanTried = null;
-                toneScanChannel = 0;
-                toneScanInput = false;
+                if (found || !endedHere)
+                {
+                    // Not after the menu's own stop: what it set for the scan it starts next stands.
+                    toneScanChannel = 0;
+                    toneScanInput = false;
+                    toneScanOutput = false;
+                }
+                if (next)
+                {
+                    StartSideScan(!toneWantOut);
+                }
             }
             toneScanWasOn = scanning;
         }
@@ -2108,9 +2567,21 @@ namespace OpenGD77Companion
                 return;
             }
             if (what == Connection.SetNewZone || what == Connection.SetNewChannel || what == Connection.SetEditChannel || what == Connection.SetTgList || what == Connection.SetTgName ||
-                what == Connection.SetWatch)
+                what == Connection.SetWatch || what == Connection.SetZoneAdd || what == Connection.SetZoneDrop || what == Connection.SetZoneName)
             {
                 newForm?.Finished(what, value, result);
+                return;
+            }
+            if (what == Connection.SetDeleteChannel || what == Connection.SetDeleteZone)
+            {
+                if (newForm != null)
+                {
+                    newForm.Finished(what, value, result); // asked with the window's Delete key
+                }
+                else
+                {
+                    OnDeleteFinished(what == Connection.SetDeleteZone, result); // asked from the lists
+                }
                 return;
             }
             if (what == Connection.SetSkip)
@@ -2121,6 +2592,16 @@ namespace OpenGD77Companion
             if (what == Connection.SetSsid)
             {
                 OnSsidFinished(value, result);
+                return;
+            }
+            if (what == Connection.SetCallsign)
+            {
+                OnCallsignFinished(value, result);
+                return;
+            }
+            if (what == Connection.SetDmrId)
+            {
+                OnDmrIdFinished(value, result);
                 return;
             }
             if (what == Connection.SetDcOn)
@@ -2136,6 +2617,11 @@ namespace OpenGD77Companion
             if (what == Connection.SetInput)
             {
                 OnInputFinished(value, result);
+                return;
+            }
+            if (what == Connection.SetTalkaround)
+            {
+                OnTalkaroundFinished(value, result);
                 return;
             }
             if (what == Connection.SetTrack)
@@ -2235,6 +2721,10 @@ namespace OpenGD77Companion
                     if (MapTuneFinished(hz, ok, result) || MapBackFinished(hz, 0, 0, result))
                     {
                         break;   // Tune radio or Back on the Maps page: said there
+                    }
+                    if (DmrTuneFinished(hz, ok, result))
+                    {
+                        break;   // the radio put where a DMR station was heard, or its Back: said under the band
                     }
                     if (ok)
                     {
@@ -2455,8 +2945,13 @@ namespace OpenGD77Companion
             {
                 radioZoneSeen = radio.Zone;
                 int at = zones.FindIndex(x => x.Number == radio.Zone);
+                if (at >= 0 && channelKind >= 0)
+                {
+                    zoneBeforeKind = radio.Zone; // the lit key let out goes back to where the radio is now
+                }
                 if (at >= 0 && at != zoneList.SelectedIndex && selectsOut.Count == 0)
                 {
+                    LetKindOut(); // the radio's own zone list took it elsewhere: that zone, whole
                     fillingZones = true;
                     try
                     {
@@ -2519,7 +3014,7 @@ namespace OpenGD77Companion
                 return;
             }
             RadioZone z = SelectedZone();
-            bool inList = radio != null && z != null && !scanMoving && !radio.IsVfo && z.Number == radio.Zone;
+            bool inList = !scanMoving && RadioAmongRows(radio, z) && !radio.IsVfo;
             int at = inList ? shownChannels.FindIndex(c => c.Number == radio.Channel) : -1;
             if (channelList.SelectedIndex != at)
             {
@@ -2673,9 +3168,26 @@ namespace OpenGD77Companion
                     OnInput = radio.KnowsInputScan,
                 };
             }
+            // The zones it is in, and Delete: dim with firmware that cannot.
+            var keeper = new NewForm.Keeper
+            {
+                Knows = radio.KnowsZoneEdit,
+                AskZones = () => worker.RequestZonesOf(c.Number),
+                ZoneChannel = (zone, add) => { handed = true; worker.ZoneChannel(zone, c.Number, add); },
+                Delete = names =>
+                {
+                    if (!ConfirmDeleteChannel(c, names))
+                    {
+                        return false;
+                    }
+                    handed = true;
+                    worker.DeleteChannel(c.Number);
+                    return true;
+                },
+            };
             using (var form = new NewForm(scale, zones, z.Number, c.RxHz, c.ModeText, null,
                                           ch => { handed = true; worker.EditChannel(ch); return null; },
-                                          () => worker.RequestTgLists(), TalkGroupLink(radio, () => handed = true), c, scanner))
+                                          () => worker.RequestTgLists(), TalkGroupLink(radio, () => handed = true), c, scanner, radio, keeper: keeper))
             {
                 newForm = form;
                 DialogResult result;
@@ -2707,15 +3219,254 @@ namespace OpenGD77Companion
                 ForgetChannels();
                 EnsureChannels();
                 newSaid = null;
-                if (result == DialogResult.OK)
+                if (form.Deleted)
                 {
-                    AddDetail("The radio saved the channel " + form.SavedName + (form.SavedName != c.Name ? " (was " + c.Name + ")." : "."));
+                    AddDetail("The radio deleted the channel " + c.Name + ".");
+                    newSaid = c.Name + " is deleted from the radio.";
+                    SayOutcome(newSaid, Tone.Green);
+                }
+                else if (result == DialogResult.OK)
+                {
+                    AddDetail("The radio saved the channel " + form.SavedName + (form.SavedName != c.Name ? " (was " + c.Name + ")." : ".") +
+                              (form.ZonesChanged ? " Its zones were changed." : ""));
                     newSaid = form.SavedName + " is saved in the radio.";
                     SayOutcome(newSaid, Tone.Green);
                     if (form.ScanAsked)
                     {
                         ToneScanAfterEdit(c, form.ScanInputHz);
                     }
+                }
+            }
+        }
+
+        private RadioChannel ChannelAt(int row)
+        {
+            return (row >= 0 && row < shownChannels.Count) ? shownChannels[row] : null;
+        }
+
+        private RadioZone ZoneAt(int row)
+        {
+            return (zones != null && row >= 0 && row < zones.Count) ? zones[row] : null;
+        }
+
+        // Asks before a channel is deleted. names: the zones it is in, when
+        // they are known (its Edit window has read them); null otherwise.
+        private bool ConfirmDeleteChannel(RadioChannel c, IList<string> names)
+        {
+            RadioStatus radio = ConnectedRadio();
+            string text = "Delete " + c.Name + " from the radio?\n\n";
+            if (names == null)
+            {
+                text += "It is taken out of every zone it is in.\n";
+            }
+            else if (names.Count == 1)
+            {
+                text += "It is taken out of the zone " + names[0] + ".\n";
+            }
+            else if (names.Count > 1)
+            {
+                text += "It is taken out of its " + names.Count.ToString(CultureInfo.InvariantCulture) + " zones:\n";
+                foreach (string name in names)
+                {
+                    text += "    " + name + "\n";
+                }
+            }
+            if (radio != null && radio.WatchChannel == c.Number)
+            {
+                text += "Channel Watch keeps this channel: it will keep none.\n";
+            }
+            text += "\nIt cannot be brought back.";
+            return MessageBox.Show((IWin32Window)newForm ?? this, text, "Delete channel", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                                   MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+
+        private bool ConfirmDeleteZone(RadioZone z)
+        {
+            List<RadioChannel> held;
+            string theirs = "Its channels stay";
+            if (channelsOf.TryGetValue(z.Number, out held))
+            {
+                theirs = (held.Count == 0) ? null : (held.Count == 1) ? "Its channel stays" : "Its " + held.Count.ToString(CultureInfo.InvariantCulture) + " channels stay";
+            }
+            string text = "Delete the zone " + z.Name + " from the radio?\n\n" +
+                          ((theirs != null) ? theirs + " in the radio, in All Channels and any other zone.\n\n" : "It has no channels.\n\n") +
+                          "The zone cannot be brought back.";
+            return MessageBox.Show((IWin32Window)newForm ?? this, text, "Delete zone", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                                   MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+
+        // Whether a channel or a zone can be deleted from the lists now; says why not.
+        private bool CanDelete(bool zone)
+        {
+            ForgetOutcome();
+            RadioStatus radio = ConnectedRadio();
+            if (newForm != null || deleteAsked != null)
+            {
+                return false;
+            }
+            if (radio == null || worker == null)
+            {
+                SayOutcome("The radio is not connected.", Tone.Amber);
+                return false;
+            }
+            if (!radio.KnowsZoneEdit)
+            {
+                SayOutcome((zone ? "Renaming and deleting zones needs" : "Deleting channels needs") + " newer firmware on the radio: " + Connection.FirmwareForZoneEdit + ".", Tone.Amber);
+                return false;
+            }
+            return true;
+        }
+
+        // A right-click on a channel, or the Delete key: asked, then DELCH.
+        // OnDeleteFinished says what came of it.
+        private void AskDeleteChannel(RadioChannel c)
+        {
+            if (c == null || !CanDelete(false) || !ConfirmDeleteChannel(c, null))
+            {
+                return;
+            }
+            deleteAsked = c.Name;
+            worker.DeleteChannel(c.Number);
+            SayOutcome("Deleting " + c.Name + " from the radio...");
+        }
+
+        private void AskDeleteZone(RadioZone z)
+        {
+            if (z == null || !CanDelete(true))
+            {
+                return;
+            }
+            if (z.Number == AllChannelsZone())
+            {
+                SayOutcome("All Channels is the radio's own list of every channel. It cannot be deleted.");
+                return;
+            }
+            if (!ConfirmDeleteZone(z))
+            {
+                return;
+            }
+            deleteAsked = z.Name;
+            worker.DeleteZone(z.Number);
+            SayOutcome("Deleting the zone " + z.Name + " from the radio...");
+        }
+
+        // The radio's answer to a delete asked from the lists. The lists are
+        // read again whatever it was: an answer that was lost may have been
+        // a delete all the same, and after a zone the others have new numbers.
+        private void OnDeleteFinished(bool zone, string result)
+        {
+            string name = deleteAsked ?? (zone ? "The zone" : "The channel");
+            deleteAsked = null;
+            RadioZone shown = SelectedZone();
+            zoneToPick = (shown != null && !(zone && result == "ok" && shown.Name == name)) ? shown.Name : null;
+            ForgetChannels();
+            EnsureChannels();
+            newSaid = null;
+            newSaidAmber = false;
+            if (result == "ok")
+            {
+                AddDetail("The radio deleted the " + (zone ? "zone " : "channel ") + name + ".");
+                newSaid = zone ? "The zone " + name + " is deleted from the radio. Its channels are in All Channels." : name + " is deleted from the radio.";
+                SayOutcome(newSaid, Tone.Green);
+                return;
+            }
+            switch (result)
+            {
+                case "last channel":
+                    newSaid = name + " is the radio's only channel, and the radio keeps one. Add another with New first.";
+                    break;
+                case "no such channel":
+                    newSaid = "The radio does not have " + name + " any more.";
+                    break;
+                case "no such zone":
+                    newSaid = "The radio does not have the zone " + name + " any more.";
+                    break;
+                case "write failed":
+                    newSaid = "The radio could not write its memory. Try again.";
+                    break;
+                default:
+                    newSaid = WhyNot(result, "The radio is not connected.", "The radio did not delete " + name + ": ");
+                    break;
+            }
+            newSaidAmber = true;
+            SayOutcome(newSaid, Tone.Amber);
+        }
+
+        // Named apart from OpenZoneEdit: the preview finds this one by its name.
+        private void OpenZoneRow(int row)
+        {
+            OpenZoneEdit(ZoneAt(row));
+        }
+
+        // A double click on a zone, or Rename in its menu: the window on the
+        // zone alone, its name to change and Delete zone.
+        private void OpenZoneEdit(RadioZone z)
+        {
+            if (z == null || zones == null || !CanDelete(true))
+            {
+                return;
+            }
+            if (z.Number == AllChannelsZone())
+            {
+                SayOutcome("All Channels is the radio's own list of every channel. It cannot be renamed or deleted.");
+                return;
+            }
+            RadioStatus radio = ConnectedRadio();
+            bool handed = false;
+            var keeper = new NewForm.ZoneKeeper
+            {
+                Zone = z,
+                Rename = name => { handed = true; worker.RenameZone(z.Number, name); },
+                Delete = () =>
+                {
+                    if (!ConfirmDeleteZone(z))
+                    {
+                        return false;
+                    }
+                    handed = true;
+                    worker.DeleteZone(z.Number);
+                    return true;
+                },
+            };
+            using (var form = new NewForm(scale, zones, z.Number, radio.FrequencyHz, radio.ModeText, null, null, () => { }, null, zoneKeeper: keeper))
+            {
+                newForm = form;
+                DialogResult result;
+                try
+                {
+                    result = form.ShowDialog(this);
+                }
+                finally
+                {
+                    newForm = null;
+                }
+                if (!handed)
+                {
+                    return;
+                }
+                // Read again whatever came of it: an answer that was lost may
+                // still have been a write, and after a zone is deleted the
+                // others have new numbers.
+                bool ok = result == DialogResult.OK;
+                RadioZone shown = SelectedZone();
+                bool wasShown = shown != null && shown.Number == z.Number;
+                zoneToPick = form.Deleted ? ((shown != null && !wasShown) ? shown.Name : null)
+                           : (wasShown && ok) ? form.SavedName
+                           : (shown != null) ? shown.Name : null;
+                ForgetChannels();
+                EnsureChannels();
+                newSaid = null;
+                if (form.Deleted)
+                {
+                    AddDetail("The radio deleted the zone " + z.Name + ".");
+                    newSaid = "The zone " + z.Name + " is deleted from the radio. Its channels are in All Channels.";
+                    SayOutcome(newSaid, Tone.Green);
+                }
+                else if (ok)
+                {
+                    AddDetail("The radio renamed the zone " + z.Name + " to " + form.SavedName + ".");
+                    newSaid = "The zone " + z.Name + " is now called " + form.SavedName + ".";
+                    SayOutcome(newSaid, Tone.Green);
                 }
             }
         }
@@ -2778,7 +3529,7 @@ namespace OpenGD77Companion
             RadioZone shownZone = SelectedZone();
             using (var form = new NewForm(scale, zones, all, c.RxHz, c.ModeText, null,
                                           ch => { handed = true; worker.EditChannel(ch); return null; },
-                                          () => worker.RequestTgLists(), TalkGroupLink(radio, () => handed = true), c, scanner, null, watcher))
+                                          () => worker.RequestTgLists(), TalkGroupLink(radio, () => handed = true), c, scanner, radio, watcher))
             {
                 newForm = form;
                 try
@@ -2855,6 +3606,13 @@ namespace OpenGD77Companion
             bool can = radio != null && radio.KnowsChannels;
             zoneList.Enabled = can;
             channelList.Enabled = can;
+            foreach (FlatButton key in kindKeys)
+            {
+                if (key != null && key.Enabled != can)
+                {
+                    key.Enabled = can;
+                }
+            }
         }
     }
 }

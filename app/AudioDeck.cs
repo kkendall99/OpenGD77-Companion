@@ -23,11 +23,16 @@
 // sound coming from the radio is, a dB a bar up to the loudest a sample can be,
 // the last six bars standing taller, and a mark left for a second at the peak.
 //
-// In the middle of the glass, SAVE TRANSMISSION, drawn as the band's display
-// draws a flag that is clicked: lit while there is a transmission to save
-// (one going now, or one heard in the last minute that was not kept), faint
-// when there is none. A click keeps it whatever the Shortest and Skip APRS
-// choices, with recording off as well: SAVING while it goes on, then SAVED.
+// At the top of the glass, in the middle, SAVE TRANSMISSION: a key moulded
+// into the glass's rim, which runs down round it and back up, with a lamp as
+// REC has. Light while a transmission is going, grey and dead to a click when
+// there is none. A click keeps it whatever the Shortest and Skip APRS choices, with recording
+// off as well: held in, SAVING with the lamp red while it goes on, then SAVED
+// with the lamp green. The name and the time stand either side of it.
+// (First a black tag with silver words in the middle of the glass, which the
+// user said "does not look like a button at all"; then, on 20 December 2026,
+// a key standing there, which they asked to have moved up and "molded into
+// the bevel at the top center of the display".)
 // The glass shows a transmission going on while recording is off too, its
 // length and level; REC by the bars and the REC lamp only when it is kept.
 
@@ -216,13 +221,17 @@ namespace OpenGD77Companion
             using (var ink = new SolidBrush(Color.FromArgb(238, RadioDisplay.SilverInk)))
             using (var ghost = new SolidBrush(Color.FromArgb(20, RadioDisplay.SilverInk)))
             {
+                // SAVE TRANSMISSION hangs from the glass's upper rim, as deep
+                // as the name's row; left out of a glass with no room for it.
+                int saveWidth = Theme.Measure(SaveWords, Theme.Caps).Width + Theme.S(6) * 2 + Theme.S(6) + Theme.S(13) * 2;
+                if (glass.Width >= saveWidth + Theme.S(60))
+                {
+                    saveBox = new Rectangle(glass.X + (glass.Width - saveWidth) / 2, glass.Y, saveWidth, padY + nameHeight + Theme.S(2));
+                }
                 PaintTopRow(g, ink, new Rectangle(inner.X, inner.Y, inner.Width, nameHeight), pitch);
                 var figures = new Rectangle(inner.X, inner.Y + nameHeight + Theme.S(4), inner.Width, figuresHeight);
-                int saveWidth = Theme.Measure(SaveWords, Theme.Caps).Width + Theme.S(14) * 2;
-                int saveHeight = Math.Min(figures.Height, Theme.Caps.Height + Theme.S(8));
-                saveBox = new Rectangle(glass.X + (glass.Width - saveWidth) / 2, figures.Y + (figures.Height - saveHeight) / 2, saveWidth, saveHeight);
                 PaintFigures(g, ink, ghost, figures);
-                PaintSave(g, ghost);
+                PaintSave(g);
                 PaintBars(g, ink, ghost, new Rectangle(inner.X, inner.Bottom - barsHeight, inner.Width, barsHeight));
             }
         }
@@ -238,8 +247,22 @@ namespace OpenGD77Companion
                 RadioDisplay.PaintRecFlag(g, new Rectangle(row.Right - flagWidth, row.Y + (row.Height - flagHeight) / 2, flagWidth, flagHeight), RadioDisplay.SilverInk, RadioDisplay.SilverLit);
                 row.Width -= flagWidth + Theme.S(10);
             }
-            int fits = row.Width / (LcdFont.Columns * pitch);
             string when = view.When ?? "";
+            if (!saveBox.IsEmpty)
+            {
+                // The name left of SAVE TRANSMISSION, the time right of it.
+                int cell = LcdFont.Columns * pitch;
+                int clear = SaveFillet + Theme.S(8);
+                int rightFits = Math.Max(0, (row.Right - saveBox.Right - clear) / cell);
+                if (when.Length > 0 && when.Length <= rightFits)
+                {
+                    RadioDisplay.PaintDots(g, ink, when, row.Right - when.Length * cell + pitch, row.Y, when.Length, pitch);
+                }
+                string title = view.Name ?? "";
+                RadioDisplay.PaintDots(g, ink, title, row.X, row.Y, Math.Min(title.Length, Math.Max(0, (saveBox.X - clear - row.X) / cell)), pitch);
+                return;
+            }
+            int fits = row.Width / (LcdFont.Columns * pitch);
             if (when.Length > 0 && when.Length + 4 <= fits)
             {
                 RadioDisplay.PaintDots(g, ink, when, row.Right - when.Length * LcdFont.Columns * pitch + pitch, row.Y, when.Length, pitch);
@@ -270,18 +293,6 @@ namespace OpenGD77Companion
                 x = RadioDisplay.PaintNumber(g, ink, ghost, Recording.LengthText(view.LengthMs), x + h * 0.14f + small * 0.55f, row.Bottom - small, small);
             }
 
-            // SAVE TRANSMISSION keeps clear of the figures: moved right of
-            // them in a narrow glass, left out when there is no room at all.
-            int clear = (int)Math.Ceiling(x) + Theme.S(16);
-            if (saveBox.X < clear)
-            {
-                saveBox.X = clear;
-                if (saveBox.Right > row.Right)
-                {
-                    saveBox = Rectangle.Empty;
-                }
-            }
-
             if (!known || view.Hz <= 0)
             {
                 return;
@@ -293,7 +304,7 @@ namespace OpenGD77Companion
             string mhz = Recording.FrequencyText(view.Hz);
             float freqWidth = RadioDisplay.NumberWidth(mhz, small);
             float left = row.Right - modeWidth - unitWidth - Theme.S(5) - freqWidth;
-            if (left < x + Theme.S(16) || (!saveBox.IsEmpty && left < saveBox.Right + Theme.S(16)))
+            if (left < x + Theme.S(16))
             {
                 return; // no room beside the time: the list says it
             }
@@ -306,64 +317,131 @@ namespace OpenGD77Companion
             }
         }
 
-        // SAVE TRANSMISSION: lit when there is something to save, under the
-        // pointer in the full dark and a pixel larger all round, pressed a
-        // pixel lower; faint when there is nothing.
-        private void PaintSave(Graphics g, Brush ghost)
+        // How far the rim's curve reaches out each side of SAVE TRANSMISSION.
+        private static int SaveFillet { get { return Theme.S(6); } }
+
+        // The outline of SAVE TRANSMISSION: from the rim, round a hollow
+        // curve, down its side, round its two lower corners, up the other
+        // side and out into the rim again. closed: with the line along the
+        // top, to fill it.
+        private GraphicsPath SavePath(bool closed)
+        {
+            float top = glass.Y - Theme.S(0.75f); // the middle of the rim's line
+            float left = saveBox.X, right = saveBox.Right, bottom = saveBox.Bottom;
+            float f = SaveFillet, r = Theme.Corner;
+            var path = new GraphicsPath();
+            path.AddArc(left - 2f * f, top, 2f * f, 2f * f, 270f, 90f);
+            path.AddArc(left, bottom - 2f * r, 2f * r, 2f * r, 180f, -90f);
+            path.AddArc(right - 2f * r, bottom - 2f * r, 2f * r, 2f * r, 90f, -90f);
+            path.AddArc(right, top, 2f * f, 2f * f, 180f, 90f);
+            if (closed)
+            {
+                path.CloseFigure();
+            }
+            return path;
+        }
+
+        // SAVE TRANSMISSION: a key moulded into the glass's rim at the top,
+        // in the middle. The rim's line runs down round it and back up, and
+        // it shades the glass under it as the rim does. Its face is the
+        // page's light key's (RadioKey, Light), with a lamp as REC has: light
+        // while a transmission is going, lighter under the pointer, pushed
+        // in while pressed; held in with its lamp red while it is SAVING, the
+        // lamp green once SAVED; grey, its words dim, with none going.
+        private void PaintSave(Graphics g)
         {
             if (saveBox.IsEmpty)
             {
                 return;
             }
             SaveState state = view.Save;
-            bool hot = state == SaveState.Ready && saveHot;
-            Rectangle shape = hot ? Rectangle.Inflate(saveBox, 1, 1) : saveBox;
-            if (hot && saveDown)
-            {
-                shape.Offset(0, 1);
-            }
+            bool ready = state == SaveState.Ready;
+            bool hot = ready && saveHot;
+            bool pressed = (hot && saveDown) || state == SaveState.Saving || state == SaveState.Saved;
             Theme.Smooth(g);
-            using (GraphicsPath path = Theme.RoundPath(shape, Theme.S(3f)))
+            float rim = Theme.S(1.5f);
+
+            Color top, bottom, ink;
+            if (state == SaveState.None)
             {
-                if (state == SaveState.None)
+                top = bottom = Theme.GreySoft;
+                ink = Theme.Disabled;
+            }
+            else if (pressed)
+            {
+                top = Theme.KeyDown;
+                bottom = Theme.KeyBottom;
+                ink = Theme.Text;
+            }
+            else
+            {
+                top = Theme.KeyTop;
+                bottom = hot ? Theme.KeyBottomHover : Theme.KeyBottom;
+                ink = Theme.Text;
+            }
+
+            GraphicsState whole = g.Save();
+            g.SetClip(glass, CombineMode.Intersect);
+            using (GraphicsPath path = SavePath(true))
+            {
+                // Its shade on the glass, as under the rim.
+                using (var shade = new SolidBrush(Color.FromArgb(20, RadioDisplay.SilverInk)))
                 {
-                    g.FillPath(ghost, path);
-                }
-                else
-                {
-                    using (var fill = new SolidBrush(hot ? RadioDisplay.SilverInk : Color.FromArgb(238, RadioDisplay.SilverInk)))
+                    foreach (float deep in new[] { 1.5f, 3f, 4.5f })
                     {
-                        g.FillPath(fill, path);
+                        GraphicsState moved = g.Save();
+                        g.TranslateTransform(0f, Theme.S(deep));
+                        g.FillPath(shade, path);
+                        g.Restore(moved);
                     }
                 }
-            }
-            switch (state)
-            {
-                case SaveState.None:
-                    Theme.DrawCentre(g, SaveWords, Theme.Caps, shape, Color.FromArgb(70, RadioDisplay.SilverInk));
-                    break;
-                case SaveState.Ready:
-                    Theme.DrawCentre(g, SaveWords, Theme.Caps, shape, RadioDisplay.SilverLit);
-                    break;
-                case SaveState.Saving:
+                using (var fill = new LinearGradientBrush(new RectangleF(saveBox.X - SaveFillet, glass.Y - 1, saveBox.Width + SaveFillet * 2, saveBox.Height + 2), top, bottom, 90f))
+                {
+                    g.FillPath(fill, path);
+                }
+                if (ready && !pressed)
+                {
+                    // Light from above, under the rim.
+                    GraphicsState inside = g.Save();
+                    g.SetClip(path, CombineMode.Intersect);
+                    using (var shine = new SolidBrush(Color.White))
                     {
-                        // A dot and SAVING, as the REC flag has them.
-                        float d = Theme.S(7f);
-                        int word = Theme.Measure("SAVING", Theme.Caps).Width;
-                        float x = shape.X + (shape.Width - (d + Theme.S(5) + word)) / 2f;
-                        Theme.FillCircle(g, RadioDisplay.SilverLit, x + d / 2f, shape.Y + shape.Height / 2f, d / 2f);
-                        Theme.Draw(g, "SAVING", Theme.Caps, new Rectangle((int)Math.Round(x + d + Theme.S(5)), shape.Y, word + Theme.S(2), shape.Height), RadioDisplay.SilverLit);
+                        g.FillRectangle(shine, saveBox.X - SaveFillet, glass.Y, saveBox.Width + SaveFillet * 2, Math.Max(1f, Theme.S(1.2f)));
                     }
-                    break;
-                case SaveState.Saved:
-                    Theme.DrawCentre(g, "SAVED", Theme.Caps, shape, RadioDisplay.SilverLit);
-                    break;
+                    g.Restore(inside);
+                }
             }
+            g.Restore(whole);
+            using (GraphicsPath line = SavePath(false))
+            using (var pen = new Pen(hot ? Theme.TextSoft : Theme.LineStrong, rim))
+            {
+                g.DrawPath(pen, line);
+            }
+
+            // The lamp and the word, together in the middle; a pressed key sits lower.
+            string word = state == SaveState.Saving ? "SAVING" : state == SaveState.Saved ? "SAVED" : SaveWords;
+            int drop = pressed ? Math.Max(1, Theme.S(1)) : 0;
+            float lamp = Theme.S(3f);
+            int lampRoom = (int)Math.Ceiling(lamp * 2f) + Theme.S(6);
+            int words = Theme.Measure(word, Theme.Caps).Width;
+            int x = saveBox.X + Math.Max(Theme.S(3), (saveBox.Width - words - lampRoom) / 2);
+            float cx = x + lamp, cy = saveBox.Y + saveBox.Height / 2f + drop;
+            Color lens = state == SaveState.Saving ? Theme.Red
+                       : state == SaveState.Saved ? Theme.Green
+                       : ready ? Color.FromArgb(0x8A, 0x4A, 0x4F)
+                       : Theme.Disabled;
+            if (state == SaveState.Saving || state == SaveState.Saved)
+            {
+                Theme.FillCircle(g, Color.FromArgb(60, lens), cx, cy, lamp + Theme.S(2.5f));
+            }
+            Theme.FillCircle(g, state == SaveState.None ? Theme.Disabled : Theme.TextMuted, cx, cy, lamp + Theme.S(1f));
+            Theme.FillCircle(g, lens, cx, cy, lamp);
+            Theme.Draw(g, word, Theme.Caps, new Rectangle(x + lampRoom, saveBox.Y + drop, Math.Max(1, saveBox.Right - x - lampRoom - Theme.S(2)), saveBox.Height), ink);
         }
 
         private bool OverSave(Point p)
         {
-            return view.Save == SaveState.Ready && !saveBox.IsEmpty && Rectangle.Inflate(saveBox, 1, 1).Contains(p);
+            return view.Save == SaveState.Ready && !saveBox.IsEmpty && saveBox.Contains(p);
         }
 
         // PLAY, PAUSE or REC and a row of bars: lit as far as it has played,

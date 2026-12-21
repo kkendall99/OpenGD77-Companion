@@ -267,7 +267,7 @@ namespace OpenGD77Companion.Preview
                               OrbitFile.CsvHeading + "\r\n" + string.Join("\r\n", satOrbits) + "\r\n");
             string now = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
             string lines = "SatOrbitsFetchedUtc=" + now + "\r\nSatOrbitsAskedUtc=" + now + "\r\n";
-            if (only == "sat")
+            if (only == "sat" || only == "satlive")
             {
                 lines += "MyLatitude=33.652200\r\nMyLongitude=-112.098200\r\n";
             }
@@ -538,6 +538,12 @@ namespace OpenGD77Companion.Preview
             m.Invoke(form, args);
         }
 
+        // Typed in one of the window's boxes.
+        private static void TypeIn(string box, string text)
+        {
+            Get<InputBox>(box).Text = text;
+        }
+
         private static void Page(string field)
         {
             Do("ShowPage", Get<Panel>(field));
@@ -650,7 +656,7 @@ namespace OpenGD77Companion.Preview
                 After(3500, () => Shot("sat-02f-told"));
                 After(100, () => Do("SayScan", null, null, null, 12000));
                 After(300, () => SetSatClock(new DateTime(2026, 12, 16, 11, 46, 40, DateTimeKind.Utc)));
-                After(100, () => form.BeginInvoke((Action)(() => Do("OpenMySatellites"))));
+                After(100, () => form.BeginInvoke((Action)(() => Do("OpenMySatellites", new object[] { null }))));
                 After(1000, () => Shot("sat-03-mine"));
                 After(100, () =>
                 {
@@ -666,6 +672,25 @@ namespace OpenGD77Companion.Preview
                     typeof(SatelliteForm).GetMethod("ShowEdit", Hidden).Invoke(f, new object[] { list.Items[0] });
                 });
                 After(700, () => Shot("sat-05-change"));
+                Run();
+                return;
+            }
+            if (only == "satlive")
+            {
+                // Track Live: turned on before the ISS's 88-degree pass, then
+                // the pass rises and the radio is put on it by itself.
+                After(300, () => SetSatClock(new DateTime(2026, 12, 16, 11, 34, 0, DateTimeKind.Utc)));
+                After(100, () =>
+                {
+                    radio.LinkVersion = 17;
+                    radio.State = Pretend.Working;
+                });
+                After(5000, () => Page("satPage"));
+                After(300, () => Do("SatSetLive", true));
+                After(800, () => Shot("satlive-01-on"));
+                After(100, () => SetSatClock(new DateTime(2026, 12, 16, 11, 41, 0, DateTimeKind.Utc)));
+                After(1600, () => Do("SatTick"));
+                After(3000, () => Shot("satlive-02-taken"));
                 Run();
                 return;
             }
@@ -887,15 +912,23 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
-            if (only == "ssid")
+            if (only == "ident")
             {
-                // The SSID card on the Settings page, set from here to -9.
-                radio.LinkVersion = 9;
+                // The Station group on the Settings page: as the radio has it,
+                // a DMR ID with a digit wrong, both changed from here, then
+                // with firmware too old for it.
+                radio.LinkVersion = 26;
                 After(300, () => radio.State = Pretend.Working);
                 After(5200, () => Page("settingsPage"));
-                After(400, () => Shot("ssid-settings"));
-                After(100, () => Do("AskSsid", 9));
-                After(1500, () => Shot("ssid-changed"));
+                After(400, () => Shot("ident-settings"));
+                After(100, () => TypeIn("dmrIdBox", "3104123"));
+                After(300, () => Shot("ident-not-mine"));
+                After(100, () => { TypeIn("callBox", "w7abc"); Do("SetTypedCallsign"); });
+                After(1500, () => Do("SetTypedDmrId"));
+                After(1500, () => { Do("AskSsid", 9); });
+                After(1500, () => Shot("ident-changed"));
+                After(100, () => { TypeIn("callBox", "W7ABC-9"); Do("SetTypedCallsign"); });
+                After(300, () => Shot("ident-dash"));
                 Run();
                 return;
             }
@@ -1016,8 +1049,25 @@ namespace OpenGD77Companion.Preview
                 After(2500, () => Shot("dmr-05-ended"));
                 After(100, () => Do("ShowCaller", Get<List<DmrCall>>("dmrRows").Find(c => c.Id == 3104123)));
                 After(1200, () => Shot("dmr-06-caller"));
+                // Tune radio and text (link 24): firmware that cannot, said in
+                // the window; then the radio on an FM channel put back where
+                // the caller was heard, the Messages page open to them and
+                // the band saying where the radio is, with Back; and Back.
+                After(100, () => Do("PutRadioOnDmrCall", Get<List<DmrCall>>("dmrRows").Find(c => c.Id == 3104123), true, TheCallerForm()));
+                After(800, () => Shot("dmr-06b-caller-old-firmware"));
                 After(100, () =>
                 {
+                    radio.LinkVersion = 24;
+                    radio.GoTo("Phoenix FM", "Simplex 2M");
+                });
+                After(2500, () => Do("PutRadioOnDmrCall", Get<List<DmrCall>>("dmrRows").Find(c => c.Id == 3104123), true, TheCallerForm()));
+                After(3500, () => Shot("dmr-06c-tuned-and-text"));
+                After(100, () => Get<FlatButton>("scanNoteKey").PerformClick());
+                After(3500, () => Shot("dmr-06d-back"));
+                After(100, () =>
+                {
+                    radio.LinkVersion = 14;
+                    radio.GoTo("Phoenix DMR", "AZ Statewide");
                     foreach (Form f in new List<Form>(Enumerate()))
                     {
                         if (f is CallerForm)
@@ -1175,6 +1225,38 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "txfreq")
+            {
+                // The frequency on the glass while the radio transmits on a
+                // repeater channel: its input, then the output again; and with
+                // reverse repeater on, the other way about.
+                radio.LinkVersion = 20;
+                After(300, () => radio.State = Pretend.Working);
+                After(5000, () => Page("channelPage"));
+                After(2500, () => Do("SwitchToRow", 3));
+                After(1500, () => Page("heardPage"));
+                After(900, () =>
+                {
+                    Settings s = Get<Settings>("settings");
+                    s.TalkFile = @"C:\Users\Ham\Music\Net announcement.mp3";
+                    Set("talkSamples", new float[8000 * 42]);
+                    Set("talkSamplesFor", s.TalkFile);
+                    Do("ShowTalkFile");
+                    Shot("txfreq-01-receiving");
+                });
+                After(100, () => Do("OnPttPressed"));
+                After(1200, () => Shot("txfreq-02-transmitting"));
+                After(100, () => Do("OnPttReleased"));
+                After(1500, () => Shot("txfreq-03-receiving-again"));
+                After(100, () => PressKey(RadioDisplay.KeyInput));
+                After(1500, () => Shot("txfreq-04-on-input"));
+                After(100, () => Do("OnPttPressed"));
+                After(1200, () => Shot("txfreq-05-on-input-transmitting"));
+                After(100, () => Do("OnPttReleased"));
+                After(900, () => form.Close());
+                Run();
+                return;
+            }
             if (only == "heat")
             {
                 // The radio's temperature on the glass (link 20), on a
@@ -1243,14 +1325,32 @@ namespace OpenGD77Companion.Preview
             if (only == "edit")
             {
                 // A double click on a channel of the Channel page: the window filled in from it
-                // (link 12: with the Scan key beside the tones, and Scan on the input).
-                radio.LinkVersion = 12;
+                // (link 12: with the Scan key beside the tones, and Scan on the input;
+                // link 22: with Receive only beside the power, then ticked;
+                // link 23: with the zones it is in beside the name, their list
+                // open, and Delete channel; then a zone's own window).
+                radio.LinkVersion = 23;
                 After(300, () => radio.State = Pretend.Working);
                 After(5000, () => Page("channelPage"));
                 After(2500, () => form.BeginInvoke((Action)(() => Do("OpenEdit", 2))));
-                After(800, () => Shot("edit-channel"));
+                After(1200, () => Shot("edit-channel"));
+                After(100, () => typeof(TickChoice).GetMethod("Open", Hidden).Invoke(typeof(NewForm).GetField("inZones", Hidden).GetValue(OpenNewForm()), null));
+                After(600, () => Shot("edit-channel-zones"));
+                After(100, () => ((TickChoice)typeof(NewForm).GetField("inZones", Hidden).GetValue(OpenNewForm())).CloseList());
+                After(100, () =>
+                {
+                    NewForm edit = OpenNewForm();
+                    var tick = (TickLabel)typeof(NewForm).GetField("rxOnlyTick", Hidden).GetValue(edit);
+                    tick.Checked = true;
+                    typeof(NewForm).GetMethod("Changed", Hidden).Invoke(edit, null);
+                });
+                After(500, () => Shot("edit-channel-rxonly"));
                 After(100, () => typeof(NewForm).GetMethod("Save", Hidden).Invoke(OpenNewForm(), null));
                 After(1500, () => Shot("edit-channel-saved"));
+                After(3000, () => form.BeginInvoke((Action)(() => Do("OpenZoneRow", 1))));
+                After(1000, () => Shot("edit-zone"));
+                After(100, () => CloseWindows());
+                After(300, () => form.Close());
                 Run();
                 return;
             }
@@ -1303,6 +1403,63 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "kind")
+            {
+                // The Channel page's kind keys over the zones: none lit, then DMR.
+                radio.LinkVersion = 11;
+                After(300, () => radio.State = Pretend.Working);
+                After(5000, () => Page("channelPage"));
+                After(2500, () => Shot("channel-kind-none"));
+                After(100, () => Do("PickKind", 1));
+                After(2500, () => Shot("channel-kind-dmr"));
+                Run();
+                return;
+            }
+            if (only == "shift")
+            {
+                // The offset and tone panel alone, under the display's lines:
+                // as it opens, with Talk around ticked and the display saying
+                // it, with something typed wrong, and on DMR. The panel opens
+                // as a drop-down, which the pictures do not take: the same
+                // panel in a window of its own where it opens.
+                radio.LinkVersion = 25;
+                Form panel = null;
+                Control inside = null;
+                Action<object[]> open = args =>
+                {
+                    if (panel != null)
+                    {
+                        panel.Close();
+                    }
+                    Rectangle line = ((RadioDisplay)typeof(HeaderBar).GetField("display", Hidden).GetValue(Get<HeaderBar>("header"))).LineOf(RadioDisplay.FlagOffset);
+                    inside = (Control)Activator.CreateInstance(typeof(ShiftTonePanel), BindingFlags.NonPublic | BindingFlags.Instance, null, args, null);
+                    panel = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, BackColor = Theme.LineStrong, Padding = new Padding(1) };
+                    panel.ClientSize = new Size(inside.Width + 2, inside.Height + 2);
+                    panel.Location = Get<HeaderBar>("header").PointToScreen(new Point(line.Left, line.Bottom + Theme.S(4)));
+                    inside.Dock = DockStyle.Fill;
+                    panel.Controls.Add(inside);
+                    panel.Show(form);
+                };
+                After(300, () => radio.State = Pretend.Working);
+                After(5000, () => Page("channelPage"));
+                After(2500, () => Do("SwitchToRow", 3));
+                After(2500, () => open(new object[] { 147240000L, 600000L, "1622", "0", true, true, false, false, false }));
+                After(800, () => Shot("shift-panel"));
+                After(100, () => Do("AskTalkaround", true));
+                After(1500, () => open(new object[] { 147240000L, 600000L, "1622", "D031", true, true, false, true, true }));
+                After(800, () => Shot("shift-panel-talk-around"));
+                After(100, () =>
+                {
+                    var boxes = new System.Collections.Generic.List<InputBox>();
+                    foreach (Control c in inside.Controls) { if (c is InputBox) boxes.Add((InputBox)c); }
+                    boxes[1].Text = "103.2";
+                });
+                After(500, () => Shot("shift-panel-typed-wrong"));
+                After(100, () => open(new object[] { 442850000L, 5000000L, "0", "0", false, true, false, false, false }));
+                After(800, () => Shot("shift-panel-dmr"));
+                Run();
+                return;
+            }
             if (only == "channel")
             {
                 // The Channel page alone, with its Scan-skip boxes: one ticked from here.
@@ -1321,7 +1478,7 @@ namespace OpenGD77Companion.Preview
                 After(100, () =>
                 {
                     Rectangle line = ((RadioDisplay)typeof(HeaderBar).GetField("display", Hidden).GetValue(Get<HeaderBar>("header"))).LineOf(RadioDisplay.FlagTone);
-                    inside = (Control)Activator.CreateInstance(typeof(ShiftTonePanel), BindingFlags.NonPublic | BindingFlags.Instance, null, new object[] { 447725000L, -5000000L, "1000", true, true, true }, null);
+                    inside = (Control)Activator.CreateInstance(typeof(ShiftTonePanel), BindingFlags.NonPublic | BindingFlags.Instance, null, new object[] { 447725000L, -5000000L, "1000", "D031", true, true, false, true, false }, null);
                     panel = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, BackColor = Theme.LineStrong, Padding = new Padding(1) };
                     panel.ClientSize = new Size(inside.Width + 2, inside.Height + 2);
                     panel.Location = Get<HeaderBar>("header").PointToScreen(new Point(line.Left, line.Bottom + Theme.S(4)));
@@ -2196,6 +2353,9 @@ namespace OpenGD77Companion.Preview
             After(300, () => Shot("waterfall-03-pointer"));
             After(100, () => Get<WaterfallView>("waterView").PointAt(new Point(-1, -1)));
             After(300, () => Shot("waterfall-04-scanning"));
+            After(100, () => SlideTo(Get<Slider>("waterReach"), 1.0));   // Sensitivity, all the way up
+            After(500, () => Shot("waterfall-04b-most-sensitive"));
+            After(100, () => SlideTo(Get<Slider>("waterReach"), (Settings.WaterReachMost - Settings.WaterReachDefault) / (double)(Settings.WaterReachMost - Settings.WaterReachLeast)));
             After(100, () => radio.EndSweep("key"));
             After(700, () => Shot("waterfall-05-key-on-radio"));
             After(100, () =>
@@ -2457,6 +2617,19 @@ namespace OpenGD77Companion.Preview
                     f.Close();
                 }
             }
+        }
+
+        // The caller's window that is open; null for none.
+        private static CallerForm TheCallerForm()
+        {
+            foreach (Form f in Enumerate())
+            {
+                if (f is CallerForm)
+                {
+                    return (CallerForm)f;
+                }
+            }
+            return null;
         }
 
         private static IEnumerable<Form> Enumerate()

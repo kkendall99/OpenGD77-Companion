@@ -8,8 +8,9 @@
 //
 // The strip over it: Start (Stop while it scans); the range, picked from a
 // list or typed in MHz; Wait, how long the radio stays on each frequency
-// before it reads it; Keep listening; Hold peaks; and how long a line takes,
-// as timed.
+// before it reads it; Keep listening; Hold peaks; Sensitivity, how strong a
+// signal has to be for the bright colours; and how long a line takes, as
+// timed.
 //
 // How fast: there is no rate to set. A line takes as long as its readings
 // take, 12.5 kHz apart so that nothing between two of them is missed. Only
@@ -71,8 +72,9 @@ namespace OpenGD77Companion
         private FlatButton waterKey, waterBackKey;
         private ChoiceButton waterRange, waterWait;
         private InputBox waterFrom, waterTo;
-        private TextLabel waterRangeLabel, waterToLabel, waterWaitLabel, waterLineLabel, waterLineText;
+        private TextLabel waterRangeLabel, waterToLabel, waterWaitLabel, waterReachLabel, waterLineLabel, waterLineText;
         private TickLabel waterListen, waterPeaks;
+        private Slider waterReach;            // Sensitivity: to the right, fewer dB over the noise for red
         private ToolTip waterTips;
         private Timer waterTimer;
         private int waterRule = -1, waterRule2 = -1;
@@ -197,6 +199,18 @@ namespace OpenGD77Companion
             };
             tips.SetToolTip(waterPeaks, "A mark stays over each frequency where its strongest signal was.\nTurn it off and on to start the marks afresh.");
 
+            // To the right is more sensitive: fewer dB over the noise for red.
+            waterReachLabel = WaterLabel("Sensitivity");
+            waterReach = new Slider { AccessibleName = "Sensitivity of the waterfall's colours" };
+            waterReach.SetRange(0, Settings.WaterReachMost - Settings.WaterReachLeast);
+            waterReach.Follow(Settings.WaterReachMost - settings.WaterReachDb);
+            waterReach.ValueChanged += (s, e) =>
+            {
+                settings.WaterReachDb = Settings.WaterReachMost - waterReach.Value;
+                SaveSettings();
+                ShowWaterReach();
+            };
+
             waterBackKey = new FlatButton { Text = "Back", Icon = Glyph.Back, Height = StripKey, Compact = true, Visible = false, AccessibleName = "Put the radio back where it was" };
             waterBackKey.FitWidth();
             waterBackKey.Click += (s, e) => WaterBack();
@@ -224,15 +238,16 @@ namespace OpenGD77Companion
                 Theme.Hairline(e.Graphics, Theme.LineStrong, 0, waterBar.Height - Theme.EdgeWidth, waterBar.Width);
             };
             foreach (Control c in new Control[] { waterKey, waterRangeLabel, waterRange, waterFrom, waterToLabel, waterTo, waterWaitLabel, waterWait,
-                                                  waterListen, waterPeaks, waterBackKey, waterLineLabel, waterLineText })
+                                                  waterListen, waterPeaks, waterReachLabel, waterReach, waterBackKey, waterLineLabel, waterLineText })
             {
                 waterBar.Controls.Add(c);
             }
-            TabOrder(waterKey, waterFrom, waterTo, waterListen, waterPeaks, waterBackKey);
+            TabOrder(waterKey, waterFrom, waterTo, waterListen, waterPeaks, waterReach, waterBackKey);
 
             Card card = FillCard();
             waterView = new WaterfallView { Dock = DockStyle.Fill, ShowPeaks = settings.WaterPeaks };
             waterView.Picked += OnWaterPicked;
+            ShowWaterReach();
             card.Controls.Add(waterView);
             card.Controls.Add(waterBar);
             waterPage.Controls.Add(card);
@@ -252,15 +267,26 @@ namespace OpenGD77Companion
             return label;
         }
 
+        // The picture in the colours the slider says, and the slider's tip in figures.
+        private void ShowWaterReach()
+        {
+            waterView.ReachDb = settings.WaterReachDb;
+            string tip = "How strong a signal has to be for the bright colours.\n" +
+                         "To the right, weaker signals show brighter. Only the picture changes, not what the radio hears.\n" +
+                         "Now: red is " + settings.WaterReachDb.ToString(CultureInfo.InvariantCulture) + " dB over the band's noise.";
+            waterTips.SetToolTip(waterReachLabel, tip);
+            waterTips.SetToolTip(waterReach, tip);
+        }
+
         private void PlaceWaterBar()
         {
             if (waterBar == null || waterLineText == null)
             {
                 return;   // not all built yet
             }
-            int pad = StripPad, high = StripKey, gap = S(14);
+            int pad = StripPad, high = StripKey, gap = S(14), track = S(110);
             int range = waterRangeLabel.Width + S(8) + waterRange.Width + S(6) + waterFrom.Width + S(6) + waterToLabel.Width + S(6) + waterTo.Width;
-            int rest = waterWaitLabel.Width + S(8) + waterWait.Width + gap + waterListen.Width + gap + waterPeaks.Width;
+            int rest = waterWaitLabel.Width + S(8) + waterWait.Width + gap + waterListen.Width + gap + waterPeaks.Width + gap + waterReachLabel.Width + S(6) + track;
             int line = waterLineLabel.Width + S(6) + waterLineText.Width;
             int back = waterBackKey.Visible ? waterBackKey.Width + gap : 0;
             bool twoRows = pad + waterKey.Width + gap * 2 + range + gap * 2 + rest + gap + back + line + pad > waterBar.Width;
@@ -296,11 +322,13 @@ namespace OpenGD77Companion
             waterWait.Location = new Point(waterWaitLabel.Right + S(8), restY);
             waterListen.SetBounds(waterWait.Right + gap, restY, waterListen.Width, high);
             waterPeaks.SetBounds(waterListen.Right + gap, restY, waterPeaks.Width, high);
+            waterReachLabel.SetBounds(waterPeaks.Right + gap, restY, waterReachLabel.Width, high);
+            waterReach.SetBounds(waterReachLabel.Right + S(6), restY - y + Theme.EdgeWidth, track, StripHigh - Theme.EdgeWidth);   // as high as its row, under the line over it
             // At the right end: how long a line takes; before it, Back.
             int lineY = twoRows ? restY : y;
             waterLineText.SetBounds(waterBar.Width - pad - waterLineText.Width, lineY, waterLineText.Width, high);
             waterLineLabel.SetBounds(waterLineText.Left - S(6) - waterLineLabel.Width, lineY, waterLineLabel.Width, high);
-            bool lineFits = waterLineLabel.Left >= waterPeaks.Right + gap || (twoRows && waterLineLabel.Left >= waterPeaks.Right + gap);
+            bool lineFits = waterLineLabel.Left >= waterReach.Right + gap;
             waterLineLabel.Visible = waterLineText.Visible = lineFits;
             int backRight = twoRows ? waterBar.Width - pad : (lineFits ? waterLineLabel.Left - gap : waterBar.Width - pad);
             waterBackKey.Location = new Point(backRight - waterBackKey.Width, y);

@@ -43,6 +43,8 @@ namespace OpenGD77Companion.Preview
     internal sealed class PretendRadio : IPortSystem, IRadioPort
     {
         public const string Call = "KD7YCX";
+        public string OwnCall = Call;                            // what the radio is set up with, changed by CALLSIGN (link 26)
+        public int OwnDmrId = 3186234;                          // and by DMRID; 0: none
         public int Ssid = 7;
         public bool DcOn;                                       // starts when its DC supply comes back (link 16)
         public bool Latch;                                      // the PTT latch (link 19)
@@ -76,6 +78,7 @@ namespace OpenGD77Companion.Preview
 
         public Pretend State = Pretend.Working;
         private bool reversed;                                  // reverse repeater is on (INPUT, link version 18)
+        private bool talkaround;                                // talkaround is on (TALKAROUND, link version 25)
         private bool scanDown;                                  // the scan goes downwards (SCAN down)
         public int LinkVersion = 8;                             // 6: firmware that does not take the PC's sound for PTT; 5: nor sends its sound that does not send its sound; 4: nor sets its channel for the PC; 3: nor scans for it; 2: from before the lights and the meter
         public bool Talking;                                    // somebody is on the frequency: a radio asked for its sound sends it
@@ -449,6 +452,8 @@ namespace OpenGD77Companion.Preview
         }
 
         private int slot = 1;   // the DMR time slot
+        private int colour = 1;        // the DMR colour code
+        private int talkGroup = 3104;  // the talk group it calls on DMR (link 24): a channel come to starts on 3104
 
         private string Info()
         {
@@ -456,7 +461,7 @@ namespace OpenGD77Companion.Preview
             bool vfo = vfoHz > 0;
             string mode = ModeNow;
             string said = (mode == "DMR") ? "DMR" : (LinkVersion < 4) ? "FM" : (mode == "FMN") ? "FM bw=12.5" : "FM bw=25";
-            return "INFO v=" + LinkVersion.ToString(CultureInfo.InvariantCulture) + " fw=" + ((LinkVersion >= 6) ? "1.3" : "1.2") + " call=" + Call + " ssid=" + Ssid.ToString(CultureInfo.InvariantCulture) +
+            return "INFO v=" + LinkVersion.ToString(CultureInfo.InvariantCulture) + " fw=" + ((LinkVersion >= 6) ? "1.3" : "1.2") + " call=" + OwnCall + " ssid=" + Ssid.ToString(CultureInfo.InvariantCulture) +
                    " path=WIDE1-1,WIDE2-1 freq=" + (vfo ? vfoHz : c.Rx).ToString(CultureInfo.InvariantCulture) + " mode=" + said +
                    " heard=" + heard.ToString(CultureInfo.InvariantCulture) + " good=" + good.ToString(CultureInfo.InvariantCulture) + " lost=0" +
                    " zone=" + (vfo ? -1 : zone).ToString(CultureInfo.InvariantCulture) + " ch=" + (vfo ? 0 : c.Number).ToString(CultureInfo.InvariantCulture) +
@@ -465,13 +470,16 @@ namespace OpenGD77Companion.Preview
                    ((LinkVersion >= 5 && mode != "DMR") ? " sq=" + squelch.ToString(CultureInfo.InvariantCulture) : "") +
                    ((LinkVersion >= 6) ? " au=" + (sound ? "1" : "0") : "") +
                    ((LinkVersion >= 16 && DcOn) ? " dcon=1" : "") +
+                   ((LinkVersion >= 26) ? " dmrid=" + OwnDmrId.ToString(CultureInfo.InvariantCulture) : "") +
                    ((LinkVersion >= 19) ? " tot=" + TimeOut.ToString(CultureInfo.InvariantCulture) + (Latch ? " latch=1" : "") : "") +
                    ((LinkVersion >= 11 && (vfo ? vfoTx : c.Tx) != (vfo ? vfoHz : c.Rx)) ? " tx=" + (vfo ? vfoTx : c.Tx).ToString(CultureInfo.InvariantCulture) : "") +
                    ((LinkVersion >= 11 && mode != "DMR" && (vfo ? vfoRxTone : c.RxTone) != "0") ? " rxtone=" + (vfo ? vfoRxTone : c.RxTone) : "") +
                    ((LinkVersion >= 11 && mode != "DMR" && (vfo ? vfoTxTone : c.TxTone) != "0") ? " txtone=" + (vfo ? vfoTxTone : c.TxTone) : "") +
                    ((LinkVersion >= 18 && reversed) ? " rev=1" : "") +
+                   ((LinkVersion >= 25 && talkaround && (vfo ? vfoTx : c.Tx) != (vfo ? vfoHz : c.Rx)) ? " ta=1" : "") +
                    ((LinkVersion >= 11 && vfo && toneScan) ? " tscan=1" : "") +
-                   ((LinkVersion >= 14 && mode == "DMR") ? " cc=1 myid=" + MyDmrId.ToString(CultureInfo.InvariantCulture) : "") +
+                   ((LinkVersion >= 14 && mode == "DMR") ? " cc=" + colour.ToString(CultureInfo.InvariantCulture) + " myid=" + MyDmrId.ToString(CultureInfo.InvariantCulture) : "") +
+                   ((LinkVersion >= 24 && mode == "DMR") ? " tg=" + talkGroup.ToString(CultureInfo.InvariantCulture) : "") +
                    ((LinkVersion >= 13 && WatchChannel != 0) ? " watch=" + WatchChannel.ToString(CultureInfo.InvariantCulture) + " watchon=" + (WatchOn ? "1" : "0") + ((WatchScan != 0) ? " watchscan=" + WatchScan.ToString(CultureInfo.InvariantCulture) : "") : "") +
                    " lat=33.448400 lon=-112.074000 name=" + (vfo ? "VFO A" : c.Name);
         }
@@ -483,6 +491,8 @@ namespace OpenGD77Companion.Preview
             modeNow = null;
             squelch = 10;
             vfoHz = 0;
+            colour = 1;
+            talkGroup = 3104;
         }
 
         // "FM bw=12.5": the width goes with the mode, from link version 4.
@@ -582,6 +592,26 @@ namespace OpenGD77Companion.Preview
                 }
                 Say("ZONES done n=" + zones.Count.ToString(CultureInfo.InvariantCulture));
             }
+            else if (text.StartsWith("ZONES ch=", StringComparison.Ordinal) && LinkVersion >= 23)
+            {
+                // The zones that hold one channel; All Channels, the last, never.
+                int ch = Field(text, "ch");
+                int n = 0;
+                for (int i = 0; i < zones.Count - 1; i++)
+                {
+                    if (channelsOf[i].Exists(c => c.Number == ch))
+                    {
+                        n++;
+                        Say("ZONE n=" + i.ToString(CultureInfo.InvariantCulture) + " name=" + zones[i]);
+                    }
+                }
+                Say("ZONES done n=" + n.ToString(CultureInfo.InvariantCulture));
+            }
+            else if ((text.StartsWith("ZONEADD ", StringComparison.Ordinal) || text.StartsWith("ZONEDROP ", StringComparison.Ordinal) || text.StartsWith("DELCH ", StringComparison.Ordinal) ||
+                      text.StartsWith("ZONENAME ", StringComparison.Ordinal) || text.StartsWith("DELZONE ", StringComparison.Ordinal)) && LinkVersion >= 23)
+            {
+                Say(text.Substring(0, text.IndexOf(' ')) + " ok", 300); // nothing changes in the pretend lists
+            }
             else if (text.StartsWith("CHANNELS", StringComparison.Ordinal))
             {
                 int z = Field(text, "zone");
@@ -618,12 +648,26 @@ namespace OpenGD77Companion.Preview
                 {
                     Say("SELECT no no such channel", 300);
                 }
+                else if (LinkVersion >= 24 && (Field(text, "ts") > 0 || Field(text, "cc") >= 0 || Field(text, "tg") > 0) && channelsOf[z].Find(x => x.Number == ch).Fm)
+                {
+                    Say("SELECT no FM", 300); // where a DMR station was heard, asked of an FM channel
+                }
                 else
                 {
                     zone = z;
                     channel = ch;
                     scan = 0;
                     OnChannel();
+                    if (LinkVersion >= 24)
+                    {
+                        // Where a DMR station was heard: its time slot,
+                        // colour code and talk group.
+                        int ts = Field(text, "ts"), cc = Field(text, "cc"), tg = Field(text, "tg");
+                        slot = (ts == 1 || ts == 2) ? ts : slot;
+                        colour = (cc >= 0 && cc <= 15) ? cc : colour;
+                        talkGroup = (tg > 0) ? tg : talkGroup;
+                    }
+                    talkaround = false; // it is for the channel it was switched on for
                     Say("SELECT ok", 120);
                     Say(Info(), 130);
                     SayLights(140);
@@ -760,6 +804,18 @@ namespace OpenGD77Companion.Preview
                     Say(Info(), 110);
                 }
             }
+            else if (text.StartsWith("CALLSIGN call=", StringComparison.Ordinal) && LinkVersion >= 26)
+            {
+                OwnCall = text.Substring(14).ToUpperInvariant();
+                Say("CALLSIGN ok", 100);
+                Say(Info(), 110);
+            }
+            else if (text.StartsWith("DMRID ", StringComparison.Ordinal) && LinkVersion >= 26)
+            {
+                OwnDmrId = MyDmrId = Field(text, "id");
+                Say("DMRID ok", 100);
+                Say(Info(), 110);
+            }
             else if (text.StartsWith("LATCH ", StringComparison.Ordinal) && LinkVersion >= 19)
             {
                 if (text != "LATCH on" && text != "LATCH off")
@@ -887,6 +943,28 @@ namespace OpenGD77Companion.Preview
                     sweepOwed = 0;
                     sweepSteppedAt = watch.ElapsedMilliseconds + 70;
                     Say("SWEEP ok", 60);
+                }
+            }
+            else if (text.StartsWith("TALKAROUND ", StringComparison.Ordinal) && LinkVersion >= 25)
+            {
+                // Talkaround: the radio transmitting on the channel's output.
+                PretendChannel c = Current;
+                bool on = text == "TALKAROUND on";
+                if (on && vfoHz == 0 && c.Tx == c.Rx)
+                {
+                    Say("TALKAROUND no simplex", 100);
+                }
+                else
+                {
+                    scan = 0;
+                    talkaround = on;
+                    if (on)
+                    {
+                        reversed = false;
+                    }
+                    Say("TALKAROUND ok", 100);
+                    Say(Info(), 110);
+                    SayLights(120);
                 }
             }
             else if (text.StartsWith("INPUT ", StringComparison.Ordinal) && LinkVersion >= 18)

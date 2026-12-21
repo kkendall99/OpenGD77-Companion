@@ -529,6 +529,15 @@ namespace OpenGD77Companion.Tests
                       again.Find(25544).AprsCalls == "RS0ISS NA1SS" && again.Find(25544).OtherDown == 437550000 && again.Find(25544).Tone == 670,
                       "the list reads back as kept: a change, a satellite removed, one added");
 
+                // The mode the radio is put on it in: FMW unless kept as FMN.
+                again.Find(27607).Narrow = true;
+                again.Save();
+                var narrow = new SatelliteList(folder);
+                narrow.Load();
+                Check(narrow.Find(27607).Mode == "FMN" && narrow.Find(25544).Mode == "FMW" && narrow.Find(7530).Mode == "FMW",
+                      "a satellite's mode reads back as kept, FMW by default");
+                again.Find(27607).Narrow = false;
+
                 // Told before a pass, and the radio put on it by itself: one column, 0, 1 or 2.
                 again.Find(25544).Alarm = true;
                 again.Find(27607).Alarm = again.Find(27607).Go = true;

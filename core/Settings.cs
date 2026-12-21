@@ -88,6 +88,8 @@ namespace OpenGD77Companion.Core
         public const int WaterWaitDefault = 5;
         public bool WaterListen { get; set; }                     // with the other band's receiver when the range allows, so that the radio goes on hearing its channel
         public bool WaterPeaks { get; set; } = true;              // the strongest reading of each frequency stays marked
+        public int WaterReachDb { get; set; } = WaterReachDefault; // Sensitivity: how many dB over the band's noise a signal is red; fewer is more sensitive
+        public const int WaterReachLeast = 16, WaterReachMost = 60, WaterReachDefault = 32;
         public double MapLatitude { get; set; } = double.NaN;
         public double MapLongitude { get; set; } = double.NaN;
         public int MapZoom { get; set; }
@@ -141,6 +143,10 @@ namespace OpenGD77Companion.Core
         // 1 (open) to 21 as the radio counts it; 0: none yet, the VFO's own.
         // A satellite is weak beside a repeater, and its squelch is set once.
         public int SatSquelch { get; set; }
+
+        // Track Live: the radio put on each pass of the list as its
+        // satellite rises, and back after it (MainForm.Satellites.cs).
+        public bool SatLive { get; set; }
 
         public bool HasMapView { get { return !double.IsNaN(MapLatitude) && !double.IsNaN(MapLongitude) && MapZoom > 0; } }
 
@@ -235,6 +241,9 @@ namespace OpenGD77Companion.Core
                         {
                             s.SatPair = n;
                         }
+                        break;
+                    case "SatLive":
+                        s.SatLive = value == "1";
                         break;
                     case "SatSquelch":
                         if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= RadioSettings.SquelchMin && n <= RadioSettings.SquelchMax)
@@ -438,6 +447,12 @@ namespace OpenGD77Companion.Core
                     case "WaterPeaks":
                         s.WaterPeaks = value != "0";
                         break;
+                    case "WaterReachDb":
+                        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= WaterReachLeast && n <= WaterReachMost)
+                        {
+                            s.WaterReachDb = n;
+                        }
+                        break;
                     case "MapOpacity":
                         if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= MapOpacityLeast && n <= 100)
                         {
@@ -509,6 +524,7 @@ namespace OpenGD77Companion.Core
                 "WaterWaitMs=" + WaterWaitMs.ToString(CultureInfo.InvariantCulture),
                 "WaterListen=" + (WaterListen ? "1" : "0"),
                 "WaterPeaks=" + (WaterPeaks ? "1" : "0"),
+                "WaterReachDb=" + WaterReachDb.ToString(CultureInfo.InvariantCulture),
                 "MapLatitude=" + (double.IsNaN(MapLatitude) ? "" : MapLatitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "MapLongitude=" + (double.IsNaN(MapLongitude) ? "" : MapLongitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "MapZoom=" + MapZoom.ToString(CultureInfo.InvariantCulture),
@@ -546,6 +562,7 @@ namespace OpenGD77Companion.Core
                 "SatLowest=" + SatLowest.ToString(CultureInfo.InvariantCulture),
                 "SatPair=" + SatPair.ToString(CultureInfo.InvariantCulture),
                 "SatSquelch=" + SatSquelch.ToString(CultureInfo.InvariantCulture),
+                "SatLive=" + (SatLive ? "1" : "0"),
             };
             Directory.CreateDirectory(folder);
             File.WriteAllLines(Path.Combine(folder, FileName), lines.ToArray(), Encoding.UTF8);

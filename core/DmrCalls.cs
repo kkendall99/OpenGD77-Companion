@@ -107,6 +107,9 @@ namespace OpenGD77Companion.Core
         public int ColourCode = -1;
         public long FrequencyHz;
         public string Channel = "";       // the channel's name as the radio said it, or VFO A / VFO B
+        public int Zone = -2;             // the zone the radio was in, -1 on its VFO; -2 not known (a call kept before 1.18)
+        public int ChannelNumber;         // the channel's number in the codeplug; 0 on the VFO and when not known
+        public long TxHz;                 // the frequency the radio would have answered on (a repeater's input); 0 not known
         public string RadioName = "";     // the radio's name for the caller; "" when it had only the number
         public int Dbm = NoSignal;        // the strongest reading of the radio's meter while it lasted
         public bool Going;                // the station is talking now
@@ -216,6 +219,9 @@ namespace OpenGD77Companion.Core
                 ColourCode = (radio != null) ? radio.ColourCode : -1,
                 FrequencyHz = (radio != null) ? radio.FrequencyHz : 0,
                 Channel = (radio != null) ? radio.ChannelName : "",
+                Zone = (radio != null) ? radio.Zone : -2,
+                ChannelNumber = (radio != null && radio.Zone >= 0) ? radio.Channel : 0,
+                TxHz = (radio == null) ? 0 : (radio.TxHz > 0) ? radio.TxHz : radio.FrequencyHz,
                 RadioName = said.Name,
                 Going = true,
             };
@@ -448,8 +454,11 @@ namespace OpenGD77Companion.Core
         // When it began (UTC), how long, the caller, tg or pc (pcme: a private
         // call to this radio), the talk group or ID called, the slot, the
         // colour code, the frequency, the strongest signal ("" not known), the
-        // channel's name, and last the radio's name for the caller, which may
-        // hold spaces. Tab-separated; a later version may add fields after.
+        // channel's name, and the radio's name for the caller, which may hold
+        // spaces. Since 1.18 three more, so that the radio can be put back
+        // where the call was heard: the zone (-1 the VFO), the channel's
+        // number in the codeplug, and the frequency the radio transmitted on
+        // there. Tab-separated; a later version may add fields after.
         private static string Line(DmrCall c)
         {
             return string.Join("\t", new[]
@@ -465,6 +474,9 @@ namespace OpenGD77Companion.Core
                 c.HasSignal ? c.Dbm.ToString(CultureInfo.InvariantCulture) : "",
                 Clean(c.Channel),
                 Clean(c.RadioName),
+                c.Zone.ToString(CultureInfo.InvariantCulture),
+                c.ChannelNumber.ToString(CultureInfo.InvariantCulture),
+                c.TxHz.ToString(CultureInfo.InvariantCulture),
             });
         }
 
@@ -492,6 +504,17 @@ namespace OpenGD77Companion.Core
             {
                 return null;
             }
+            int zone = -2, number = 0;
+            long txHz = 0;
+            if (f.Length < 14 ||
+                !int.TryParse(f[11], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out zone) ||
+                !int.TryParse(f[12], NumberStyles.None, CultureInfo.InvariantCulture, out number) ||
+                !long.TryParse(f[13], NumberStyles.None, CultureInfo.InvariantCulture, out txHz))
+            {
+                zone = -2; // a call kept before 1.18: where it was heard is known by the channel's name and frequency alone
+                number = 0;
+                txHz = 0;
+            }
             return new DmrCall
             {
                 StartUtc = start,
@@ -506,6 +529,9 @@ namespace OpenGD77Companion.Core
                 Dbm = int.TryParse(f[8], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out dbm) ? dbm : DmrCall.NoSignal,
                 Channel = f[9],
                 RadioName = f[10],
+                Zone = zone,
+                ChannelNumber = number,
+                TxHz = txHz,
             };
         }
     }

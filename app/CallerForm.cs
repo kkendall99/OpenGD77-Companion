@@ -7,6 +7,12 @@
 // under it their calls, the newest first, with Play where a call was
 // recorded. Opened by a double-click on the DMR page; kept up to date while
 // open. One window per DMR ID. The look of the station window (StationForm).
+//
+// Two keys write to them. Send text opens the Messages page with To filled
+// in and leaves the radio where it is. Tune radio and text first puts the
+// radio where they were last heard (the list's top row: its channel, time
+// slot, colour code and talk group), then does the same; the window closes
+// once the radio is there, and says here why when the radio would not go.
 
 using System;
 using System.Collections.Generic;
@@ -33,6 +39,10 @@ namespace OpenGD77Companion
         private readonly Facts about;
         private readonly DataList list;
         private readonly FlatButton qrz;
+        private readonly FlatButton tune;
+        private readonly Panel saidHost;
+        private readonly Notice said;
+        private readonly ToolTip tips = new ToolTip();
         private List<Row> rows = new List<Row>();
         private string title = "";
         private string heardText = "";
@@ -43,6 +53,7 @@ namespace OpenGD77Companion
         public event Action<DmrCall> PlayAsked;
         public event Action<string> QrzAsked;
         public event Action<int> TextAsked;   // Send text: the Messages page on DMR, to this caller
+        public event Action<DmrCall> TuneTextAsked;   // Tune radio and text: the radio where this call of theirs, the last, was heard; then as Send text
 
         public CallerForm(int id, float scale)
         {
@@ -57,7 +68,7 @@ namespace OpenGD77Companion
             Icon = Program.WindowIcon() ?? Icon;
             Rectangle screen = Screen.PrimaryScreen.WorkingArea;
             ClientSize = new Size(Math.Min(S(900), screen.Width - S(60)), Math.Min(S(600), screen.Height - S(100)));
-            MinimumSize = new Size(Math.Min(S(600), screen.Width), Math.Min(S(400), screen.Height));
+            MinimumSize = new Size(Math.Min(S(740), screen.Width), Math.Min(S(400), screen.Height)); // the four keys side by side
             StartPosition = FormStartPosition.Manual; // placed by the main window, over itself
             ShowInTaskbar = false;
 
@@ -91,14 +102,29 @@ namespace OpenGD77Companion
                 Close(); // the message is written on the Messages page: this window has done its part
                 TextAsked?.Invoke(id);
             };
+            tips.SetToolTip(text, "Write to them from the channel the radio is on now.\nThe radio is not moved.");
+            tune = new FlatButton { Text = "Tune radio and text", Icon = Glyph.Radio };
+            tune.FitWidth();
+            tune.Click += (s, e) =>
+            {
+                if (rows.Count == 0)
+                {
+                    Say("No call of this caller is kept, so where they were heard is not known.");
+                    return;
+                }
+                Say("");
+                TuneTextAsked?.Invoke(rows[0].Call);
+            };
             buttons.Resize += (s, e) =>
             {
                 int y = S(12);
                 close.Location = new Point(buttons.Width - S(16) - close.Width, y);
                 qrz.Location = new Point(close.Left - S(10) - qrz.Width, y);
                 text.Location = new Point(S(16), y); // at the left: QRZ comes and goes
+                tune.Location = new Point(text.Right + S(10), y);
             };
             buttons.Controls.Add(text);
+            buttons.Controls.Add(tune);
             buttons.Controls.Add(qrz);
             buttons.Controls.Add(close);
             CancelButton = close;
@@ -116,6 +142,7 @@ namespace OpenGD77Companion
             list.Add("Talk group", S(170));
             list.Add("Channel", S(150), fill: true);
             list.Add("TS", S(50));
+            list.Add("CC", S(50)).HeadTip = "The colour code the call was heard with";
             list.Add("Length", S(80), right: true);
             list.Add("Signal", S(150));
             ListColumn play = list.Add("Play", S(70));
@@ -125,7 +152,7 @@ namespace OpenGD77Companion
             list.LookAt = row => new RowLook { Tone = (row < rows.Count && rows[row].Call.Going) ? Tone.Green : Tone.None };
             list.CellClicked += (row, column) =>
             {
-                if (column == 6 && row < rows.Count && rows[row].Recorded)
+                if (column == 7 && row < rows.Count && rows[row].Recorded)
                 {
                     PlayAsked?.Invoke(rows[row].Call);
                 }
@@ -143,9 +170,41 @@ namespace OpenGD77Companion
             body.Controls.Add(new Panel { Dock = DockStyle.Top, Height = S(12), BackColor = Theme.Page });
             body.Controls.Add(aboutCard);
 
+            // Over the keys: why the radio would not go where Tune radio and
+            // text sends it. No room is kept for it: it is seldom said.
+            saidHost = new Panel { Dock = DockStyle.Bottom, Height = 0, BackColor = Theme.Page, Visible = false };
+            said = new Notice { Plain = true, Tone = Tone.Amber, Location = new Point(S(16), S(4)) };
+            saidHost.Controls.Add(said);
+            saidHost.Resize += (s, e) => PlaceSaid();
+
             Controls.Add(body);
+            Controls.Add(saidHost);
             Controls.Add(buttons);
             Controls.Add(band);
+        }
+
+        // Said over the keys, in amber; "" takes it away.
+        public void Say(string text)
+        {
+            text = text ?? "";
+            said.Say(text, Tone.Amber);
+            saidHost.Visible = text.Length > 0;
+            PlaceSaid();
+        }
+
+        private void PlaceSaid()
+        {
+            if (!saidHost.Visible)
+            {
+                return;
+            }
+            said.Width = Math.Max(S(80), saidHost.Width - S(32));
+            said.Fit();
+            int need = said.Height + S(6);
+            if (saidHost.Height != need)
+            {
+                saidHost.Height = need;
+            }
         }
 
         private sealed class BandPanel : Panel
@@ -208,8 +267,10 @@ namespace OpenGD77Companion
                 case 3:
                     return new Cell { Text = (c.Slot > 0) ? c.Slot.ToString(CultureInfo.InvariantCulture) : "", Soft = true };
                 case 4:
-                    return new Cell { Text = Recording.LengthText(c.Ms), Bold = c.Going };
+                    return new Cell { Text = (c.ColourCode >= 0) ? c.ColourCode.ToString(CultureInfo.InvariantCulture) : "", Soft = true };
                 case 5:
+                    return new Cell { Text = Recording.LengthText(c.Ms), Bold = c.Going };
+                case 6:
                     return new Cell { Text = c.HasSignal ? RadioMeter.SText(c.Dbm) + "  " + c.Dbm.ToString(CultureInfo.InvariantCulture) + " dBm" : "", Soft = true };
                 default:
                     return r.Recorded ? new Cell { Chip = Glyph.Play, ChipTone = Tone.Grey, Bare = true } : default(Cell);
@@ -278,12 +339,45 @@ namespace OpenGD77Companion
             }
             about.Set(facts);
             band.Invalidate();
+            tips.SetToolTip(tune, TuneTip());
 
             int picked = list.SelectedIndex;
             string was = (picked >= 0 && picked < rows.Count) ? rows[picked].Call.Key : null;
             list.RowCount = rows.Count;
             list.SelectedIndex = (was != null) ? rows.FindIndex(r => r.Call.Key == was) : -1;
             list.Reload();
+        }
+
+        // What Tune radio and text will do, one fact to a line: where the
+        // top row says they were last heard.
+        private string TuneTip()
+        {
+            if (rows.Count == 0)
+            {
+                return "Puts the radio where they were last heard, then opens Messages to write to them.";
+            }
+            Row r = rows[0];
+            DmrCall c = r.Call;
+            var lines = new List<string>
+            {
+                "Puts the radio where " + title + " was last heard,",
+                "then opens Messages to write to them:",
+                "",
+                "Channel    " + ((c.Channel.Length > 0) ? c.Channel : RadioSettings.FrequencyText(c.FrequencyHz) + " MHz"),
+            };
+            if (c.Slot > 0)
+            {
+                lines.Add("Time slot    " + c.Slot.ToString(CultureInfo.InvariantCulture));
+            }
+            if (c.ColourCode >= 0)
+            {
+                lines.Add("Colour code    " + c.ColourCode.ToString(CultureInfo.InvariantCulture));
+            }
+            if (!c.Private)
+            {
+                lines.Add("Talk group    " + r.TalkGroup);
+            }
+            return string.Join("\n", lines);
         }
 
         private static void Add(List<KeyValuePair<string, string>> facts, string name, string value)

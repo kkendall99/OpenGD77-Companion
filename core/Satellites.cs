@@ -12,7 +12,8 @@
 // ARISS's pages of November and December 2026); the person adds, changes and
 // removes satellites, and can put the built-in ones back, keeping their own.
 // Kept in Satellites\satellites.txt in the data folder, one to a line,
-// separated by tabs.
+// separated by tabs. Each has its mode, FMW (25 kHz, as amateur FM satellites
+// send: the default) or FMN, which the radio is put on it in.
 //
 // The orbit data: Satellites\orbits.csv, CelesTrak's CSV as fetched
 // (app/OrbitFetcher.cs), or written from elements read from a file. Matched
@@ -46,6 +47,10 @@ namespace OpenGD77Companion.Core
         public string OtherUse = "";    // what the third pair is for
         public string Note = "";
         public bool BuiltIn;            // came with the program
+        public bool Narrow;             // the radio is put on it in FMN (12.5 kHz); otherwise FMW, as amateur FM satellites send
+
+        // The mode the radio is put on it in: FMW or FMN (RadioSettings.Modes).
+        public string Mode { get { return Narrow ? "FMN" : "FMW"; } }
 
         public bool HasVoice { get { return VoiceDown > 0 || VoiceUp > 0; } }
         public bool HasAprs { get { return AprsDown > 0 || AprsUp > 0; } }
@@ -128,7 +133,7 @@ namespace OpenGD77Companion.Core
         public const string FileName = "satellites.txt";
         private const string Heading = "# OpenGD77 Companion satellites, one to a line, tab between fields: catalogue, name, " +
                                        "show, alarm (1: told a minute before it rises, 2: and the radio goes to it), voice receive Hz, voice send Hz, tone, arm tone, APRS receive Hz, APRS send Hz, " +
-                                       "APRS path, callsigns, other receive Hz, other send Hz, other use, note, built in, name to look for";
+                                       "APRS path, callsigns, other receive Hz, other send Hz, other use, note, built in, name to look for, mode (FMW or FMN)";
 
         private readonly string folder;
         public readonly List<SatelliteEntry> Items = new List<SatelliteEntry>();
@@ -320,7 +325,7 @@ namespace OpenGD77Companion.Core
                 e.Catalogue.ToString(CultureInfo.InvariantCulture), Clean(e.Name), e.Show ? "1" : "0", e.Alarm ? (e.Go ? "2" : "1") : "0",
                 Hz(e.VoiceDown), Hz(e.VoiceUp), e.Tone.ToString(CultureInfo.InvariantCulture), e.ArmTone.ToString(CultureInfo.InvariantCulture),
                 Hz(e.AprsDown), Hz(e.AprsUp), Clean(e.AprsPath), Clean(e.AprsCalls),
-                Hz(e.OtherDown), Hz(e.OtherUp), Clean(e.OtherUse), Clean(e.Note), e.BuiltIn ? "1" : "0", Clean(e.Match),
+                Hz(e.OtherDown), Hz(e.OtherUp), Clean(e.OtherUse), Clean(e.Note), e.BuiltIn ? "1" : "0", Clean(e.Match), e.Mode,
             });
         }
 
@@ -357,6 +362,7 @@ namespace OpenGD77Companion.Core
                 Note = at(15),
                 BuiltIn = at(16) == "1",
                 Match = at(17),
+                Narrow = at(18).Equals("FMN", StringComparison.OrdinalIgnoreCase),   // a line written before 1.18 has none: FMW
             };
             return (e.Name.Length > 0 || e.Catalogue > 0) ? e : null;
         }

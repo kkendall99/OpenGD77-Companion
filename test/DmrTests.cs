@@ -58,6 +58,13 @@ namespace OpenGD77Companion.Tests
             s = RadioStatus.Parse("INFO v=13 fw=1.8 call=KK7TST ssid=9 path=WIDE1-1 freq=442800000 mode=DMR heard=0 good=0 lost=0 zone=0 ch=1 sq=10 cc=1 au=0 name=BM Phoenix");
             Check(s != null && !s.KnowsCalls && s.MyDmrId == 0, "version 13 does not say who is talking");
             Equal("KD7YCX Edition v1.9 or later", Connection.FirmwareForCalls, "the firmware the DMR page asks for");
+            s = RadioStatus.Parse("INFO v=26 fw=1.9 call=KD7YCX ssid=0 path=WIDE1-1 freq=144390000 mode=FM tot=180 dmrid=3186234 zone=0 ch=1 name=APRS");
+            Check(s != null && s.KnowsOwnIds && s.DmrId == 3186234 && s.MyDmrId == 0, "version 26 says the DMR ID on FM too");
+            string wrong;
+            Equal("KD7YCX", RadioStatus.CleanCallsign(" kd7ycx ", out wrong), "a callsign as typed");
+            Check(RadioStatus.CleanCallsign("KD7YCX-9", out wrong) == null && wrong.Contains("SSID"), "with an SSID: " + wrong);
+            Check(RadioStatus.CleanCallsign("PHOENIX", out wrong) == null && RadioStatus.CleanCallsign("HELLO", out wrong) == null, "words are no callsign");
+            Check(RadioStatus.CleanDmrId("3186234", out wrong) == 3186234 && RadioStatus.CleanDmrId("318623401", out wrong) == 0 && RadioStatus.CleanDmrId("KD7YCX", out wrong) == 0, "a DMR ID as typed");
         }
 
         private static RadioStatus DmrRadio(string channel, long hz, int ch)
@@ -156,6 +163,13 @@ namespace OpenGD77Companion.Tests
             Check(newest.Private && !newest.ForMe && newest.To == 3104999, "newest first, a private call kept as one");
             Check(list.Items[1].Private && list.Items[1].ForMe, "a private call for me kept as one");
             Check(list.Find(first.Key) != null && list.Find("none") == null, "found by its key");
+            // Where it was heard, kept since 1.18 so that the radio can be put
+            // back there: the zone, the channel's number, the frequency answered on.
+            Check(first.Zone == 0 && first.ChannelNumber == 1 && first.TxHz == 442800000, "its zone, channel number and transmit frequency: " + first.Zone + " " + first.ChannelNumber + " " + first.TxHz);
+            DmrCall old = DmrCallList.Parse("2026-12-01T10:00:00.000Z\t1000\t3104123\ttg\t3104\t1\t1\t442800000\t-80\tBM Phoenix\t");
+            Check(old != null && old.Zone == -2 && old.ChannelNumber == 0 && old.TxHz == 0 && old.Channel == "BM Phoenix", "a call kept before 1.18 is read, where it was heard known by name and frequency alone");
+            DmrCall offset = DmrCallList.Parse("2026-12-01T10:00:00.000Z\t1000\t3104123\ttg\t3104\t2\t7\t447500000\t-80\tVFO A\tW7ABC Kevin\t-1\t0\t442500000");
+            Check(offset != null && offset.Zone == -1 && offset.ChannelNumber == 0 && offset.TxHz == 442500000 && offset.RadioName == "W7ABC Kevin", "one heard on the VFO through a repeater");
             string problem;
             Equal(2, list.Delete(new[] { list.Items[0], list.Items[1] }, out problem), "two deleted");
             Check(problem == null, "the file written again: " + problem);
@@ -462,6 +476,41 @@ namespace OpenGD77Companion.Tests
                 r.Sim.Set("talker=");
                 r.Sim.Set("busy=0");
                 r.Run(500);
+
+                // The radio put where a station was heard (link 24): the
+                // channel with the call's time slot, colour code and talk
+                // group in one request, and INFO says all three.
+                var answers = new List<string>();
+                Action<int, int, string> onSelect = (z, c, result) => answers.Add(z + " " + c + " " + result);
+                r.Link.SelectFinished += onSelect;
+                Check(radio().KnowsDmrPlace, "the firmware takes a station's time slot, colour code and talk group: link " + radio().Version);
+                Check(r.Link.Select(3, 4, 2, 7, 3100), "asked");
+                Check(r.RunUntil(() => answers.Count == 1, 2000) && answers[0] == "3 4 ok", "answered ok: " + string.Join(", ", answers));
+                Check(r.RunUntil(() => radio().Channel == 4 && radio().Mode == "DMR" && radio().Slot == 2 && radio().ColourCode == 7 && radio().TalkGroup == 3100 && radio().PrivateTo == 0, 2000),
+                      "the radio says it is there: " + radio().Text);
+                Check(r.Link.Select(0, 2, 0, -1, 3100) && r.RunUntil(() => answers.Count == 2, 2000) && answers[1] == "0 2 FM" && radio().Channel == 4,
+                      "an FM channel is not gone to for a talk group: " + string.Join(", ", answers));
+                Check(r.Link.Select(3, 4, 0, -1, 0) && r.RunUntil(() => answers.Count == 3 && radio().TalkGroup == 3104, 2000), "a plain change of channel brings the channel's own talk group: " + radio().Text);
+                Check(!r.Link.Select(3, 4, 3, 1, 0) && !r.Link.Select(3, 4, 1, 16, 0) && !r.Link.TuneDmr(0, 0, 1, 1, 9), "a slot, a colour code or a frequency there is not is not asked");
+                Check(r.Link.TuneDmr(447500000, 442500000, 2, 7, 3100) &&
+                      r.RunUntil(() => radio().IsVfo && radio().FrequencyHz == 447500000 && radio().TxHz == 442500000 && radio().Slot == 2 && radio().ColourCode == 7 && radio().TalkGroup == 3100, 2000),
+                      "the VFO tuned to a station's frequency, offset, slot, colour code and talk group: " + radio().Text);
+                r.Link.SelectFinished -= onSelect;
+                r.Link.Select(0, 1);
+                r.Run(500);
+
+                // This station's DMR ID and callsign, written from here (link 26).
+                string callBefore = radio().Call;
+                var set = new List<string>();
+                Action<string, string, string> onSet = (what, value, result) => set.Add(what + " " + value + " " + result);
+                r.Link.SetFinished += onSet;
+                Check(radio().DmrId == 3104555 && r.Link.DmrId(3186234), "the DMR ID asked for");
+                Check(r.RunUntil(() => radio().DmrId == 3186234 && radio().MyDmrId == 0, 3000), "the radio has the new DMR ID, said on FM too: " + radio().Text);
+                Check(r.Link.Callsign("w7abc") && r.RunUntil(() => radio().Call == "W7ABC", 3000), "and the new callsign: " + radio().Text);
+                Check(set.Contains("DMRID 3186234 ok") && set.Contains("CALLSIGN W7ABC ok"), "both answered: " + string.Join(", ", set));
+                Check(!r.Link.Callsign("W7ABC-9") && !r.Link.DmrId(0), "no callsign with an SSID, no DMR ID 0");
+                Check(r.Link.DmrId(3104555) && r.Link.Callsign(callBefore) && r.RunUntil(() => radio().Call == callBefore && radio().DmrId == 3104555, 5000), "and back");
+                r.Link.SetFinished -= onSet;
             }
             finally
             {

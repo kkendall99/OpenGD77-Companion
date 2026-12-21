@@ -1206,20 +1206,22 @@ namespace OpenGD77Companion
         }
 
         // Twenty-five times a second, from the clock of the lights: the deck,
-        // the REC flag on the band's display and the REC badge on the tab, and
-        // a recording that would not play.
+        // the REC flag on the band's display, on the tab the REC badge while
+        // recording and a red dot while recording is on and waiting for the
+        // squelch to open, and a recording that would not play.
         private void ShowAudio(LinkSnapshot s, bool connected)
         {
             if (deck == null)
             {
                 return;
             }
-            header.SetRecordOn(settings.Record && connected && s.Radio.KnowsSound);
-            string badge = (connected && s.RecordingNow) ? "REC" : ""; // no count: only REC while recording
+            bool armed = settings.Record && connected && s.Radio.KnowsSound;
+            header.SetRecordOn(armed);
+            string badge = (connected && s.RecordingNow) ? "REC" : (armed ? HeaderTab.Dot : ""); // no count
             if (badge != audioBadge)
             {
                 audioBadge = badge;
-                SetBadge(audioPage, badge, (badge == "REC") ? Tone.Red : Tone.None);
+                SetBadge(audioPage, badge, (badge.Length > 0) ? Tone.Red : Tone.None);
             }
             string problem = (s != null) ? s.ClipProblem : null;
             if (problem != null && problem != clipProblemSaid)

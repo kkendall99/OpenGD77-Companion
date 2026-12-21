@@ -42,9 +42,9 @@ namespace OpenGD77Companion
         private readonly Asked<int> ssidAsked = new Asked<int>(windowClock);
         private string ssidProblem;    // why the radio refused the last one asked; null when it did not
 
-        private SettingGroup BuildSsidGroup()
+        // Its two lines in the Station group (MainForm.Station.cs).
+        private void AddSsidLines(SettingGroup group)
         {
-            SettingGroup group = SettingsGroup("Station SSID");
             ssidChoice = new ChoiceButton { AccessibleName = "SSID", Compact = true };
             ssidChoice.SetChoices(SsidChoices, 0);
             ssidChoice.Enabled = false;
@@ -53,10 +53,7 @@ namespace OpenGD77Companion
             AddSettings(ssidChoice, ssidState);
             group.Lines.Add(NamedLine("SSID", (x, y, right) => Middle(ssidChoice, x, y)));
             group.Lines.Add(NamedLine("Sends as", (x, y, right) => ssidState.SetBounds(x, y, Math.Max(0, right - x), SettingWords)));
-            group.Lines.Add(NoteLine("Tells other stations what kind of station this is. Kept on the radio (Radio Setup > APRS Settings), " +
-                                     "so its own beacons use it too. Changing it here needs firmware " + Connection.FirmwareForSsid + "."));
-            UpdateSettingsSsid();
-            return group;
+            settingsTips.SetToolTip(ssidChoice, "Tells other APRS stations what kind of station this is");
         }
 
         private void AskSsid(int ssid)
@@ -105,7 +102,7 @@ namespace OpenGD77Companion
             {
                 ssidAsked.Clear();
                 ssidProblem = null;
-                text = "Not connected: connect the radio to see or change it";
+                text = (radio == null) ? "" : "Nothing: the radio has no callsign";
             }
             else
             {
@@ -125,7 +122,7 @@ namespace OpenGD77Companion
                 }
                 else if (!radio.KnowsSsid)
                 {
-                    text = call + " (change it on the radio: its firmware is too old for this)";
+                    text = call + " (change the SSID on the radio: its firmware is too old for this)";
                 }
                 else
                 {

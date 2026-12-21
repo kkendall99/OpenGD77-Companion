@@ -221,6 +221,8 @@ namespace OpenGD77Companion
                     StartDmrMessageTo(c.Id);
                 }
             });
+            ToolStripItem tuneIt = Menus.Add(menu, "Tune the radio to this call", () => PutRadioOnDmrCall(SelectedDmrCall(), false, null));
+            ToolStripItem tuneTextIt = Menus.Add(menu, "Tune the radio to this call, then send the caller a text message", () => PutRadioOnDmrCall(SelectedDmrCall(), true, null));
             ToolStripItem qrzIt = Menus.Add(menu, "Open the caller's page on qrz.com", () => OpenDmrQrz(SelectedDmrCall()));
             Menus.Add(menu, "Copy the caller's DMR ID", () =>
             {
@@ -239,6 +241,11 @@ namespace OpenGD77Companion
                 {
                     playIt.Visible = RecordingOfCall(c) != null;
                     qrzIt.Visible = DmrQrzCallsign(c) != null;
+                    // Where the radio would go: its channel, time slot and talk group.
+                    string where = ((c.Channel.Length > 0) ? c.Channel : RadioSettings.FrequencyText(c.FrequencyHz) + " MHz") +
+                                   ((c.Slot > 0) ? ", TS " + c.Slot.ToString(CultureInfo.InvariantCulture) : "") + (c.Private ? "" : ", " + DmrTalkGroupOf(c));
+                    tuneIt.Text = "Tune the radio to this call: " + where;
+                    tuneIt.Visible = tuneTextIt.Visible = c.FrequencyHz > 0;
                 }
                 deleteAll.Visible = dmrTicked.Count > 0;
                 deleteAll.Text = "Delete the " + Count(dmrTicked.Count, "selected call", "selected calls");
@@ -871,6 +878,7 @@ namespace OpenGD77Companion
                 dmrOldFirmware = old;
                 RefreshDmrNow();
             }
+            ShowRadioTalkGroup(connected ? s.Radio : null);
             DmrCall going = connected ? s.DmrCall : null;
             if (going == null)
             {
@@ -941,6 +949,8 @@ namespace OpenGD77Companion
                 f.PlayAsked += PlayDmrCall;
                 f.QrzAsked += call => OpenQrz(call);
                 f.TextAsked += StartDmrMessageTo;
+                CallerForm asker = f;
+                f.TuneTextAsked += last => PutRadioOnDmrCall(last, true, asker);
                 int id = c.Id;
                 f.FormClosed += (s, e) => callerForms.Remove(id);
                 callerForms[id] = f;

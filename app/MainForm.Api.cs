@@ -128,7 +128,9 @@ namespace OpenGD77Companion
                     ApiEvent("answer", () => new JsonObject { { "what", what }, { "value", value }, { "result", result } });
                 }
                 if (result == "ok" && (what == Connection.SetNewZone || what == Connection.SetNewChannel || what == Connection.SetEditChannel ||
-                                       what == Connection.SetTgList || what == Connection.SetTgName))
+                                       what == Connection.SetTgList || what == Connection.SetTgName ||
+                                       what == Connection.SetZoneAdd || what == Connection.SetZoneDrop || what == Connection.SetDeleteChannel ||
+                                       what == Connection.SetZoneName || what == Connection.SetDeleteZone))
                 {
                     ApiEvent("channels", () => new JsonObject { { "changed", what } });
                 }
@@ -153,6 +155,12 @@ namespace OpenGD77Companion
                     apiTgLists = list;
                 }
                 ApiFinish("TGLISTS", null, (list != null) ? "ok" : "not sent");
+            };
+            worker.ZonesOfListed += (channel, list) =>
+            {
+                apiZonesOf = list;
+                apiZonesOfChannel = channel;
+                ApiFinish("ZONESOF", channel.ToString(CultureInfo.InvariantCulture), (list != null) ? "ok" : "not sent");
             };
             worker.PacketReceived += (frame, bytes, when, on) => ApiPacketHeard(frame);
             worker.RecordingMade += r => ApiEvent("recording", () => ApiRecording(r));
@@ -909,6 +917,8 @@ namespace OpenGD77Companion
             R("POST", "/api/radio/frequency", "Tune the VFO: {\"hz\": 146520000} or {\"mhz\": 146.52}, with \"mode\" and \"squelch\" if wanted", ApiFrequency);
             R("POST", "/api/radio/offset", "Offset and tone of the VFO or the channel the radio is on: {\"offsetHz\", \"tone\", \"toneSquelch\"}", ApiOffset);
             R("POST", "/api/radio/tonescan", "Find the tone of a signal heard: {\"input\": true} listens on the repeater's input", ApiToneScan);
+            R("POST", "/api/radio/callsign", "This station's callsign, in the radio: {\"callsign\"}", ApiCallsign);
+            R("POST", "/api/radio/dmrid", "This station's DMR ID, in the radio: {\"dmrId\": 3186234}", ApiDmrId);
             R("POST", "/api/radio/ssid", "This station's APRS SSID, in the radio: {\"ssid\": 0 to 15}", ApiSsid);
 
             // Channels
@@ -916,10 +926,16 @@ namespace OpenGD77Companion
             R("POST", "/api/zones", "Add a zone: {\"name\"}", ApiNewZone);
             R("GET", "/api/zones/{zone}/channels", "A zone's channels; the zone by number or name", ApiZoneChannels);
             R("GET", "/api/channels", "Every channel (All Channels)", (r, c) => ApiZoneChannelsOf(r, c, null));
-            R("POST", "/api/channels", "Add a channel: {\"name\", \"zone\", \"rxHz\", \"txHz\", \"mode\", \"rxTone\", \"txTone\", \"colourCode\", \"slot\", \"talkGroup\", \"tgList\", \"power\"}", ApiNewChannel);
+            R("POST", "/api/channels", "Add a channel: {\"name\", \"zone\", \"rxHz\", \"txHz\", \"mode\", \"rxTone\", \"txTone\", \"colourCode\", \"slot\", \"talkGroup\", \"tgList\", \"power\", \"rxOnly\"}", ApiNewChannel);
             R("GET", "/api/channels/{number}", "One channel, by its number in the codeplug", ApiChannel);
             R("PUT", "/api/channels/{number}", "Change a channel: any of the fields of POST /api/channels", ApiEditChannel);
             R("PUT", "/api/channels/{number}/skip", "Leave it out of the radio's scan, or put it back: {\"skip\": true or false}", ApiSkip);
+            R("DELETE", "/api/channels/{number}", "Delete a channel from the radio: it leaves every zone it is in", ApiDeleteChannel);
+            R("GET", "/api/channels/{number}/zones", "The zones a channel is in, read from the radio", ApiChannelZones);
+            R("PUT", "/api/channels/{number}/zones/{zone}", "Put a channel in a zone; the zone by number or name", (r, c) => ApiZoneChannel(r, c, true));
+            R("DELETE", "/api/channels/{number}/zones/{zone}", "Take a channel out of a zone; it stays in the radio", (r, c) => ApiZoneChannel(r, c, false));
+            R("PUT", "/api/zones/{zone}", "Rename a zone: {\"name\"}; the zone by number or name", ApiRenameZone);
+            R("DELETE", "/api/zones/{zone}", "Delete a zone; its channels stay in the radio", ApiDeleteZone);
             R("GET", "/api/watch", "Channel Watch as the radio has it", ApiWatch);
             R("PUT", "/api/watch", "Channel Watch: {\"channel\", \"active\", \"scanOutput\", \"scanInput\"}", ApiSetWatch);
             R("GET", "/api/talkgroups", "The radio's TG lists, read from it", ApiTalkGroups);
@@ -963,6 +979,7 @@ namespace OpenGD77Companion
             R("POST", "/api/recordings/delete", "Delete several: {\"files\": [...]}", ApiDeleteRecordings);
             R("GET", "/api/dmr/calls", "DMR calls heard, newest first, the station talking now first: ?limit=, ?before=, ?search=", ApiDmrCalls);
             R("POST", "/api/dmr/calls/delete", "Delete DMR calls from the list: {\"keys\": [...]}, as GET /api/dmr/calls names them", ApiDeleteDmrCalls);
+            R("POST", "/api/dmr/calls/tune", "Put the radio where a call was heard, its channel, time slot, colour code and talk group: {\"key\": \"...\"}", ApiDmrTune);
             R("GET", "/api/dmr/callers/{id}", "What RadioID.net's list says of a DMR ID, and its calls heard", ApiDmrCaller);
             R("GET", "/api/dmr/names", "The names list: how many, its date, a fetch going, or why the last failed", ApiDmrNames);
             R("POST", "/api/dmr/names/fetch", "Look for a newer names list now (Fetch now on the Settings page)", ApiDmrFetch);
@@ -1000,6 +1017,8 @@ namespace OpenGD77Companion
             R("GET", "/api/satellites/track", "The satellite the radio is kept on, if any", (r, c) => ApiResponse.Json(ApiSatTrackState()));
             R("POST", "/api/satellites/track", "Put the radio on a satellite's pass and follow its shift: {\"satellite\", \"use\": \"voice\", \"aprs\" or \"other\"}", ApiSatTrack);
             R("DELETE", "/api/satellites/track", "Put the radio back where it was (Back)", ApiSatUntrack);
+            R("POST", "/api/satellites/live", "Track Live on: the radio put on each listed pass as its satellite rises", (r, c) => ApiSatLive(true));
+            R("DELETE", "/api/satellites/live", "Track Live off", (r, c) => ApiSatLive(false));
             R("POST", "/api/satellites/arm", "Arm the satellite the radio is on: two seconds of its arm tone", ApiSatArm);
             R("POST", "/api/satellites/beacon", "Send this station's place through the satellite the radio is on", ApiSatBeacon);
             R("GET", "/api/satellites/orbits", "The orbit data: how many satellites, when fetched, a fetch going", ApiSatOrbits);
@@ -1095,6 +1114,7 @@ namespace OpenGD77Companion
                 { "call", r.Call },
                 { "ssid", r.Ssid },
                 { "callWithSsid", r.CallWithSsid },
+                { "dmrId", (r.DmrId > 0) ? (object)r.DmrId : null },
                 { "path", r.Path },
                 { "vfo", r.IsVfo },
                 { "zone", r.Zone },
@@ -1112,6 +1132,8 @@ namespace OpenGD77Companion
                 { "squelch", r.Squelch },
                 { "slot", r.Slot },
                 { "colourCode", r.ColourCode },
+                { "talkGroup", (r.TalkGroup > 0) ? (object)r.TalkGroup : null },
+                { "privateTo", (r.PrivateTo > 0) ? (object)r.PrivateTo : null },
                 { "location", r.HasLocation ? new JsonObject { { "latitude", r.Latitude }, { "longitude", r.Longitude } } : null },
                 { "packetsHeard", r.Heard },
                 { "packetsGood", r.Good },
@@ -1849,6 +1871,62 @@ namespace OpenGD77Companion
                                                  : WhyNot(result, "The radio is not connected.", "The radio did not change the SSID: ")));
         }
 
+        private ApiResponse ApiCallsign(ApiRequest r, ApiCall call)
+        {
+            ApiResponse bad;
+            JsonObject b = ApiBody(r, out bad);
+            if (b == null)
+            {
+                return bad;
+            }
+            string problem;
+            string wanted = RadioStatus.CleanCallsign(b.Text("callsign"), out problem);
+            if (wanted == null)
+            {
+                return ApiBad("{\"callsign\"}: 3 to 6 letters and digits, without an SSID.");
+            }
+            LinkSnapshot now = ApiConnected(out bad);
+            if (now == null)
+            {
+                return bad;
+            }
+            if (!now.Radio.KnowsOwnIds)
+            {
+                return ApiNeedsFirmware(Connection.FirmwareForOwnIds);
+            }
+            AskCallsign(wanted);
+            return ApiAsked(call, "SET:" + Connection.SetCallsign, null,
+                result => (result == "ok") ? ApiResponse.Json(new JsonObject { { "ok", true } }) : ApiResponse.Error(409, WhyNotStation(result, "callsign")));
+        }
+
+        private ApiResponse ApiDmrId(ApiRequest r, ApiCall call)
+        {
+            ApiResponse bad;
+            JsonObject b = ApiBody(r, out bad);
+            if (b == null)
+            {
+                return bad;
+            }
+            string problem = null;
+            int id;
+            if (!b.TryInt("dmrId", out id, ref problem) || id < 1 || id > DmrTalker.MaxId)
+            {
+                return ApiBad("{\"dmrId\": 1 to 16777215}.");
+            }
+            LinkSnapshot now = ApiConnected(out bad);
+            if (now == null)
+            {
+                return bad;
+            }
+            if (!now.Radio.KnowsOwnIds)
+            {
+                return ApiNeedsFirmware(Connection.FirmwareForOwnIds);
+            }
+            AskDmrId(id);
+            return ApiAsked(call, "SET:" + Connection.SetDmrId, null,
+                result => (result == "ok") ? ApiResponse.Json(new JsonObject { { "ok", true } }) : ApiResponse.Error(409, WhyNotStation(result, "DMR ID")));
+        }
+
         // ------------------------------------------------------------------
         // Channels
 
@@ -2066,6 +2144,10 @@ namespace OpenGD77Companion
             {
                 return ApiBad(problem);
             }
+            if (ch.RxOnly.HasValue && !now.Radio.KnowsChannelRxOnly)
+            {
+                return ApiNeedsFirmware(Connection.FirmwareForRxOnly);
+            }
             AddDetail("API: asking the radio to add the channel " + ch.Name + ".");
             worker.AddChannel(ch);
             return ApiAsked(call, "SET:" + Connection.SetNewChannel, null, result => ApiWritten(result, 201));
@@ -2116,6 +2198,10 @@ namespace OpenGD77Companion
             if (problem != null)
             {
                 return ApiBad(problem);
+            }
+            if (ch.RxOnly.HasValue && !now.Radio.KnowsChannelRxOnly)
+            {
+                return ApiNeedsFirmware(Connection.FirmwareForRxOnly);
             }
             AddDetail("API: asking the radio to save " + ch.Name + ".");
             worker.EditChannel(ch);
@@ -2212,6 +2298,11 @@ namespace OpenGD77Companion
                     return "\"power\" must be milliwatts, \"radio\" (the radio's own setting) or \"+W-\".";
                 }
             }
+            bool rxOnly;
+            if (b.TryBool("rxOnly", out rxOnly, ref problem))
+            {
+                ch.RxOnly = rxOnly;
+            }
             return problem ?? ch.Problem();
         }
 
@@ -2249,6 +2340,184 @@ namespace OpenGD77Companion
             AddDetail("API: asking the radio to " + (skip ? "leave " + c.Name + " out of its scan." : "scan " + c.Name + " again."));
             worker.Skip(c.Number, skip);
             return ApiAsked(call, "SET:" + Connection.SetSkip, c.Number.ToString(CultureInfo.InvariantCulture) + (skip ? " on" : " off"));
+        }
+
+        // A channel deleted, put in a zone or taken out of one; a zone renamed
+        // or deleted (link version 23). The zone by its number or its name,
+        // never All Channels. Each is answered when the radio has answered.
+        private List<RadioZone> apiZonesOf;           // the zones of a channel, as the radio last listed them
+        private int apiZonesOfChannel;                // and the channel they are of
+
+        private LinkSnapshot ApiZoneEditor(out ApiResponse bad)
+        {
+            LinkSnapshot now = ApiConnected(out bad);
+            if (now != null && !now.Radio.KnowsZoneEdit)
+            {
+                bad = ApiNeedsFirmware(Connection.FirmwareForZoneEdit);
+                return null;
+            }
+            return now;
+        }
+
+        // The zone a request names, not All Channels; null, and the answer, when there is none.
+        private RadioZone ApiRealZone(ApiRequest r, ApiCall call, out ApiResponse answer)
+        {
+            answer = null;
+            if (zones == null)
+            {
+                EnsureChannels();
+                answer = ApiAfterList(call, "ZONES", null);
+                return null;
+            }
+            RadioZone z = ApiFindZone(r.Param("zone"));
+            if (z == null)
+            {
+                answer = ApiResponse.Error(404, "The radio has no zone " + r.Param("zone") + ".");
+                return null;
+            }
+            if (z.Number == AllChannelsZone())
+            {
+                answer = ApiResponse.Error(409, "All Channels is the radio's own list of every channel: it is not a zone to change.");
+                return null;
+            }
+            return z;
+        }
+
+        private ApiResponse ApiZoneWritten(string result)
+        {
+            switch (result)
+            {
+                case "zone full":
+                    return ApiResponse.Error(409, "That zone is full.", new JsonObject { { "radio", result } });
+                case "no such zone":
+                    return ApiResponse.Error(409, "The radio does not have that zone any more.", new JsonObject { { "radio", result } });
+                case "name exists":
+                    return ApiResponse.Error(409, "The radio has a zone of that name already.", new JsonObject { { "radio", result } });
+                case "last channel":
+                    return ApiResponse.Error(409, "It is the radio's only channel, and the radio keeps one.", new JsonObject { { "radio", result } });
+                case "sending":
+                    return ApiResponse.Error(409, "The radio is sending a packet. Try again in a moment.", new JsonObject { { "radio", result } });
+                default:
+                    return ApiWritten(result);
+            }
+        }
+
+        private ApiResponse ApiDeleteChannel(ApiRequest r, ApiCall call)
+        {
+            ApiResponse answer;
+            RadioChannel c = ApiChannelByNumber(r, call, out answer);
+            if (c == null)
+            {
+                return answer;
+            }
+            if (ApiZoneEditor(out answer) == null)
+            {
+                return answer;
+            }
+            AddDetail("API: asking the radio to delete the channel " + c.Name + ".");
+            deleteAsked = c.Name;
+            worker.DeleteChannel(c.Number);
+            return ApiAsked(call, "SET:" + Connection.SetDeleteChannel, c.Number.ToString(CultureInfo.InvariantCulture), ApiZoneWritten);
+        }
+
+        private ApiResponse ApiChannelZones(ApiRequest r, ApiCall call)
+        {
+            ApiResponse answer;
+            RadioChannel c = ApiChannelByNumber(r, call, out answer);
+            if (c == null)
+            {
+                return answer;
+            }
+            if (ApiZoneEditor(out answer) == null)
+            {
+                return answer;
+            }
+            worker.RequestZonesOf(c.Number);
+            var w = new ApiWait { What = "ZONESOF", Value = c.Number.ToString(CultureInfo.InvariantCulture), Ms = ApiListWaitMs };
+            w.Answer = result =>
+            {
+                if (result != "ok" || apiZonesOf == null || apiZonesOfChannel != c.Number)
+                {
+                    return ApiResponse.Error(503, "The radio did not send the channel's zones. Try again.");
+                }
+                var list = new List<object>();
+                foreach (RadioZone z in apiZonesOf)
+                {
+                    list.Add(new JsonObject { { "number", z.Number }, { "name", z.Name } });
+                }
+                return ApiResponse.Json(list);
+            };
+            call.Wait = w;
+            apiWaits.Add(w);
+            return null;
+        }
+
+        private ApiResponse ApiZoneChannel(ApiRequest r, ApiCall call, bool add)
+        {
+            ApiResponse answer;
+            RadioChannel c = ApiChannelByNumber(r, call, out answer);
+            if (c == null)
+            {
+                return answer;
+            }
+            RadioZone z = ApiRealZone(r, call, out answer);
+            if (z == null)
+            {
+                return answer;
+            }
+            if (ApiZoneEditor(out answer) == null)
+            {
+                return answer;
+            }
+            AddDetail("API: asking the radio to " + (add ? "put " + c.Name + " in " : "take " + c.Name + " out of ") + z.Name + ".");
+            worker.ZoneChannel(z.Number, c.Number, add);
+            return ApiAsked(call, "SET:" + (add ? Connection.SetZoneAdd : Connection.SetZoneDrop),
+                            z.Number.ToString(CultureInfo.InvariantCulture) + " " + c.Number.ToString(CultureInfo.InvariantCulture), ApiZoneWritten);
+        }
+
+        private ApiResponse ApiRenameZone(ApiRequest r, ApiCall call)
+        {
+            ApiResponse bad;
+            JsonObject b = ApiBody(r, out bad);
+            if (b == null)
+            {
+                return bad;
+            }
+            string name = NewChannel.CleanName(b.Text("name") ?? "");
+            if (name.Length == 0)
+            {
+                return ApiBad("{\"name\": up to " + NewChannel.MaxName.ToString(CultureInfo.InvariantCulture) + " characters}.");
+            }
+            RadioZone z = ApiRealZone(r, call, out bad);
+            if (z == null)
+            {
+                return bad;
+            }
+            if (ApiZoneEditor(out bad) == null)
+            {
+                return bad;
+            }
+            AddDetail("API: asking the radio to rename the zone " + z.Name + " to " + name + ".");
+            worker.RenameZone(z.Number, name);
+            return ApiAsked(call, "SET:" + Connection.SetZoneName, z.Number.ToString(CultureInfo.InvariantCulture) + " " + name, ApiZoneWritten);
+        }
+
+        private ApiResponse ApiDeleteZone(ApiRequest r, ApiCall call)
+        {
+            ApiResponse bad;
+            RadioZone z = ApiRealZone(r, call, out bad);
+            if (z == null)
+            {
+                return bad;
+            }
+            if (ApiZoneEditor(out bad) == null)
+            {
+                return bad;
+            }
+            AddDetail("API: asking the radio to delete the zone " + z.Name + ".");
+            deleteAsked = z.Name;
+            worker.DeleteZone(z.Number);
+            return ApiAsked(call, "SET:" + Connection.SetDeleteZone, z.Number.ToString(CultureInfo.InvariantCulture), ApiZoneWritten);
         }
 
         private ApiResponse ApiWatch(ApiRequest r, ApiCall call)
@@ -3368,7 +3637,7 @@ namespace OpenGD77Companion
             {
                 return "PTT is held already.";
             }
-            return null;
+            return TalkWhyNot(s);
         }
 
         private ApiResponse ApiPtt(ApiRequest r, ApiCall call)

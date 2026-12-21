@@ -106,6 +106,7 @@ namespace OpenGD77Companion
         public event Action<string> Detail;
         public event Action<Ax25Frame, string> SendFinished;
         public event Action<List<RadioZone>> ZonesListed;
+        public event Action<int, List<RadioZone>> ZonesOfListed;   // a channel's number, and the zones it is in
         public event Action<int, List<RadioChannel>> ChannelsListed;
         public event Action<List<RadioTgList>> TgListsListed;
         public event Action<int, int, string> SelectFinished;
@@ -195,6 +196,7 @@ namespace OpenGD77Companion
             link.DmrPacketReceived += (packet, receipt) => Post(() => DmrPacketReceived?.Invoke(packet, receipt));
             link.DmrSendFinished += (job, result) => Post(() => DmrSendFinished?.Invoke(job, result));
             link.ZonesListed += zones => Post(() => ZonesListed?.Invoke(zones));
+            link.ZonesOfListed += (channel, zones) => Post(() => ZonesOfListed?.Invoke(channel, zones));
             link.ChannelsListed += (zone, list) => Post(() => ChannelsListed?.Invoke(zone, list));
             link.TgListsListed += list => Post(() => TgListsListed?.Invoke(list));
             link.SelectFinished += (zone, channel, result) => Post(() => SelectFinished?.Invoke(zone, channel, result));
@@ -340,6 +342,71 @@ namespace OpenGD77Companion
             });
         }
 
+        // The zones a channel is in; ZonesOfListed answers.
+        public void RequestZonesOf(int channel)
+        {
+            Do(() =>
+            {
+                if (!link.RequestZonesOf(channel))
+                {
+                    Post(() => ZonesOfListed?.Invoke(channel, null));
+                }
+            });
+        }
+
+        // A channel put in a zone or taken out of it (the Edit window's
+        // Zones). SetFinished answers, with Connection.SetZoneAdd or
+        // SetZoneDrop and "<zone> <channel>".
+        public void ZoneChannel(int zone, int channel, bool add)
+        {
+            Do(() =>
+            {
+                if (!link.ZoneChannel(zone, channel, add))
+                {
+                    Post(() => SetFinished?.Invoke(add ? Connection.SetZoneAdd : Connection.SetZoneDrop,
+                                                   zone.ToString(CultureInfo.InvariantCulture) + " " + channel.ToString(CultureInfo.InvariantCulture), "link lost"));
+                }
+            });
+        }
+
+        // A channel deleted from the radio. SetFinished answers, with
+        // Connection.SetDeleteChannel and the number.
+        public void DeleteChannel(int channel)
+        {
+            Do(() =>
+            {
+                if (!link.DeleteChannel(channel))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetDeleteChannel, channel.ToString(CultureInfo.InvariantCulture), "link lost"));
+                }
+            });
+        }
+
+        // A zone renamed, or deleted. SetFinished answers, with
+        // Connection.SetZoneName and "<zone> <name>", or SetDeleteZone and
+        // the number.
+        public void RenameZone(int zone, string name)
+        {
+            Do(() =>
+            {
+                if (!link.RenameZone(zone, name))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetZoneName, zone.ToString(CultureInfo.InvariantCulture) + " " + name, "link lost"));
+                }
+            });
+        }
+
+        public void DeleteZone(int zone)
+        {
+            Do(() =>
+            {
+                if (!link.DeleteZone(zone))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetDeleteZone, zone.ToString(CultureInfo.InvariantCulture), "link lost"));
+                }
+            });
+        }
+
         public void AddChannel(NewChannel channel)
         {
             Do(() =>
@@ -369,6 +436,32 @@ namespace OpenGD77Companion
                 if (!link.Select(zone, channel))
                 {
                     Post(() => SelectFinished?.Invoke(zone, channel, "link lost"));
+                }
+            });
+        }
+
+        // A channel, with the time slot, colour code and talk group a DMR
+        // station was heard on (Connection.Select); SelectFinished answers.
+        public void Select(int zone, int channel, int slot, int colourCode, int talkGroup)
+        {
+            Do(() =>
+            {
+                if (!link.Select(zone, channel, slot, colourCode, talkGroup))
+                {
+                    Post(() => SelectFinished?.Invoke(zone, channel, "link lost"));
+                }
+            });
+        }
+
+        // The VFO, where the radio has no channel for a DMR station
+        // (Connection.TuneDmr); SetFinished answers as for Tune().
+        public void TuneDmr(long hz, long txHz, int slot, int colourCode, int talkGroup)
+        {
+            Do(() =>
+            {
+                if (!link.TuneDmr(hz, txHz, slot, colourCode, talkGroup))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetTune, hz.ToString(CultureInfo.InvariantCulture), "link lost"));
                 }
             });
         }
@@ -493,6 +586,28 @@ namespace OpenGD77Companion
             });
         }
 
+        public void Callsign(string call)
+        {
+            Do(() =>
+            {
+                if (!link.Callsign(call))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetCallsign, call, "link lost"));
+                }
+            });
+        }
+
+        public void DmrId(int id)
+        {
+            Do(() =>
+            {
+                if (!link.DmrId(id))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetDmrId, id.ToString(CultureInfo.InvariantCulture), "link lost"));
+                }
+            });
+        }
+
         public void DcOn(bool on)
         {
             Do(() =>
@@ -526,6 +641,18 @@ namespace OpenGD77Companion
             });
         }
 
+        // The scan of the input or of the output for its own tone.
+        public void ToneScanSide(bool input, long inputHz)
+        {
+            Do(() =>
+            {
+                if (!link.ToneScanSide(input, inputHz))
+                {
+                    Post(() => ScanFinished?.Invoke(Connection.ScanTone, "link lost"));
+                }
+            });
+        }
+
         // Reverse repeater on or off: the panel's Input key.
         public void Input(bool on)
         {
@@ -534,6 +661,18 @@ namespace OpenGD77Companion
                 if (!link.Input(on))
                 {
                     Post(() => SetFinished?.Invoke(Connection.SetInput, on ? "on" : "off", "link lost"));
+                }
+            });
+        }
+
+        // Talkaround on or off: the Talk around tick of the offset and tone panel.
+        public void Talkaround(bool on)
+        {
+            Do(() =>
+            {
+                if (!link.Talkaround(on))
+                {
+                    Post(() => SetFinished?.Invoke(Connection.SetTalkaround, on ? "on" : "off", "link lost"));
                 }
             });
         }

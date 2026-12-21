@@ -171,8 +171,8 @@ namespace OpenGD77Companion
             }));
             place.Lines.Add(NoteLine("For distances and directions. Latitude and longitude in degrees, for example 33.4484, -112.0740 or 33.4484 N 112.0740 W."));
 
-            // This station's SSID
-            SettingGroup station = BuildSsidGroup();
+            // This station: its callsign, SSID and DMR ID (MainForm.Station.cs)
+            SettingGroup station = BuildStationGroup();
 
             // Messages
             SettingGroup alerts = SettingsGroup("When a message for you arrives");
@@ -248,7 +248,7 @@ namespace OpenGD77Companion
             SettingGroup power = BuildPowerGroup();
 
             // Two columns in a wide window, one in a narrow one.
-            var leftColumn = new List<SettingGroup> { units, place, station, power, alerts, dmr };
+            var leftColumn = new List<SettingGroup> { station, place, units, power, alerts, dmr };
             var rightColumn = new List<SettingGroup> { listen, talk, transmit, api };
             var all = new List<SettingGroup>(leftColumn);
             all.AddRange(rightColumn);

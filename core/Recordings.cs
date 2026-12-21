@@ -400,27 +400,26 @@ namespace OpenGD77Companion.Core
         // What is going now will be kept: recording is on, or Save was pressed.
         public bool Recorded { get { return going && (on || saveAsked); } }
 
-        // What the deck's SAVE TRANSMISSION shows.
+        // What the deck's SAVE TRANSMISSION shows: Ready only while a
+        // transmission is going (the user, 20 December 2026; until then for
+        // a minute after one as well).
         public SaveState SaveNow
         {
             get
             {
-                long now = clock.NowMs;
                 if (going)
                 {
                     return saveAsked ? SaveState.Saving : SaveState.Ready;
                 }
-                if (now - savedAt < SavedShownMs)
-                {
-                    return SaveState.Saved;
-                }
-                return (heard != null && now - heardEndedAt < HeldForMs) ? SaveState.Ready : SaveState.None;
+                return (clock.NowMs - savedAt < SavedShownMs) ? SaveState.Saved : SaveState.None;
             }
         }
 
         // SAVE TRANSMISSION pressed: the transmission going now is kept when
         // it ends, however short and whatever is in it; with none going, the
-        // last one heard, if it was not kept and ended less than HeldForMs ago.
+        // last one heard, if it was not kept and ended less than HeldForMs ago
+        // (a click that came just as it ended, or another program's: the key
+        // itself is dim by then).
         public void Save()
         {
             if (going)

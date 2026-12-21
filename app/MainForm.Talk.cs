@@ -570,6 +570,12 @@ namespace OpenGD77Companion
                 SayScan("Talking on the radio from this PC needs newer firmware on the radio: " + Connection.FirmwareForPtt + ".");
                 return;
             }
+            string whyNot = TalkWhyNot(s);
+            if (whyNot != null)
+            {
+                SayScan(whyNot);
+                return;
+            }
             float[] file = null;
             if (!string.IsNullOrEmpty(settings.TalkFile))
             {
@@ -602,6 +608,37 @@ namespace OpenGD77Companion
             worker?.TalkRelease();
         }
 
+        // Why the radio cannot transmit now, in the words the PTT key's tip
+        // and a press of it say; null when it can, or when it is not known.
+        // The radio itself does not transmit while it scans: its own PTT only
+        // stops the scan, and the link refuses this PC's (pcTx.c). Scan is
+        // the channel scan, stopped or moving, the VFO's, the sweep and the
+        // scan for a tone, Channel Watch's tone scans among them.
+        private string TalkWhyNot(LinkSnapshot s)
+        {
+            if (s == null || s.Radio == null)
+            {
+                return null;
+            }
+            if (s.Radio.ToneScanning)
+            {
+                return "The radio is scanning for a tone. Stop the tone scan to talk.";
+            }
+            if (s.Meter != null && s.Meter.Scanning)
+            {
+                return "The radio is scanning. Stop the scan to talk.";
+            }
+            if (!s.Radio.IsVfo && s.Radio.Channel > 0)
+            {
+                RadioChannel c = FindChannel(s.Radio.Channel);
+                if (c != null && c.RxOnly)
+                {
+                    return "This channel is receive only: the radio does not transmit on it.";
+                }
+            }
+            return null;
+        }
+
         // Twenty-five times a second: the key follows the link, and why a
         // press did not go out, or ended early, is said once.
         private void ShowTalk(LinkSnapshot s, bool connected)
@@ -619,7 +656,10 @@ namespace OpenGD77Companion
             string from = !string.IsNullOrEmpty(settings.TalkFile) ? "the sound file " + Path.GetFileName(settings.TalkFile)
                         : string.IsNullOrEmpty(settings.TalkMicrophone) ? "the microphone Windows uses"
                         : "the microphone " + settings.TalkMicrophone;
-            header.SetTalk(can, connected && s.TalkOnAir, from, connected && (talkLatched || (!talkPressedHere && PttLatches())));
+            // Not while the radio cannot transmit; a press already going on
+            // keeps its key bright, so that it can be let go or pressed again.
+            string whyNot = (can && !talkLatched && !talkPressedHere && !s.TalkHeld) ? TalkWhyNot(s) : null;
+            header.SetTalk(can, connected && s.TalkOnAir, from, connected && (talkLatched || (!talkPressedHere && PttLatches())), whyNot);
             if (s != null && s.TalkPresses == talkPressesAsked && s.TalkProblem != null && s.TalkProblem != talkProblemSaid)
             {
                 talkProblemSaid = s.TalkProblem;

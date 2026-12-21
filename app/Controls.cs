@@ -10,8 +10,10 @@
 // the keyboard is on, and a name for screen readers.
 
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Globalization;
 using System.Windows.Forms;
 
 namespace OpenGD77Companion
@@ -1271,6 +1273,158 @@ namespace OpenGD77Companion
             }
             menu.Closed += (s, e) => BeginInvoke((Action)menu.Dispose);
             menu.Show(this, new Point(0, Height + Theme.S(2)));
+        }
+    }
+
+    // Several of a list: a button saying which are ticked, which opens the
+    // list with a tick on each. A click on one ticks it or unticks it, and
+    // the list stays open for the next; a click anywhere else closes it.
+    internal sealed class TickChoice : Control
+    {
+        private readonly FlatButton button;
+        private string[] choices = new string[0];
+        private bool[] ticked = new bool[0];
+        private string waiting;
+        private ContextMenuStrip shown;   // the list while it is open
+
+        public event EventHandler TicksChanged;
+
+        public TickChoice()
+        {
+            SetStyle(ControlStyles.Selectable, false);
+            Height = Theme.S(40);
+            button = new FlatButton { Dock = DockStyle.Fill, Chevron = true, Spread = true, Font = Theme.Body };
+            button.Click += (s, e) => Open();
+            Controls.Add(button);
+        }
+
+        // What the button says with none ticked.
+        public string NoneText { get; set; } = "None";
+
+        // What the things are called, for "3 zones" when their names do not fit the button.
+        public string CountWord { get; set; } = "ticked";
+
+        // Words in place of the ticks while they cannot be set (the list is
+        // still being read, or cannot be): the button is dim. Null: the ticks.
+        public string Waiting
+        {
+            get { return waiting; }
+            set
+            {
+                waiting = value;
+                ShowWords();
+            }
+        }
+
+        public void SetChoices(string[] list, bool[] on)
+        {
+            choices = list ?? new string[0];
+            ticked = new bool[choices.Length];
+            for (int i = 0; on != null && i < choices.Length && i < on.Length; i++)
+            {
+                ticked[i] = on[i];
+            }
+            ShowWords();
+        }
+
+        public int Count { get { return choices.Length; } }
+
+        public bool IsTicked(int index)
+        {
+            return index >= 0 && index < ticked.Length && ticked[index];
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            ShowWords(); // names that did not fit may fit now
+        }
+
+        // The names of those ticked, while they fit the button; else how many.
+        private void ShowWords()
+        {
+            if (button == null)
+            {
+                return; // sized before it is made
+            }
+            button.Enabled = waiting == null;
+            if (waiting != null)
+            {
+                button.Text = waiting;
+                return;
+            }
+            var names = new List<string>();
+            for (int i = 0; i < choices.Length; i++)
+            {
+                if (ticked[i])
+                {
+                    names.Add(choices[i]);
+                }
+            }
+            string words = (names.Count == 0) ? NoneText : string.Join(", ", names);
+            int room = Width - Theme.S(12) * 2 - Theme.S(14) - Theme.S(16);
+            if (names.Count > 1 && Theme.Measure(words, button.Font).Width > room)
+            {
+                words = names.Count.ToString(CultureInfo.InvariantCulture) + " " + CountWord;
+            }
+            button.Text = words;
+            AccessibleDescription = (names.Count == 0) ? NoneText : string.Join(", ", names);
+        }
+
+        private void Open()
+        {
+            if (choices.Length == 0)
+            {
+                return;
+            }
+            ContextMenuStrip menu = Menus.Make();
+            menu.Font = button.Font;
+            menu.ShowCheckMargin = true;
+            menu.MinimumSize = new Size(Width, 0);
+            for (int i = 0; i < choices.Length; i++)
+            {
+                int index = i;
+                ToolStripMenuItem item = null;
+                item = Menus.Add(menu, choices[i], () =>
+                {
+                    ticked[index] = !ticked[index];
+                    item.Checked = ticked[index];
+                    ShowWords();
+                    TicksChanged?.Invoke(this, EventArgs.Empty);
+                });
+                item.Checked = ticked[i];
+            }
+            // A click on a row ticks it; the list closes on a click elsewhere, or Escape.
+            menu.Closing += (s, e) =>
+            {
+                if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked)
+                {
+                    e.Cancel = true;
+                }
+            };
+            menu.Closed += (s, e) =>
+            {
+                shown = null;
+                if (IsHandleCreated)
+                {
+                    BeginInvoke((Action)menu.Dispose);
+                }
+                else
+                {
+                    menu.Dispose(); // the window closed under it
+                }
+            };
+            shown = menu;
+            menu.Show(this, new Point(0, Height + Theme.S(2)));
+        }
+
+        // The list closed, if it is open: the window is closing, or was told to.
+        public void CloseList()
+        {
+            if (shown != null)
+            {
+                shown.Close(ToolStripDropDownCloseReason.CloseCalled);
+            }
         }
     }
 

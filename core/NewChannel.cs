@@ -38,6 +38,7 @@ namespace OpenGD77Companion.Core
         public int TalkGroup;           // the talk group it transmits to, 0 for none (the radio then uses TG 9)
         public int TgList;              // the radio's TG list number, 0 for none
         public string Power = "";       // as CHANNEL's pw= says it: "radio" (Master), milliwatts, "+W-"; "" not said: Master when new, kept when edited
+        public bool? RxOnly;            // the radio never transmits on it; null not said: not when new, kept when edited (link version 22)
 
         public bool Dmr { get { return Mode == "DMR"; } }
 
@@ -81,7 +82,7 @@ namespace OpenGD77Companion.Core
 
         public bool Editing { get { return Number > 0; } }
 
-        // NEWCH zone=3 rx=446150000 tx=441150000 mode=FMN rxtone=0 txtone=1000 pw=5000 name=T-Bird,
+        // NEWCH zone=3 rx=446150000 tx=441150000 mode=FMN rxtone=0 txtone=1000 pw=5000 rxonly=0 name=T-Bird,
         // or for a channel edited EDITCH ch=43 and the same less the zone.
         public string RequestText()
         {
@@ -111,6 +112,10 @@ namespace OpenGD77Companion.Core
             if (Power.Length > 0)
             {
                 b.Append(" pw=").Append(Power);
+            }
+            if (RxOnly.HasValue)
+            {
+                b.Append(" rxonly=").Append(RxOnly.Value ? "1" : "0");
             }
             b.Append(" name=").Append(Name); // last: it may hold spaces
             return b.ToString();
