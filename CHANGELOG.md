@@ -4,7 +4,7 @@ Every version needs the TYT MD-9600 to run the [KD7YCX Edition firmware](https:/
 
 ## 1.18, 20 December 2026: your callsign and DMR ID, Talk around, back to a DMR caller, channels and zones deleted, Track Live
 
-Needs newer firmware for some of it: KD7YCX Edition v1.10 or later (link version 26) for the callsign and DMR ID, Talk around, Tune radio and text, deleting channels, changing zones, Receive only, and scanning a repeater's input and output apart. With v1.9 those say that newer firmware is needed, and everything else works as before.
+Needs newer firmware for some of it: KD7YCX Edition v1.10 or later (link version 26) for the callsign and DMR ID, Talk around, Tune radio and text, deleting channels, changing zones, Receive only, and scanning a repeater's input and output apart. With v1.9 those say that newer firmware is needed (the output's tone scan runs as before and sets both tones), and everything else works as before.
 
 - **Station**, the first group on the Settings page: **your callsign** and **your DMR ID**, typed here and saved in the radio with **Set**, over the SSID. **Look up** finds the DMR ID registered to your callsign, and **Registered to** shows whose the ID in the box is.
 - **The offset and tones panel drawn again** (click the offset or the tone on the display). The **input tone** and the **output tone** each have a box of their own, empty for none, and a **Scan** tick of their own; tick both and the output is scanned first, then the input. While a scan runs, the display reads SCAN when a station is on the air and WAIT when nobody is.
