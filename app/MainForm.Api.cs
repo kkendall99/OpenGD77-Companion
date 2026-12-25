@@ -146,6 +146,12 @@ namespace OpenGD77Companion
                 ApiEvent("answer", () => new JsonObject { { "what", "SWEEP" }, { "value", what }, { "result", result } });
             };
             worker.SweepEnded += why => ApiEvent("waterfall", () => new JsonObject { { "ended", why } });
+            worker.CrossbandFinished += (what, result) =>
+            {
+                ApiFinish("XBAND:" + what, null, result);
+                ApiEvent("answer", () => new JsonObject { { "what", "XBAND" }, { "value", what }, { "result", result } });
+            };
+            worker.CrossbandEnded += why => ApiEvent("crossband", () => new JsonObject { { "ended", why } });
             worker.ZonesListed += list => ApiFinish("ZONES", null, (list != null) ? "ok" : "not sent");
             worker.ChannelsListed += (zone, list) => ApiFinish("CHANNELS", zone.ToString(CultureInfo.InvariantCulture), (list != null) ? "ok" : "not sent");
             worker.TgListsListed += list =>
@@ -983,6 +989,8 @@ namespace OpenGD77Companion
             R("GET", "/api/dmr/callers/{id}", "What RadioID.net's list says of a DMR ID, and its calls heard", ApiDmrCaller);
             R("GET", "/api/dmr/names", "The names list: how many, its date, a fetch going, or why the last failed", ApiDmrNames);
             R("POST", "/api/dmr/names/fetch", "Look for a newer names list now (Fetch now on the Settings page)", ApiDmrFetch);
+            R("POST", "/api/dmr/names/push", "Write the names list into the radio (Push to radio): several minutes, then the radio restarts", ApiDmrPush);
+            R("POST", "/api/dmr/names/push/stop", "Stop writing it: the radio is then without a list", ApiDmrPushStop);
             R("POST", "/api/playback", "Play a recording on this PC: {\"action\": \"play\", \"pause\", \"resume\", \"stop\" or \"seek\", \"file\", \"ms\"}", ApiPlayback);
             R("POST", "/api/ptt", "Talk from this PC's microphone or the sound file in Settings: {\"source\": \"microphone\" or \"file\", \"seconds\"}", ApiPtt);
             R("POST", "/api/ptt/sound", "Talk with a sound file sent as the body: WAV or MP3", ApiPttSound);
@@ -1010,6 +1018,11 @@ namespace OpenGD77Companion
             R("POST", "/api/waterfall/start", "Start it: {\"fromHz\", \"toHz\", \"waitMs\", \"listen\"}; left out, as the page has them", ApiWaterStart);
             R("POST", "/api/waterfall/stop", "Stop it", ApiWaterStop);
 
+            // The crossband
+            R("GET", "/api/crossband", "The crossband repeater: what it is doing and its settings", (r, c) => ApiResponse.Json(ApiCrossband()));
+            R("POST", "/api/crossband/start", "Start it, with the Crossband page's settings and what is given of \"in\", \"out\", \"back\", \"both\", \"squelch\", \"hangMs\", \"level\", \"record\"", ApiCrossStart);
+            R("POST", "/api/crossband/stop", "Stop it: the radio goes back to where it was", ApiCrossStop);
+
             // Satellites
             R("GET", "/api/satellites", "The satellites of My satellites: frequencies, tones, the ticks, how old the orbit data is", ApiSatellites);
             R("GET", "/api/satellites/passes", "The passes of the next 48 hours as the page lists them, soonest first: ?satellite=, ?limit=", ApiSatPasses);
@@ -1036,7 +1049,7 @@ namespace OpenGD77Companion
             {
                 list.Add(new JsonObject { { "method", route.Method }, { "path", route.Path }, { "about", route.About } });
             }
-            list.Add(new JsonObject { { "method", "WEBSOCKET" }, { "path", "/api/events" }, { "about", "Events as they happen: status, packet, message, answer, detail, recording, picture, waterfall, channels, dmr. ?events= to choose" } });
+            list.Add(new JsonObject { { "method", "WEBSOCKET" }, { "path", "/api/events" }, { "about", "Events as they happen: status, packet, message, answer, detail, recording, picture, waterfall, crossband, channels, dmr. ?events= to choose" } });
             list.Add(new JsonObject { { "method", "WEBSOCKET" }, { "path", "/api/audio" }, { "about", "What the radio hears, 16-bit 8000 a second; send {\"ptt\": true, \"rate\": 48000} then 16-bit sound to talk" } });
             return ApiResponse.Json(new JsonObject
             {
@@ -1094,6 +1107,7 @@ namespace OpenGD77Companion
                 });
             }
             o.Add("waterfall", new JsonObject { { "running", waterRunning }, { "wanted", waterWanted } });
+            o.Add("crossband", new JsonObject { { "running", crossRunning }, { "state", ApiCrossState() } });
             o.Add("dmrCall", (connected && s.DmrCall != null) ? ApiDmrCall(s.DmrCall) : null);
             o.Add("beacon", new JsonObject { { "everyMinutes", beaconEvery }, { "sending", beaconInFlight != null } });
             o.Add("unreadMessages", unread.Count);
@@ -4075,6 +4089,167 @@ namespace OpenGD77Companion
             }
             StopWater(null, Tone.None);
             return ApiAsked(call, "SWEEP:" + Connection.SweepStopWord);
+        }
+
+        // ------------------------------------------------------------------
+        // The crossband
+
+        private string ApiCrossState()
+        {
+            string[] words = { "off", "listening", "out", "back", "timed out" };
+            return crossRunning ? words[(int)crossState] : "off";
+        }
+
+        private JsonObject ApiCrossband()
+        {
+            CrossbandPlan p = settings.Crossband;
+            return new JsonObject
+            {
+                { "running", crossRunning },
+                { "state", ApiCrossState() },
+                { "in", new JsonObject { { "hz", p.InHz }, { "tone", p.InTone }, { "mode", p.InMode } } },
+                { "out", new JsonObject { { "hz", p.OutHz }, { "tone", p.OutTone }, { "mode", p.OutMode }, { "powerMw", p.PowerMw } } },
+                { "both", p.Both },
+                { "back", new JsonObject { { "inHz", p.BackInHz }, { "inTone", p.BackInTone }, { "outHz", p.BackOutHz }, { "outTone", p.BackOutTone }, { "powerMw", p.BackPowerMw } } },
+                { "squelch", p.Squelch },
+                { "hangMs", p.HangMs },
+                { "level", p.Level },
+                { "record", settings.CrossbandRecord },
+            };
+        }
+
+        // A frequency, tone, mode or power of one side; what is not given stays.
+        private static void ApiCrossSide(JsonObject side, string prefix, ref long hz, ref string tone, ref string problem)
+        {
+            string hzKey = (prefix.Length > 0) ? prefix + "Hz" : "hz", toneKey = (prefix.Length > 0) ? prefix + "Tone" : "tone";
+            long n;
+            if (side.Has(hzKey) && side.TryLong(hzKey, out n, ref problem))
+            {
+                hz = n;
+            }
+            if (side.Has(toneKey))
+            {
+                string typed = side.Text(toneKey) ?? "?", read;
+                if (NewChannel.TryParseTone(typed, out read) || NewChannel.TryParseTone(NewChannel.ToneText(typed), out read))
+                {
+                    tone = read;
+                }
+                else
+                {
+                    problem = problem ?? "\"" + toneKey + "\": a tone like \"100.0\" or \"D023\", or \"0\" for none.";
+                }
+            }
+        }
+
+        private static void ApiCrossMode(JsonObject side, ref string mode, ref string problem)
+        {
+            if (side.Has("mode"))
+            {
+                string typed = side.Text("mode");
+                if (Array.IndexOf(CrossWidths, typed) < 0)
+                {
+                    problem = problem ?? "\"mode\" must be \"FMW\" or \"FMN\".";
+                    return;
+                }
+                mode = typed;
+            }
+        }
+
+        private static void ApiCrossPower(JsonObject side, ref int mw, ref string problem)
+        {
+            int n;
+            if (side.Has("powerMw") && side.TryInt("powerMw", out n, ref problem))
+            {
+                if (!RadioSettings.IsPowerLevel(n))
+                {
+                    problem = problem ?? "\"powerMw\" must be one of " + string.Join(", ", Array.ConvertAll(RadioSettings.PowerLevels, x => x.ToString(CultureInfo.InvariantCulture))) + ".";
+                    return;
+                }
+                mw = n;
+            }
+        }
+
+        private ApiResponse ApiCrossStart(ApiRequest r, ApiCall call)
+        {
+            ApiResponse bad;
+            JsonObject b = ApiBody(r, out bad);
+            if (b == null)
+            {
+                return bad;
+            }
+            LinkSnapshot now = Fresh();
+            if (now != null && !now.Radio.KnowsCrossband)
+            {
+                return ApiNeedsFirmware(Connection.FirmwareForCrossband);
+            }
+            if (crossWanted)
+            {
+                return ApiResponse.Error(409, "The crossband is running. Stop it first.");
+            }
+            CrossbandPlan p = CrossbandPlan.FromSetting(settings.Crossband.SettingText());
+            long wasIn = p.InHz, wasOut = p.OutHz;
+            string problem = null;
+            JsonObject side = b["in"] as JsonObject;
+            if (side != null)
+            {
+                ApiCrossSide(side, "", ref p.InHz, ref p.InTone, ref problem);
+                ApiCrossMode(side, ref p.InMode, ref problem);
+            }
+            side = b["out"] as JsonObject;
+            if (side != null)
+            {
+                ApiCrossSide(side, "", ref p.OutHz, ref p.OutTone, ref problem);
+                ApiCrossMode(side, ref p.OutMode, ref problem);
+                ApiCrossPower(side, ref p.PowerMw, ref problem);
+            }
+            side = b["back"] as JsonObject;
+            // A side given another frequency is simplex on it, unless a repeater's other one is given too.
+            if (p.InHz != wasIn && (side == null || !side.Has("outHz")))
+            {
+                p.BackOutHz = p.InHz;
+            }
+            if (p.OutHz != wasOut && (side == null || !side.Has("inHz")))
+            {
+                p.BackInHz = p.OutHz;
+            }
+            if (side != null)
+            {
+                ApiCrossSide(side, "in", ref p.BackInHz, ref p.BackInTone, ref problem);
+                ApiCrossSide(side, "out", ref p.BackOutHz, ref p.BackOutTone, ref problem);
+                ApiCrossPower(side, ref p.BackPowerMw, ref problem);
+            }
+            bool both = p.Both, record = settings.CrossbandRecord;
+            int squelch = p.Squelch, hang = p.HangMs, level = p.Level;
+            if (b.Has("both")) { b.TryBool("both", out both, ref problem); }
+            if (b.Has("record")) { b.TryBool("record", out record, ref problem); }
+            if (b.Has("squelch") && b.TryInt("squelch", out squelch, ref problem) && (squelch < CrossbandPlan.SquelchLeast || squelch > RadioSettings.SquelchMax)) { problem = problem ?? "\"squelch\": 2 to 21."; }
+            if (b.Has("hangMs") && b.TryInt("hangMs", out hang, ref problem) && Array.IndexOf(CrossHangs, hang) < 0) { problem = problem ?? "\"hangMs\" must be one of 0, 500, 1000, 2000, 3000, 5000."; }
+            if (b.Has("level") && b.TryInt("level", out level, ref problem) && (level < CrossbandPlan.LevelLeast || level > CrossbandPlan.LevelMost)) { problem = problem ?? "\"level\": 10 to 100."; }
+            p.Both = both;
+            p.Squelch = squelch;
+            p.HangMs = hang;
+            p.Level = level;
+            problem = problem ?? p.Problem();
+            if (problem != null)
+            {
+                return ApiBad(problem);
+            }
+            settings.Crossband = p;
+            settings.CrossbandRecord = crossRecord.Checked = record;
+            FillCross();
+            SaveSettings();
+            StartCross();
+            return ApiAsked(call, "XBAND:" + Connection.CrossbandStartWord);
+        }
+
+        private ApiResponse ApiCrossStop(ApiRequest r, ApiCall call)
+        {
+            if (!crossWanted && !crossRunning)
+            {
+                return ApiOk(ApiCrossband());
+            }
+            StopCross(null, Tone.None);
+            return ApiAsked(call, "XBAND:" + Connection.CrossbandStopWord);
         }
 
         // ------------------------------------------------------------------

@@ -479,6 +479,7 @@ namespace OpenGD77Companion
             ShowTicked();
             audioBadge = null; // said again at the next tick
             ShowDeck();
+            RefreshCrossList();
         }
 
         // ------------------------------------------------------------------
@@ -673,6 +674,11 @@ namespace OpenGD77Companion
                 if (s.Meter != null && s.Meter.Scan == 1)
                 {
                     place = ""; // on its way through the channels: none of them in particular
+                }
+                else if (crossRunning)
+                {
+                    kind = RecordingFilterKind.Channel;
+                    name = CrossbandPlan.RecordingName;
                 }
                 else if (radio.IsVfo || RecordingFilter.IsVfo(radio.ChannelName))
                 {
@@ -1141,7 +1147,9 @@ namespace OpenGD77Companion
         private void OnClipEnded(string key)
         {
             Recording ended = FindRecording(key);
-            Recording next = (ended != null) ? Beside(ShownInOrder(), ended, 1) : null;
+            bool fromCross = key == crossClip;   // played on the Crossband page: on through its own list
+            Recording next = (ended != null) ? Beside(fromCross ? CrossInOrder() : ShownInOrder(), ended, 1) : null;
+            crossClip = (fromCross && next != null) ? next.File : null;
             if (next != null)
             {
                 PlayRecording(next, 0);
@@ -1195,7 +1203,9 @@ namespace OpenGD77Companion
         // The recorder told the three settings it works by.
         private void TellRecorder()
         {
-            worker?.Record(settings.Record, settings.RecordSkipPackets, settings.RecordShortestSeconds * 1000);
+            // Through the crossband everybody is recorded, however short.
+            bool cross = CrossRecording;
+            worker?.Record(settings.Record || cross, settings.RecordSkipPackets && !cross, (cross ? ShortestChoicesSeconds[0] : settings.RecordShortestSeconds) * 1000);
         }
 
         private void ShowDeckKnobTip()
@@ -1215,7 +1225,7 @@ namespace OpenGD77Companion
             {
                 return;
             }
-            bool armed = settings.Record && connected && s.Radio.KnowsSound;
+            bool armed = (settings.Record || CrossRecording) && connected && s.Radio.KnowsSound;
             header.SetRecordOn(armed);
             string badge = (connected && s.RecordingNow) ? "REC" : (armed ? HeaderTab.Dot : ""); // no count
             if (badge != audioBadge)
@@ -1234,6 +1244,7 @@ namespace OpenGD77Companion
             {
                 playingKey = key;
                 recordingsView.Invalidate(); // the row playing is lit
+                crossView?.Invalidate();
             }
             FollowRadio(s, connected);
             if (currentPage == audioPage)

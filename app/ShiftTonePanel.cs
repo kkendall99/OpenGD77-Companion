@@ -9,9 +9,9 @@
 //   ------------------------------------------------
 //   OFFSET        [ +0.600 ]  MHz   [ ] Talk around
 //   ------------------------------------------------
-//   INPUT TONE    [ 162.2  ]  Hz    [ ] Scan
+//   INPUT TONE    [ PL 162.2   v ]  [ ] Scan
 //   ------------------------------------------------
-//   OUTPUT TONE   [ off    ]        [ ] Scan
+//   OUTPUT TONE   [ None       v ]  [ ] Scan
 //   ------------------------------------------------
 //   (what is wrong with what was typed)      [ Set ]
 //
@@ -21,8 +21,8 @@
 // repeater's output, for when the repeater is down: a switch on the radio,
 // not stored with the channel, that ends when the radio is on another one.
 // Input is the tone sent, to the repeater's input; Output the tone waited
-// for, which the repeater sends on its output (tone squelch). Each is any
-// tone the radio has, or empty: off. A Scan tick asks the radio to find that
+// for, which the repeater sends on its output (tone squelch). Each is picked
+// from every tone the radio has (ToneBox.cs), shown in this panel's place. A Scan tick asks the radio to find that
 // tone from a station on the air on that side: the output's first, then the
 // input's. A tick stays on while its scan runs or waits its turn; taken off
 // and Set, the scan is dropped. On DMR there are no tones, and only the
@@ -39,18 +39,19 @@ namespace OpenGD77Companion
     internal sealed class ShiftTonePanel : Control
     {
         private const string OffsetHelp = "Offset in MHz, like +5 or -0.6";
-        private const string ToneHelp = "A tone like 100.0, or a code like D023";
         private const string OffsetLegend = "Offset", InLegend = "Input tone", OutLegend = "Output tone";
 
         private readonly long rxHz;
         private readonly bool fm;
         private readonly bool canScan;
-        private readonly InputBox offsetBox, inBox, outBox;
+        private readonly InputBox offsetBox;
+        private readonly ToneBox inBox, outBox;
+        private TonePicker picker;              // every tone, in place of the lines; null: the lines
+        private Size own;                       // the panel's size with its lines
         private readonly TickLabel talk, inScan, outScan;
         private readonly TextLabel trouble;
         private readonly FlatButton setKey;
         private string transmits = "";          // in the heading: the frequency the radio would transmit on, as typed and ticked
-        private string inUnit = "", outUnit = ""; // "Hz" beside a PL tone
 
         // Set, with what was typed and ticked: the shift in Hz (0 simplex),
         // the tone sent and the tone waited for as the link says them ("0"
@@ -76,9 +77,9 @@ namespace OpenGD77Companion
             talk = new TickLabel { Text = "Talk around", Checked = talkAround && shiftHz != 0, AccessibleName = "Talk around: transmit on the frequency the radio listens on, the repeater's output" };
             talk.FitWidth();
 
-            inBox = ToneBox(txTone, "Input tone, sent with your voice to the repeater's input: a PL tone like 100.0, or a DCS code like D023; empty for off");
+            inBox = BoxFor(txTone, InLegend);
             inScan = ScanTick(scanIn, "Scan the input: the radio finds the tone from a station it hears there");
-            outBox = ToneBox(rxTone, "Output tone, which the repeater sends and the speaker waits for: a PL tone like 100.0, or a DCS code like D023; empty for off");
+            outBox = BoxFor(rxTone, OutLegend);
             outScan = ScanTick(scanOut, "Scan the output: the radio finds the tone the repeater sends");
 
             trouble = Words.Line("", Theme.Small, Theme.TextSoft);
@@ -90,32 +91,65 @@ namespace OpenGD77Companion
 
             offsetBox.Box.TextChanged += (s, e) => Check(false);
             talk.CheckedChanged += (s, e) => Check(false);
-            inBox.Box.TextChanged += (s, e) => Check(false);
-            outBox.Box.TextChanged += (s, e) => Check(false);
             setKey.Click += (s, e) => TryApply();
             Check(false);
 
             // Wide enough for its columns, and for the longest thing the
             // bottom line says beside the Set key.
             int widest = 0;
-            foreach (string words in new[] { OffsetHelp, ToneHelp, "The radio cannot transmit on 000.000 MHz", "No such tone. Nearest: 000.0 or 000.0" })
+            foreach (string words in new[] { OffsetHelp, "The radio cannot transmit on 000.000 MHz" })
             {
                 widest = Math.Max(widest, Theme.Measure(words, Theme.Small).Width);
             }
-            int columns = Pad + LegendWide + Theme.S(10) + Theme.S(92) + Theme.S(6) + UnitWide + Theme.S(12) + TickWide + Pad;
+            int boxes = Math.Max(Theme.S(92) + Theme.S(6) + UnitWide, fm ? inBox.WidthFor() : 0);
+            int columns = Pad + LegendWide + Theme.S(10) + boxes + Theme.S(12) + TickWide + Pad;
             Width = Math.Max(columns, Pad + widest + Theme.S(12) + setKey.Width + Pad);
             Height = Head + Row * Rows + Foot;
         }
 
-        private InputBox ToneBox(string tone, string name)
+        private ToneBox BoxFor(string tone, string heading)
         {
-            var box = new InputBox { Height = BoxHigh, Cue = "off", Visible = fm };
-            box.Box.Font = Theme.BodyBold;
-            box.Box.MaxLength = 12;
-            box.Box.AccessibleName = name;
-            box.Text = NewChannel.ToneText(tone);
-            return box;
+            return new ToneBox { Compact = true, Heading = heading, Tone = tone, Visible = fm, Opener = ShowTones };
         }
+
+        // Every tone, in place of the lines: a drop-down over this one, which
+        // is one itself, would close it.
+        private void ShowTones(ToneBox box, char typed)
+        {
+            own = Size;
+            picker = new TonePicker(box.Heading, box.Tone, typed, true);
+            picker.Picked += t => HideTones(box, t);
+            picker.GoneBack += () => HideTones(box, box.Tone);
+            foreach (Control c in Controls)
+            {
+                c.Visible = false;
+            }
+            Controls.Add(picker);
+            Resized?.Invoke(picker.Size);
+            picker.Focus();
+        }
+
+        private void HideTones(ToneBox box, string tone)
+        {
+            TonePicker old = picker;
+            picker = null;
+            box.Pick(tone);
+            foreach (Control c in new Control[] { offsetBox, talk, trouble, setKey })
+            {
+                c.Visible = true;
+            }
+            foreach (Control c in new Control[] { inBox, inScan, outBox, outScan })
+            {
+                c.Visible = fm;
+            }
+            Resized?.Invoke(own);
+            box.Key.Focus();
+            Controls.Remove(old);
+            BeginInvoke((Action)old.Dispose); // it is still in its own click
+        }
+
+        // The panel is to be this big from now on: the drop-down round it as well.
+        private event Action<Size> Resized;
 
         private TickLabel ScanTick(bool on, string name)
         {
@@ -164,14 +198,20 @@ namespace OpenGD77Companion
             {
                 return; // the font set as it is made lays it out before there is anything in it
             }
+            if (picker != null)
+            {
+                picker.Location = Point.Empty;
+                return;
+            }
             int boxWide = Math.Max(0, UnitLeft - Theme.S(6) - BoxLeft);
             int inset = (Row - BoxHigh) / 2;
             int y1 = Head + inset, y2 = y1 + Row, y3 = y2 + Row;
             offsetBox.SetBounds(BoxLeft, y1, boxWide, BoxHigh);
             talk.SetBounds(TickLeft, y1, talk.Width, BoxHigh);
-            inBox.SetBounds(BoxLeft, y2, boxWide, BoxHigh);
+            int toneWide = Math.Max(0, UnitLeft + UnitWide - BoxLeft);
+            inBox.SetBounds(BoxLeft, y2, toneWide, BoxHigh);
             inScan.SetBounds(TickLeft, y2, inScan.Width, BoxHigh);
-            outBox.SetBounds(BoxLeft, y3, boxWide, BoxHigh);
+            outBox.SetBounds(BoxLeft, y3, toneWide, BoxHigh);
             outScan.SetBounds(TickLeft, y3, outScan.Width, BoxHigh);
             int foot = Head + Row * Rows;
             setKey.Location = new Point(Width - Pad - setKey.Width, foot + (Foot - setKey.Height) / 2);
@@ -179,89 +219,54 @@ namespace OpenGD77Companion
         }
 
         // What is typed and ticked, read again as it changes: the frequency
-        // it comes to in the heading, Hz beside a PL tone, Talk around to be
-        // ticked only with an offset, and in the bottom line what is wrong
-        // with the first box that is: in amber with strict (Set), or when it
-        // cannot be on its way to something right. The box that is wrong, or
-        // null with the shift and the tones, as the link says them, to send.
-        private InputBox Check(bool strict)
+        // it comes to in the heading, Talk around to be ticked only with an
+        // offset, and in the bottom line what is wrong with the offset: in
+        // amber with strict (Set), or when it cannot be on its way to
+        // something right. False when it is wrong; otherwise the shift to send.
+        private bool Check(bool strict)
         {
             long shift;
-            string tx, rx;
-            return Check(strict, out shift, out tx, out rx);
+            return Check(strict, out shift);
         }
 
-        private InputBox Check(bool strict, out long shift, out string tx, out string rx)
+        private bool Check(bool strict, out long shift)
         {
-            InputBox wrong = null;
             string says = "";
             bool amber = false;
 
             bool goes = RadioSettings.TryParseShift(offsetBox.Text, rxHz, out shift);
             if (!goes)
             {
-                wrong = offsetBox;
                 says = OffsetHelp;
                 amber = strict;
             }
             else if (!RadioSettings.CanTune(rxHz + shift))
             {
                 goes = false;
-                wrong = offsetBox;
                 says = "The radio cannot transmit on " + RadioSettings.FrequencyText(rxHz + shift) + " MHz";
                 amber = true;
             }
             talk.Enabled = goes && shift != 0;
             transmits = goes ? RadioSettings.FrequencyText(TalksAround ? rxHz : rxHz + shift) + " MHz" : "";
 
-            tx = "0";
-            rx = "0";
-            if (fm)
-            {
-                inUnit = ReadTone(inBox, strict, out tx, ref wrong, ref says, ref amber);
-                outUnit = ReadTone(outBox, strict, out rx, ref wrong, ref says, ref amber);
-            }
-
             trouble.Text = says;
             trouble.ForeColor = amber ? Theme.AmberInk : Theme.TextSoft;
             Invalidate();
-            return wrong;
+            return goes;
         }
 
         private bool TalksAround { get { return talk.Enabled && talk.Checked; } }
 
-        // A tone's box: the tone as the link says it, and its unit. When it
-        // is not a tone, and no box before it was wrong, what to say of it.
-        private static string ReadTone(InputBox box, bool strict, out string tone, ref InputBox wrong, ref string says, ref bool amber)
-        {
-            if (NewChannel.TryParseTone(box.Text, out tone))
-            {
-                return (tone.Length > 0 && char.IsDigit(tone[0]) && tone != "0") ? "Hz" : "";
-            }
-            if (wrong == null)
-            {
-                wrong = box;
-                // While typing, "10" on its way to 100.0 is not wrong yet.
-                string nearest = NewChannel.NearestTones(box.Text);
-                bool near = nearest != null && (strict || box.Text.Contains("."));
-                says = near ? "No such tone. Nearest: " + nearest : ToneHelp;
-                amber = near || strict;
-            }
-            return "";
-        }
-
         private void TryApply()
         {
             long shift;
-            string tx, rx;
-            InputBox wrong = Check(true, out shift, out tx, out rx);
-            if (wrong != null)
+            if (!Check(true, out shift))
             {
-                wrong.Box.Focus();
-                wrong.Box.SelectAll();
+                offsetBox.Box.Focus();
+                offsetBox.Box.SelectAll();
                 return;
             }
-            Applied?.Invoke(shift, tx, rx, fm && inScan.Enabled && inScan.Checked, fm && outScan.Enabled && outScan.Checked, TalksAround);
+            Applied?.Invoke(shift, fm ? inBox.Tone : "0", fm ? outBox.Tone : "0", fm && inScan.Enabled && inScan.Checked, fm && outScan.Enabled && outScan.Checked, TalksAround);
         }
 
         // Enter sets; Tab goes round the panel's own boxes and keys, not the
@@ -269,6 +274,14 @@ namespace OpenGD77Companion
         protected override bool ProcessDialogKey(Keys keyData)
         {
             Keys key = keyData & Keys.KeyCode;
+            if (picker != null)
+            {
+                return base.ProcessDialogKey(keyData);
+            }
+            if (key == Keys.Enter && (inBox.Key.Focused || outBox.Key.Focused))
+            {
+                return false; // it opens the tones
+            }
             if (key == Keys.Enter && (keyData & (Keys.Control | Keys.Alt)) == 0)
             {
                 TryApply();
@@ -276,7 +289,7 @@ namespace OpenGD77Companion
             }
             if (key == Keys.Tab && (keyData & (Keys.Control | Keys.Alt)) == 0)
             {
-                Control[] order = { offsetBox.Box, talk, inBox.Box, inScan, outBox.Box, outScan, setKey };
+                Control[] order = { offsetBox.Box, talk, inBox.Key, inScan, outBox.Key, outScan, setKey };
                 int at = Array.FindIndex(order, c => c.Focused);
                 int step = ((keyData & Keys.Shift) != 0) ? -1 : 1;
                 for (int i = 1; i <= order.Length; i++)
@@ -301,6 +314,10 @@ namespace OpenGD77Companion
         {
             Graphics g = e.Graphics;
             g.Clear(BackColor);
+            if (picker != null)
+            {
+                return;
+            }
             int edge = Theme.EdgeWidth;
 
             // The heading strip, as a page's panel has one: a small square,
@@ -327,8 +344,8 @@ namespace OpenGD77Companion
             PaintRow(g, 0, OffsetLegend, "MHz");
             if (fm)
             {
-                PaintRow(g, 1, InLegend, inUnit);
-                PaintRow(g, 2, OutLegend, outUnit);
+                PaintRow(g, 1, InLegend, "");
+                PaintRow(g, 2, OutLegend, "");
             }
         }
 
@@ -345,8 +362,8 @@ namespace OpenGD77Companion
 
         // Opens the panel at a point of owner, for a channel or VFO that
         // receives on rxHz, transmits shiftHz away, sends txTone and waits
-        // for rxTone ("0", "1000", "D023"); the cursor in the input tone's
-        // box when toneFirst. fm: tones can be set. canScan: the firmware
+        // for rxTone ("0", "1000", "D023"); the keyboard on the input tone's
+        // key when toneFirst. fm: tones can be set. canScan: the firmware
         // scans for one. scanIn, scanOut: that scan runs now, or waits its
         // turn, and its tick is on. talkAround: the radio talks around now.
         public static void Open(Control owner, Point at, long rxHz, long shiftHz, string txTone, string rxTone, bool fm, bool canScan, bool scanIn, bool scanOut,
@@ -362,6 +379,18 @@ namespace OpenGD77Companion
                 AutoSize = true,
             };
             drop.Items.Add(host);
+            panel.Resized += size =>
+            {
+                host.Size = size;
+                drop.PerformLayout();
+                Rectangle screen = Screen.FromControl(owner).WorkingArea;
+                int x = Math.Max(screen.Left, Math.Min(drop.Left, screen.Right - drop.Width));
+                int y = Math.Max(screen.Top, Math.Min(drop.Top, screen.Bottom - drop.Height));
+                if (x != drop.Left || y != drop.Top)
+                {
+                    drop.Location = new Point(x, y);
+                }
+            };
             panel.Applied += (shift, tx, rx, wantIn, wantOut, talk) =>
             {
                 drop.Close();
@@ -369,9 +398,13 @@ namespace OpenGD77Companion
             };
             drop.Closed += (s, e) => owner.BeginInvoke((Action)drop.Dispose);
             drop.Show(owner, at);
-            TextBox first = (toneFirst && fm) ? panel.inBox.Box : panel.offsetBox.Box;
-            first.Focus();
-            first.SelectAll();
+            if (toneFirst && fm)
+            {
+                panel.inBox.Key.Focus();
+                return;
+            }
+            panel.offsetBox.Box.Focus();
+            panel.offsetBox.Box.SelectAll();
         }
     }
 }

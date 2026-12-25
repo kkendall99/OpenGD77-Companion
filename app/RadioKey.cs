@@ -77,6 +77,12 @@ namespace OpenGD77Companion
         // Audio page's deck. Off, the key is the band's dark key.
         public bool Light { get; set; }
 
+        // Not on the panel but on the band beside it: the band's colour there.
+        public Color Ground { get; set; }
+
+        // A second word, under the first.
+        public string Under { get; set; }
+
         // Pressed with the mouse, and the press has been reported: the
         // keyboard, which the click gave it, is not wanted here.
         public event Action PointerPressed;
@@ -421,6 +427,10 @@ namespace OpenGD77Companion
             {
                 g.Clear(Theme.Surface);
             }
+            else if (!Ground.IsEmpty)
+            {
+                g.Clear(Ground);
+            }
             else if (plate.Height > 0)
             {
                 using (var ground = new LinearGradientBrush(new Rectangle(0, plate.Y - Top - 1, Width, plate.Height + 2), PlateTop, PlateBottom, 90f))
@@ -565,6 +575,14 @@ namespace OpenGD77Companion
                 float upper = (Height - block) / 2f + drop;
                 PaintLamp(g, Width / 2f, upper + bulb, bulb);
                 Theme.DrawCentre(g, Text, Font, new Rectangle(0, (int)Math.Round(upper + bulb * 2f + gap), Width, line), ink);
+                return;
+            }
+            if (!hasLamp && !string.IsNullOrEmpty(Under))
+            {
+                int line = Theme.Measure(Text, Font).Height;
+                int top2 = (Height - line * 2) / 2 + drop;
+                Theme.DrawCentre(g, Text, Font, new Rectangle(0, top2, Width, line), ink);
+                Theme.DrawCentre(g, Under, Font, new Rectangle(0, top2 + line, Width, line), ink);
                 return;
             }
             if (!hasLamp)

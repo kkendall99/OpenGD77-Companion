@@ -219,6 +219,13 @@ namespace OpenGD77Companion.Preview
                     inbox.AddRange(Identity());
                     return;
                 }
+                if (data.Length >= 2 && (data[0] == (byte)'C' || data[0] == (byte)'X') && data[1] <= 6)
+                {
+                    // A sector takes as long as it would with a list a thousand times the preview's.
+                    later.Add(new KeyValuePair<long, byte[]>(watch.ElapsedMilliseconds + ((data[0] == (byte)'X' && data[1] == 3) ? 2000 : 0),
+                                                             (data[0] == (byte)'C') ? new[] { (byte)'-' } : new[] { data[0], data[1] }));
+                    return;
+                }
                 if (State == Pretend.OldFirmware)
                 {
                     inbox.Add((byte)'-'); // what firmware without the link says to anything it does not know
@@ -241,6 +248,20 @@ namespace OpenGD77Companion.Preview
                         TransmitDmr(f.Data);
                     }
                 }
+            }
+        }
+
+        // The names list being written: it answers, and keeps nothing.
+        public int Read(byte[] buffer, int waitMs)
+        {
+            for (int waited = 0; ; waited += 2)
+            {
+                int n = Read(buffer);
+                if (n > 0 || waited >= waitMs)
+                {
+                    return n;
+                }
+                System.Threading.Thread.Sleep(2);
             }
         }
 
@@ -945,6 +966,38 @@ namespace OpenGD77Companion.Preview
                     Say("SWEEP ok", 60);
                 }
             }
+            else if (text.StartsWith("DECODE ", StringComparison.Ordinal) && LinkVersion >= 29)
+            {
+                // Decode Channel. A look at DMR finds it while DmrOnAir says so.
+                Console.WriteLine("RADIO ASKED " + text);
+                string word = text.Split(' ')[1];
+                string own = !Current.Fm ? "DMR" : Current.Narrow ? "FMN" : "FM";
+                Decode = (word == "off") ? 0 : (word == "dmr") ? (DmrOnAir ? 3 : 2) : (word == "on" && own == "DMR") ? 2 : 1;
+                modeNow = (Decode == 0) ? null : (Decode == 1) ? "FM" : "DMR";
+                Say("DECODE ok", 40);
+                Say(Info(), 50);
+                SayLights(60);
+                if (word == "dmr" && !DmrOnAir)
+                {
+                    Decode = 1;
+                    modeNow = "FM";
+                    Say(Info(), 550);
+                    SayLights(560);
+                }
+            }
+            else if (text.StartsWith("XBAND ", StringComparison.Ordinal) && LinkVersion >= 28)
+            {
+                // The crossband repeater: the VFO on its input, and back.
+                bool on = text.StartsWith("XBAND start", StringComparison.Ordinal);
+                Console.WriteLine("RADIO ASKED " + text);   // for the walk through the Crossband page
+                Crossband = on ? 1 : 0;
+                vfoHz = on ? Field(text, "rx") : 0;
+                vfoTx = on ? Field(text, "tx") : 0;
+                modeNow = on ? "FM" : null;
+                Say("XBAND ok", 80);
+                Say(Info(), 90);
+                SayLights(100);
+            }
             else if (text.StartsWith("TALKAROUND ", StringComparison.Ordinal) && LinkVersion >= 25)
             {
                 // Talkaround: the radio transmitting on the channel's output.
@@ -1257,7 +1310,38 @@ namespace OpenGD77Companion.Preview
                 " s=" + signal.ToString(CultureInfo.InvariantCulture) + " pw=" + PowerMilliwatts.ToString(CultureInfo.InvariantCulture) +
                 (LinkVersion >= 4 ? " scan=" + scan.ToString(CultureInfo.InvariantCulture) : "") +
                 ((LinkVersion >= 18 && scan != 0 && scanDown) ? " dir=-1" : "") +
+                ((LinkVersion >= 28 && Crossband != 0) ? " xb=" + Crossband.ToString(CultureInfo.InvariantCulture) : "") +
+                ((LinkVersion >= 29 && Decode != 0) ? " dec=" + Decode.ToString(CultureInfo.InvariantCulture) : "") +
                 ((LinkVersion >= 20) ? " t=" + Temperature.ToString(CultureInfo.InvariantCulture) : ""), afterMs);
+        }
+
+        public bool DmrOnAir;                                    // what Decode Channel's look at DMR finds (link 29)
+        private int Decode;                                      // as dec= says it
+        private int Crossband;                                   // what its crossband is doing, as xb= says it (link 28)
+
+        // The crossband goes to another state: 1 listening, 2 out, 3 back, 4 timed out.
+        public void CrossbandNow(int state)
+        {
+            lock (gate)
+            {
+                Crossband = state;
+                keyed = state == 2 || state == 3;
+                SayLights(0);
+            }
+        }
+
+        public void EndCrossband(string why)
+        {
+            lock (gate)
+            {
+                Crossband = 0;
+                keyed = false;
+                vfoHz = 0;
+                modeNow = null;
+                Say("XBAND end " + why);
+                Say(Info(), 10);
+                SayLights(20);
+            }
         }
 
         // A signal on the frequency that stays until told otherwise: for the
@@ -1336,6 +1420,20 @@ namespace OpenGD77Companion.Preview
                 {
                     SayLights(0);
                     Say("CALL end", 1200);
+                }
+            }
+        }
+
+        // DTMF or Morse the radio decoded on a channel (link 27), begun ageMs ago.
+        public void Code(string kind, long ageMs, int dbm, RadioChannel c, string text)
+        {
+            lock (gate)
+            {
+                if (open)
+                {
+                    Say("CODE kind=" + kind + " age=" + ageMs.ToString(CultureInfo.InvariantCulture) + " s=" + dbm.ToString(CultureInfo.InvariantCulture) +
+                        " freq=" + c.RxHz.ToString(CultureInfo.InvariantCulture) + " zone=0 ch=" + c.Number.ToString(CultureInfo.InvariantCulture) +
+                        " text=" + text.Replace(' ', '_') + " name=" + c.Name);
                 }
             }
         }

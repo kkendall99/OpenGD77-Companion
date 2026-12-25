@@ -43,6 +43,7 @@ namespace OpenGD77Companion.Core
         // Both throw when the port has gone (cable out, radio off).
         void Write(byte[] data);
         int Read(byte[] buffer); // what has arrived, without waiting; 0 when nothing has
+        int Read(byte[] buffer, int waitMs); // the same, but waits up to waitMs for something to arrive
     }
 
     public sealed class PortInUseException : Exception

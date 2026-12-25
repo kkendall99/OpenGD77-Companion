@@ -278,6 +278,7 @@ namespace OpenGD77Companion
         private void StartDmr()
         {
             dmrFetcher.Start();
+            worker.NamesFinished += OnNamesFinished;
             worker.DmrCallBegan += OnDmrCallBegan;
             worker.DmrCallChanged += OnDmrCallChanged;
             worker.DmrCallEnded += OnDmrCallEnded;
@@ -1055,15 +1056,20 @@ namespace OpenGD77Companion
                 ShowDmrListState();
             };
             settingsTips.SetToolTip(dmrFetchNow, "Look for a newer list on RadioID.net now");
-            AddSettings(dmrLookUpTick, dmrListState, dmrFetchNow);
+            BuildPushKey();
+            settingsTips.SetToolTip(dmrPushKey, "Write this list into the radio, for its own display");
+            AddSettings(dmrLookUpTick, dmrListState, dmrFetchNow, dmrPushKey, dmrPushState);
             group.Lines.Add(TickLine(dmrLookUpTick));
             group.Lines.Add(NamedLine("Names list", (x, y, right) =>
             {
-                Middle(dmrFetchNow, right - dmrFetchNow.Width, y);
+                Middle(dmrPushKey, right - dmrPushKey.Width, y);
+                Middle(dmrFetchNow, dmrPushKey.Left - S(6) - dmrFetchNow.Width, y);
                 dmrListState.SetBounds(x, y, Math.Max(0, dmrFetchNow.Left - S(10) - x), SettingWords);
             }));
+            group.Lines.Add(NamedLine("In the radio", (x, y, right) => dmrPushState.SetBounds(x, y, Math.Max(0, right - x), SettingWords)));
             group.Lines.Add(NoteLine("Names come from RadioID.net's list of DMR IDs, fetched by itself the first time and then once a week, " +
                                      "and looked up on this PC: no ID is sent anywhere. Without it, callers show as the radio names them. " +
+                                     "Push to radio writes the list into the radio, for its own display: several minutes, and the radio restarts. " +
                                      "Showing who is talking needs firmware " + Connection.FirmwareForCalls + "."));
 
             // Text messages (MainForm.DmrMessages.cs)
@@ -1128,15 +1134,25 @@ namespace OpenGD77Companion
             {
                 return;
             }
-            string text = dmrFetcher.Busy ? "Fetching the list..." : (dmrFetcher.Problem ?? dmrIds.StateText);
+            string text = dmrFetcher.Busy ? "Fetching the list..." : (dmrFetcher.Problem ?? dmrIds.ShortText);
             if (dmrFetcher.Problem != null && !dmrFetcher.Busy && dmrIds.Count > 0)
             {
-                text = dmrIds.StateText + ". " + dmrFetcher.Problem;
+                text = dmrIds.ShortText + ". " + dmrFetcher.Problem;
             }
+            bool wrong = dmrFetcher.Problem != null && !dmrFetcher.Busy;
             dmrListState.Text = text;
-            dmrListState.ForeColor = (dmrFetcher.Problem != null && !dmrFetcher.Busy) ? Theme.AmberInk : Theme.Text;
+            dmrListState.ForeColor = wrong ? Theme.AmberInk : Theme.Text;
             settingsTips.SetToolTip(dmrListState, text);
-            dmrFetchNow.Enabled = !dmrFetcher.Busy;
+            dmrPushState.Text = NamesPushText();
+            dmrPushState.ForeColor = (namesFailed && !PushingNames) ? Theme.AmberInk : Theme.Text;
+            settingsTips.SetToolTip(dmrPushState, dmrPushState.Text);
+            dmrFetchNow.Enabled = !dmrFetcher.Busy && !PushingNames;
+            string key = PushingNames ? "Stop" : "Push to radio";
+            if (dmrPushKey.Text != key)
+            {
+                dmrPushKey.Icon = PushingNames ? Glyph.Close : Glyph.Radio;
+                dmrPushKey.Text = key; // as wide as before
+            }
         }
 
         // ------------------------------------------------------------------
@@ -1263,12 +1279,20 @@ namespace OpenGD77Companion
                 { "text", dmrIds.StateText },
                 { "fetching", dmrFetcher.Busy },
                 { "problem", dmrFetcher.Problem },
+                { "pushing", PushingNames },
+                { "pushPercent", namesWriting ? (object)namesPercent : null },
+                { "pushSecondsLeft", (namesWriting && namesSecondsLeft >= 0) ? (object)namesSecondsLeft : null },
+                { "pushText", NamesPushText() },
                 { "lastLookedUtc", (settings.DmrIdsCheckedUtc == DateTime.MinValue) ? null : (object)settings.DmrIdsCheckedUtc },
             };
         }
 
         private ApiResponse ApiDmrFetch(ApiRequest r, ApiCall call)
         {
+            if (PushingNames)
+            {
+                return ApiResponse.Error(409, "The list is being written into the radio.");
+            }
             dmrFetcher.Fetch();
             ShowDmrListState();
             AddDetail("API: a newer DMR names list looked for.");

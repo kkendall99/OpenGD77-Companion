@@ -97,6 +97,13 @@ namespace OpenGD77Companion.Tests
             Command(dmr ? 'D' : 'N', Encoding.ASCII.GetBytes(text));
         }
 
+        // DTMF or Morse on the air ("dtmf:147*0#", "morse:DE W7ABC"), decoded by
+        // the radio, and the pause that ends it.
+        public void Code(string kindAndText)
+        {
+            Command('C', Encoding.ASCII.GetBytes(kindAndText));
+        }
+
         // DMR data bursts on the air, heard by the radio one every 60ms: each
         // the kind as the chip names it, the flags of the 0A frame's byte 1,
         // and its 12, 18 or 24 bytes.
@@ -226,6 +233,17 @@ namespace OpenGD77Companion.Tests
             {
                 sim.Write(data);
             }
+        }
+
+        public int Read(byte[] buffer, int waitMs)
+        {
+            int n = Read(buffer);
+            if (n == 0)
+            {
+                sim.Run(waitMs);
+                n = Read(buffer);
+            }
+            return n;
         }
 
         public int Read(byte[] buffer)

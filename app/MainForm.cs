@@ -137,6 +137,7 @@ namespace OpenGD77Companion
             AddPage(BuildAudioPage(), "Audio", Glyph.Speaker);
             AddPage(BuildPicturesPage(), "SSTV", Glyph.Picture);
             AddPage(BuildWaterfallPage(), "Waterfall", Glyph.Bars);
+            AddPage(BuildCrossbandPage(), "Crossband", Glyph.Crossband);
             AddPage(BuildSatellitesPage(), "Satellites", Glyph.Satellite);
             AddPage(BuildSettingsPage(), "Settings", Glyph.Sliders);
             // Packets (a key on the APRS page) and Details (a key on Settings)
@@ -145,6 +146,7 @@ namespace OpenGD77Companion
             BuildDetailsPage();
             header.TabSelected += i => ShowPage(pages[i]);
             header.ScanAsked += OnScanAsked;
+            header.DecodeAsked += OnDecodeAsked;
             header.StepAsked += OnStepAsked;
             header.ListenAsked += OnListenAsked;
             header.VolumeTurned += SetVolume;
@@ -457,6 +459,9 @@ namespace OpenGD77Companion
             worker.SweepFinished += OnSweepFinished;
             worker.SweepEnded += OnSweepEnded;
             worker.SweepReceived += OnSweepReceived;
+            worker.CrossbandFinished += OnCrossbandFinished;
+            worker.CrossbandEnded += OnCrossbandEnded;
+            worker.Decoded += OnDecoded;
             worker.SetSound(settings.Volume, settings.SoftenFm);
             worker.SetClipVolume(settings.PlaybackVolume);
             worker.Listen(settings.Listen); // as it was left: the radio is asked when it is found
@@ -468,6 +473,7 @@ namespace OpenGD77Companion
             worker.Pictures(settings.PicturesReceive);
             TellRecorder();
             StartDmr();
+            StartCodes();
             StartSatellites();
             worker.Start();
             ApiBegin();
@@ -503,8 +509,12 @@ namespace OpenGD77Companion
             ShowSquelch(s, connected);
             ShowAudio(s, connected);
             ShowDmr(s, connected);
+            ShowNames(s);
             ShowTalk(s, connected);
             ShowPictures(s, connected);
+            ShowCross(s, connected);
+            ShowDecodeKey(s, connected);
+            ShowDecode(s);
             SettleFigures(s, connected);
             FollowToneScan(connected ? s.Radio : null);
             FollowWatchScan(connected ? s.Radio : null);
@@ -632,7 +642,7 @@ namespace OpenGD77Companion
                     SayScan("The radio is not connected.");
                     break;
                 default:
-                    SayScan("The radio said no: " + result + ".");
+                    SayScan(RadioSaidNo(result));
                     break;
             }
         }
@@ -761,7 +771,7 @@ namespace OpenGD77Companion
                     SayScan("The radio did not answer. Check the cable, then try again.");
                     break;
                 default:
-                    SayScan("The radio said no: " + result + ".");
+                    SayScan(RadioSaidNo(result));
                     break;
             }
         }
@@ -975,6 +985,10 @@ namespace OpenGD77Companion
         private void OnTabChanged()
         {
             WaterShown(currentPage == waterPage);
+            if (currentPage == crossPage)
+            {
+                EnsureChannels();   // for its two lists of channels
+            }
             if (currentPage == satPage)
             {
                 SatTick();
@@ -1058,7 +1072,7 @@ namespace OpenGD77Companion
             {
                 how = BandState.Connected;
             }
-            else if (text == Connection.LookingText)
+            else if (text == Connection.LookingText || text == Connection.WritingNamesText)
             {
                 how = BandState.Looking;
             }
@@ -1288,7 +1302,7 @@ namespace OpenGD77Companion
 
         // Asks where, writes, and offers to open it. name: "APRS heard"; holds:
         // what the file holds, in words, "the 12 stations shown in the list".
-        private void SaveCsv(string name, string holds, Func<string> make)
+        private void SaveCsv(string name, string holds, Func<string> make, IWin32Window over = null)
         {
             // A callsign is part of some names, and comes from the air: no
             // character Windows refuses in a file's name.
@@ -1305,7 +1319,7 @@ namespace OpenGD77Companion
                 OverwritePrompt = true,
             })
             {
-                if (dialog.ShowDialog(this) != DialogResult.OK)
+                if (dialog.ShowDialog(over ?? this) != DialogResult.OK)
                 {
                     return;
                 }
@@ -1315,11 +1329,11 @@ namespace OpenGD77Companion
                 }
                 catch (Exception e)
                 {
-                    MessageBox.Show(this, "It could not be saved: " + e.Message, "Not saved", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(over ?? this, "It could not be saved: " + e.Message, "Not saved", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 AddDetail("Saved " + dialog.FileName + ".");
-                if (MessageBox.Show(this, "Saved as " + dialog.FileName + ".\r\nIt holds " + holds + ".\r\n\r\nOpen it now?", "Saved",
+                if (MessageBox.Show(over ?? this, "Saved as " + dialog.FileName + ".\r\nIt holds " + holds + ".\r\n\r\nOpen it now?", "Saved",
                         MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
                 {
                     try
@@ -1328,7 +1342,7 @@ namespace OpenGD77Companion
                     }
                     catch (Exception e)
                     {
-                        MessageBox.Show(this, "It could not be opened: " + e.Message + "\r\nNo program on this PC opens CSV files.", "Not opened",
+                        MessageBox.Show(over ?? this, "It could not be opened: " + e.Message + "\r\nNo program on this PC opens CSV files.", "Not opened",
                             MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
                 }

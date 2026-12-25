@@ -26,6 +26,7 @@
     <Compile Include="../app/*.cs" />
     <Compile Include="../core/*.cs" />
     <EmbeddedResource Include="../app/app.ico" LogicalName="app.ico" />
+    <EmbeddedResource Include="../core/counties.txt" LogicalName="counties.txt" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Windows.Forms" />

@@ -90,6 +90,8 @@ namespace OpenGD77Companion.Core
         public bool WaterPeaks { get; set; } = true;              // the strongest reading of each frequency stays marked
         public int WaterReachDb { get; set; } = WaterReachDefault; // Sensitivity: how many dB over the band's noise a signal is red; fewer is more sensitive
         public const int WaterReachLeast = 16, WaterReachMost = 60, WaterReachDefault = 32;
+        public CrossbandPlan Crossband { get; set; } = new CrossbandPlan();   // the Crossband page as it was left
+        public bool CrossbandRecord { get; set; } = true;                     // everybody who goes through it is recorded
         public double MapLatitude { get; set; } = double.NaN;
         public double MapLongitude { get; set; } = double.NaN;
         public int MapZoom { get; set; }
@@ -115,6 +117,10 @@ namespace OpenGD77Companion.Core
         // when it was last looked for (UTC; MinValue: never).
         public bool DmrLookUpNames { get; set; } = true;
         public DateTime DmrIdsCheckedUtc { get; set; } = DateTime.MinValue;
+
+        // The names list last pushed to the radio, in words; empty: none, or
+        // the last push was not finished.
+        public string DmrNamesPushed { get; set; } = "";
 
         // DMR text messages (core/DmrMessages.cs): the form for a station that
         // has never texted (0 Motorola and TYT, 1 DMR Standard, 2 short data),
@@ -201,6 +207,9 @@ namespace OpenGD77Companion.Core
                         break;
                     case "DmrLookUpNames":
                         s.DmrLookUpNames = value != "0";
+                        break;
+                    case "DmrNamesPushed":
+                        s.DmrNamesPushed = value;
                         break;
                     case "DmrTextForm":
                         int form;
@@ -447,6 +456,12 @@ namespace OpenGD77Companion.Core
                     case "WaterPeaks":
                         s.WaterPeaks = value != "0";
                         break;
+                    case "Crossband":
+                        s.Crossband = CrossbandPlan.FromSetting(value);
+                        break;
+                    case "CrossbandRecord":
+                        s.CrossbandRecord = value != "0";
+                        break;
                     case "WaterReachDb":
                         if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out n) && n >= WaterReachLeast && n <= WaterReachMost)
                         {
@@ -525,6 +540,8 @@ namespace OpenGD77Companion.Core
                 "WaterListen=" + (WaterListen ? "1" : "0"),
                 "WaterPeaks=" + (WaterPeaks ? "1" : "0"),
                 "WaterReachDb=" + WaterReachDb.ToString(CultureInfo.InvariantCulture),
+                "Crossband=" + Crossband.SettingText(),
+                "CrossbandRecord=" + (CrossbandRecord ? "1" : "0"),
                 "MapLatitude=" + (double.IsNaN(MapLatitude) ? "" : MapLatitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "MapLongitude=" + (double.IsNaN(MapLongitude) ? "" : MapLongitude.ToString("0.000000", CultureInfo.InvariantCulture)),
                 "MapZoom=" + MapZoom.ToString(CultureInfo.InvariantCulture),
@@ -550,6 +567,7 @@ namespace OpenGD77Companion.Core
                 "ApiPort=" + ApiPort.ToString(CultureInfo.InvariantCulture),
                 "ApiNetworks=" + OneLine(ApiNetworks),
                 "DmrLookUpNames=" + (DmrLookUpNames ? "1" : "0"),
+                "DmrNamesPushed=" + OneLine(DmrNamesPushed),
                 "DmrTextForm=" + DmrTextForm.ToString(CultureInfo.InvariantCulture),
                 "DmrAskReceipt=" + (DmrAskReceipt ? "1" : "0"),
                 "DmrShowOtherTexts=" + (DmrShowOtherTexts ? "1" : "0"),

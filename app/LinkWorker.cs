@@ -68,6 +68,10 @@ namespace OpenGD77Companion
         public int PictureRows;       // its rows so far
         public int[] PicturePixels;   // a copy of it, renewed a few times a second; never changed once given
         public int TalkPresses;       // the presses of PTT the link has taken, so that a problem is known to be the last one's
+        public bool WritingNames;     // the names list is being written into the radio (the State is then not Connected)
+        public int NamesPercent;
+        public int NamesSecondsLeft;  // -1 while not known
+        public DecodeState Decode;    // Decode Channel: what is there now
         public DmrCall DmrCall;       // the DMR station talking now, a copy; null when nobody is (firmware v1.9 and later)
     }
 
@@ -80,6 +84,7 @@ namespace OpenGD77Companion
         private readonly SoundPlayer player;
         private readonly SoundRecorder recorder;
         private readonly DmrCallTracker calls;
+        private readonly DecodeSession decode;
         private readonly ClipPlayer clip;
         private readonly Talker talker;
         private readonly IClock time;
@@ -114,6 +119,9 @@ namespace OpenGD77Companion
         public event Action<string, string, string> SetFinished;
         public event Action<string, string> SweepFinished;   // Connection.SweepStartWord or SweepStopWord, then "ok" or why not
         public event Action<string> SweepEnded;              // the radio ended its band scan, and why
+        public event Action<string, string> CrossbandFinished; // Connection.CrossbandStartWord or CrossbandStopWord, then "ok" or why not
+        public event Action<string> CrossbandEnded;            // the radio ended its crossband, and why
+        public event Action<DecodeItem> Decoded;               // Decode Channel has made something out
         public event Action<SweepFrame, long> SweepReceived; // readings of the band scan, and when they came (Clock.Now)
         public event Action<Recording> RecordingMade;
         public event Action<string> ClipEnded;
@@ -121,7 +129,9 @@ namespace OpenGD77Companion
         public event Action<DmrCall> DmrCallBegan;    // a DMR station began talking
         public event Action<DmrCall> DmrCallChanged;  // its name came, a second in
         public event Action<DmrCall> DmrCallEnded;    // it stopped, and is written in dmr.log
+        public event Action<HeardCode> CodeHeard;     // DTMF or Morse the radio decoded, already written in codes.log
         public event Action<DmrPacket, bool> DmrPacketReceived; // a DMR message put together, and whether its receipt was sent (firmware with link version 15)
+        public event Action<string, bool> NamesFinished;        // the names list is in the radio (Connection.NamesOk), or why it is not; whether it was begun: the radio's old list is then gone
         public event Action<DmrJob, string> DmrSendFinished;    // what became of a DMR transmission: "ok", or why not
 
         // The PC's serial ports, given where to report how it found their
@@ -156,12 +166,35 @@ namespace OpenGD77Companion
             link.Listen(SoundWanted());
             clip = new ClipPlayer(ClipSoundFor(), time);
             clip.Ended += key => Post(() => ClipEnded?.Invoke(key));
-            link.SoundReceived += frame =>
+            decode = new DecodeSession(time, (what, look) => link.Decode(what, look), frame =>
             {
                 if (!clip.Playing)
                 {
                     player.Take(frame);
                 }
+            });
+            decode.Decoded += item =>
+            {
+                HeardOn on = HeardOn.From(link.Radio);
+                bool forPictures = item.Picture != null && !picturesOn; // the Pictures page keeps it as well; with its Receive on, it has it already
+                Post(() =>
+                {
+                    Decoded?.Invoke(item);
+                    if (forPictures)
+                    {
+                        PictureReceived?.Invoke(item.Picture, on);
+                    }
+                });
+            };
+            link.DecodeFinished += (what, result) => decode.OnAnswer(what, result);
+            link.DecodeEnded += why => decode.OnEnded(why);
+            link.SoundReceived += frame =>
+            {
+                if (!decode.Open && !clip.Playing)
+                {
+                    player.Take(frame);
+                }
+                decode.OnSound(frame);
                 recorder.Take(frame, link.Radio, link.Call);
                 sstv.Take(frame, time.NowMs);
                 GiveApiSound(frame);
@@ -172,13 +205,30 @@ namespace OpenGD77Companion
                 Post(() => PictureReceived?.Invoke(picture, on));
             };
             link.PacketReceived += (frame, bytes) => recorder.PacketHeard();
+            link.PacketReceived += (frame, bytes) => decode.OnItem(new DecodeItem { Kind = DecodeKind.Aprs, WhenUtc = DateTime.UtcNow, Frame = frame, Dbm = link.LastPacketDbm });
+            link.OtherPacketReceived += frame => decode.OnItem(new DecodeItem { Kind = DecodeKind.Packet, WhenUtc = DateTime.UtcNow, Frame = frame });
+            link.DmrPacketReceived += (packet, receipt) => decode.OnItem(new DecodeItem { Kind = DecodeKind.DmrData, WhenUtc = DateTime.UtcNow, Message = packet });
             calls = new DmrCallTracker(Program.DataFolder, time);
             calls.Began += call => Post(() => DmrCallBegan?.Invoke(call));
             calls.Changed += call => Post(() => DmrCallChanged?.Invoke(call));
             calls.Ended += call => Post(() => DmrCallEnded?.Invoke(call));
+            calls.Began += DecodeCall;
+            calls.Changed += DecodeCall;
+            calls.Ended += DecodeCall;
             calls.Detail += text => Post(() => Detail?.Invoke(text));
             link.CallChanged += talker => calls.OnCall(talker, link.Radio, link.Meter);
             link.MeterChanged += meter => calls.OnMeter(meter);
+            link.MeterChanged += meter => decode.OnMeter(meter);
+            link.CodeHeard += code =>
+            {
+                decode.OnItem(new DecodeItem { Kind = (code.Kind == HeardCodeKind.Morse) ? DecodeKind.Morse : DecodeKind.Dtmf, WhenUtc = code.StartUtc, Code = code, Dbm = code.Dbm });
+                string problem = HeardCodeList.Append(Program.DataFolder, code);
+                if (problem != null)
+                {
+                    Post(() => Detail?.Invoke("It could not be written in " + HeardCodeList.FileName + ": " + problem));
+                }
+                Post(() => CodeHeard?.Invoke(code));
+            };
 
             link.Detail += text => Post(() => Detail?.Invoke(text));
             link.StatusChanged += () =>
@@ -204,6 +254,9 @@ namespace OpenGD77Companion
             link.SetFinished += (what, value, result) => Post(() => SetFinished?.Invoke(what, value, result));
             link.SweepFinished += (what, result) => Post(() => SweepFinished?.Invoke(what, result));
             link.SweepEnded += why => Post(() => SweepEnded?.Invoke(why));
+            link.CrossbandFinished += (what, result) => Post(() => CrossbandFinished?.Invoke(what, result));
+            link.CrossbandEnded += why => Post(() => CrossbandEnded?.Invoke(why));
+            link.NamesFinished += result => Post(() => NamesFinished?.Invoke(result, true));
             link.SweepReceived += frame =>
             {
                 long when = Clock.Now; // as it came, not when the window gets to it: the lines are timed by it
@@ -266,6 +319,25 @@ namespace OpenGD77Companion
         public void DmrWithdraw(DmrJob job)
         {
             Do(() => link.DmrWithdraw(job));
+        }
+
+        // The names list into the radio (Push to radio), and stopped.
+        // NamesFinished answers.
+        public void PushNames(RadioNames list)
+        {
+            Do(() =>
+            {
+                string problem = link.PushNames(list);
+                if (problem != null)
+                {
+                    Post(() => NamesFinished?.Invoke(problem, false));
+                }
+            });
+        }
+
+        public void StopNames()
+        {
+            Do(() => link.StopNames());
         }
 
         public void RequestZones()
@@ -512,6 +584,31 @@ namespace OpenGD77Companion
                 if (!link.SweepStop())
                 {
                     Post(() => SweepFinished?.Invoke(Connection.SweepStopWord, "link lost"));
+                }
+            });
+        }
+
+        // The radio's crossband repeater, for the Crossband page:
+        // CrossbandFinished answers, on the window's thread, and what it is
+        // doing is in the meter (RadioMeter.Crossband).
+        public void Crossband(CrossbandPlan plan)
+        {
+            Do(() =>
+            {
+                if (!link.Crossband(plan))
+                {
+                    Post(() => CrossbandFinished?.Invoke(Connection.CrossbandStartWord, "link lost"));
+                }
+            });
+        }
+
+        public void CrossbandStop()
+        {
+            Do(() =>
+            {
+                if (!link.CrossbandStop())
+                {
+                    Post(() => CrossbandFinished?.Invoke(Connection.CrossbandStopWord, "link lost"));
                 }
             });
         }
@@ -769,8 +866,41 @@ namespace OpenGD77Companion
             {
                 listenOn = on;
                 link.Listen(SoundWanted());
-                player.On = on;
+                player.On = on || decode.Open;
             });
+        }
+
+        // Decode Channel opened and closed: Decoded gives what is made out,
+        // LinkSnapshot.Decode how it stands. The sound is played meanwhile,
+        // whatever Listen says; muted, it is not.
+        public void DecodeStart()
+        {
+            Do(() =>
+            {
+                decode.Start();
+                player.On = true;
+                link.Listen(SoundWanted());
+            });
+        }
+
+        public void DecodeStop()
+        {
+            Do(() =>
+            {
+                decode.Stop();
+                player.On = listenOn;
+                link.Listen(SoundWanted());
+            });
+        }
+
+        public void DecodeMute(bool on)
+        {
+            Do(() => decode.Muted = on);
+        }
+
+        private void DecodeCall(DmrCall call)
+        {
+            decode.OnItem(new DecodeItem { Kind = DecodeKind.Dmr, WhenUtc = call.StartUtc, Call = call, Dbm = call.HasSignal ? (int?)call.Dbm : null });
         }
 
         // Whether each opening of the squelch is recorded: the radio is asked
@@ -795,7 +925,7 @@ namespace OpenGD77Companion
         // recorder holds each transmission for SAVE TRANSMISSION.
         private bool SoundWanted()
         {
-            return listenOn || recordOn || picturesOn || recorder.Hold || apiSoundOn;
+            return listenOn || recordOn || picturesOn || recorder.Hold || apiSoundOn || decode.Open;
         }
 
         // SAVE TRANSMISSION: the transmission going now kept when it ends,
@@ -946,7 +1076,11 @@ namespace OpenGD77Companion
                 PictureMode = sstv.Decoder.Receiving ? sstv.Decoder.Mode : null,
                 PictureRows = sstv.Decoder.Receiving ? sstv.Decoder.RowsDone : 0,
                 PicturePixels = sstv.Decoder.Receiving ? PictureCopy() : null,
+                WritingNames = link.WritingNames,
+                NamesPercent = link.NamesPercent,
+                NamesSecondsLeft = link.NamesSecondsLeft,
                 DmrCall = calls.Current,
+                Decode = decode.State(),
             };
         }
 
@@ -981,6 +1115,8 @@ namespace OpenGD77Companion
                         link.Tick();
                         calls.OnRadio(link.Radio); // another channel ends the call; the CALL that came with it, if any, has begun the next
                         calls.Tick();
+                        decode.OnRadio(link.Radio);
+                        decode.Tick(link.State == LinkPhase.Connected && link.Radio != null);
                         talker.Tick();
                         if (link.State != LinkPhase.Connected)
                         {
@@ -1005,7 +1141,7 @@ namespace OpenGD77Companion
                     Post(() => Detail?.Invoke(text));
                     Thread.Sleep(1000);
                 }
-                Thread.Sleep(TickMs);
+                Thread.Sleep(link.WritingNames ? 0 : TickMs); // its passes wait by themselves
             }
         }
 

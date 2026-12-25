@@ -3,7 +3,7 @@
 //
 // Finding the radio and keeping the link to it: docs/development.md,
 // sections 3 and 4. Driven by Tick(), called every few tens of milliseconds;
-// nothing here waits.
+// nothing here waits, but for the names list's writing (ConnectionNames.cs).
 //
 // Every two seconds while not connected: list the serial ports, take those
 // whose device name contains "opengd77", and for each in turn ask what it is
@@ -54,6 +54,8 @@ namespace OpenGD77Companion.Core
             Set,
             Sound,
             Sweep,
+            Crossband,
+            Decode,
         }
 
         // ZONES, CHANNELS, SELECT, SCAN, or one of MODE, POWER, SQUELCH and
@@ -147,6 +149,9 @@ namespace OpenGD77Companion.Core
         public const string FirmwareForDmrPlace = "KD7YCX Edition v1.10 or later";  // the first that is put on a DMR station's channel, time slot, colour code and talk group in one request, and says its talk group (link version 24)
         public const string FirmwareForTalkaround = "KD7YCX Edition v1.10 or later"; // the first that switches its talkaround for the PC (TALKAROUND, link version 25)
         public const string FirmwareForOwnIds = "KD7YCX Edition v1.10 or later"; // the first that writes this station's callsign and DMR ID for the PC (CALLSIGN, DMRID, link version 26)
+        public const string FirmwareForCodes = "KD7YCX Edition v1.11 or later"; // the first that hands over the DTMF and Morse it decodes (CODE, link version 27)
+        public const string FirmwareForCrossband = "KD7YCX Edition v1.11 or later"; // the first with the crossband repeater (XBAND, link version 28)
+        public const string FirmwareForDecode = "KD7YCX Edition v1.11 or later"; // the first with Decode Channel (DECODE, link version 29)
         public const byte PersistenceDefault = 63;  // KISS's own: a waiting packet goes in a free slot one time in four
         public const byte PersistenceAtOnce = 255;  // in the first free slot: through a satellite, where nobody on the ground is heard anyway
         public const int TgListAnswerMs = 15000;      // TGLISTSET makes a contact for each new talk group: up to 32 writes of the radio's memory
@@ -165,6 +170,7 @@ namespace OpenGD77Companion.Core
             Identify,
             Hello,
             Connected,
+            Names,      // connected, and the names list is being written into the radio (ConnectionNames.cs)
         }
 
         // What a round of looking found, the most useful kept for the status line.
@@ -280,6 +286,10 @@ namespace OpenGD77Companion.Core
         // A packet the radio heard: the frame, and its bytes as they came.
         public event Action<Ax25Frame, byte[]> PacketReceived;
 
+        // Packet that is not APRS, heard on the channel: connected packet
+        // (Winlink, a BBS), and others. Only Decode Channel shows it.
+        public event Action<Ax25Frame> OtherPacketReceived;
+
         // What became of a frame handed to Send(): "ok", or why it was not sent.
         public event Action<Ax25Frame, string> SendFinished;
 
@@ -296,6 +306,11 @@ namespace OpenGD77Companion.Core
         // A CALL the same as the one before is passed over: the radio says
         // it again after every HELLO.
         public event Action<DmrTalker> CallChanged;
+
+        // DTMF or Morse the radio decoded (CODE), once each. Those it decoded
+        // while no program was on the link come one after another behind the
+        // first INFO.
+        public event Action<HeardCode> CodeHeard;
 
         // The radio's zones, All Channels last; null when the radio did not finish the list.
         public event Action<List<RadioZone>> ZonesListed;
@@ -373,6 +388,59 @@ namespace OpenGD77Companion.Core
             sweepId = 0;
             return Ask(new Request { Kind = RequestKind.Sweep, What = SweepStopWord, Text = "SWEEP stop" });
         }
+
+        // What became of Crossband() or CrossbandStop(): CrossbandStartWord or
+        // CrossbandStopWord, then "ok" or why not.
+        public event Action<string, string> CrossbandFinished;
+
+        // The radio has ended the crossband by itself, and why (CrossbandPlan.Ending).
+        public event Action<string> CrossbandEnded;
+
+        public const string CrossbandStartWord = "start";
+        public const string CrossbandStopWord = "stop";
+
+        // Starts the radio's crossband repeater. CrossbandFinished answers;
+        // then RadioMeter.Crossband says what it is doing, until
+        // CrossbandStop(), CrossbandEnded or the end of the link. False when
+        // not connected, or the radio's firmware has none.
+        public bool Crossband(CrossbandPlan plan)
+        {
+            return plan != null && Radio != null && Radio.KnowsCrossband && plan.Problem() == null &&
+                   Ask(new Request { Kind = RequestKind.Crossband, What = CrossbandStartWord, Text = plan.RequestText() });
+        }
+
+        // Ends it: the radio goes back to where it was.
+        public bool CrossbandStop()
+        {
+            return Radio != null && Radio.KnowsCrossband &&
+                   Ask(new Request { Kind = RequestKind.Crossband, What = CrossbandStopWord, Text = "XBAND stop" });
+        }
+
+        // What became of Decode(): the word asked with, then "ok" or why not.
+        public event Action<string, string> DecodeFinished;
+
+        // The radio has left Decode Channel by itself, and why ("radio": a
+        // key, the knob or the PTT was touched there; "moved": something else
+        // has set it to another channel, frequency or mode).
+        public event Action<string> DecodeEnded;
+
+        public const string DecodeOnWord = "on";
+        public const string DecodeOffWord = "off";
+        public const string DecodeDmrWord = "dmr";
+        public const string DecodeFmWord = "fm";
+
+        // The radio opened up to find out what is being sent on its channel
+        // (core/Decode.cs): on, dmr (a look at DMR for lookMs, 0 to stay), fm,
+        // off. DecodeFinished answers; RadioMeter.Decode says how it stands.
+        public bool Decode(string what, int lookMs = 0)
+        {
+            string text = "DECODE " + what + ((what == DecodeDmrWord && lookMs > 0) ? " look=" + lookMs.ToString(CultureInfo.InvariantCulture) : "");
+            return Radio != null && Radio.KnowsDecode && Ask(new Request { Kind = RequestKind.Decode, What = what, Text = text });
+        }
+
+        // Nothing of ours is sent meanwhile: the radio would refuse it. It
+        // waits in the queue until the radio is back on its channel.
+        private bool Decoding { get { return Meter != null && Meter.Decode != DecodeRadio.Off; } }
 
         // Whether the radio is to send what it plays, FM or DMR, to this PC.
         // It may be told before the radio is found, and stands until told
@@ -1153,6 +1221,10 @@ namespace OpenGD77Companion.Core
                 case Step.Connected:
                     TickConnected(now);
                     break;
+
+                case Step.Names:
+                    TickNames();
+                    break;
             }
         }
 
@@ -1425,6 +1497,7 @@ namespace OpenGD77Companion.Core
                 {
                     // Connected packet (Winlink, a BBS) heard on the channel: firmware 1.6 on
                     // passes it to the PC for programs that use it. It is not APRS.
+                    OtherPacketReceived?.Invoke(frame);
                 }
                 else if (frame != null)
                 {
@@ -1539,6 +1612,15 @@ namespace OpenGD77Companion.Core
                         SetCall(talker);
                     }
                 }
+                else if (text.StartsWith("CODE ", StringComparison.Ordinal))
+                {
+                    HeardCode code;
+                    if (HeardCode.TryParse(text, DateTime.UtcNow, out code))
+                    {
+                        Say(HeardCode.KindName(code.Kind) + " heard on " + code.Channel + ", " + code.Dbm.ToString(CultureInfo.InvariantCulture) + " dBm: " + code.Text);
+                        CodeHeard?.Invoke(code);
+                    }
+                }
                 else if (text.StartsWith("SWEEP end", StringComparison.Ordinal))
                 {
                     // Not an answer: the radio's own word that its band scan is over.
@@ -1546,6 +1628,18 @@ namespace OpenGD77Companion.Core
                     sweepId = 0;
                     Say("The radio has ended its band scan: " + why + ".");
                     SweepEnded?.Invoke(why);
+                }
+                else if (text.StartsWith("XBAND end", StringComparison.Ordinal))
+                {
+                    string why = text.Substring(9).Trim();
+                    Say("The radio has ended the crossband: " + why + ".");
+                    CrossbandEnded?.Invoke(why);
+                }
+                else if (text.StartsWith("DECODE end", StringComparison.Ordinal))
+                {
+                    string why = text.Substring(10).Trim();
+                    Say("The radio has left Decode Channel: " + why + ".");
+                    DecodeEnded?.Invoke(why);
                 }
                 else if (text.StartsWith("SIG ", StringComparison.Ordinal))
                 {
@@ -1644,7 +1738,7 @@ namespace OpenGD77Companion.Core
 
             TickDmr(now);
 
-            if (sending == null && sendQueue.Count > 0)
+            if (sending == null && sendQueue.Count > 0 && !Decoding)
             {
                 sending = sendQueue.First.Value;
                 sendQueue.RemoveFirst();
@@ -1808,7 +1902,8 @@ namespace OpenGD77Companion.Core
                 // number now is another.
                 bool writesOnce = r.Kind == RequestKind.Set && (r.What == SetNewZone || r.What == SetNewChannel || r.What == SetDeleteChannel || r.What == SetDeleteZone);
                 // A satellite's frequencies are for the moment they were worked out.
-                forThisMoment = forThisMoment || writesOnce || (r.Kind == RequestKind.Set && r.What == SetTrack);
+                forThisMoment = forThisMoment || writesOnce || (r.Kind == RequestKind.Set && r.What == SetTrack) ||
+                                (r.Kind == RequestKind.Decode && (r.What == DecodeDmrWord || r.What == DecodeFmWord));
                 if (r.Tries < RequestTries && !forThisMoment)
                 {
                     Say("No answer from the radio to " + r.Text + ": asking again.");
@@ -1829,8 +1924,10 @@ namespace OpenGD77Companion.Core
             Request next = requests.First.Value;
             bool startsScan = next.Kind == RequestKind.Scan && next.What == ScanStart;
             bool movesRadio = next.Kind == RequestKind.Select || (next.Kind == RequestKind.Set && (next.What == SetMode || next.What == SetTune));
-            startsScan = startsScan || (next.Kind == RequestKind.Sweep && next.What == SweepStartWord);
-            if ((movesRadio || startsScan) && (sending != null || sendQueue.Count > 0 || DmrWaiting > 0))
+            startsScan = startsScan || (next.Kind == RequestKind.Sweep && next.What == SweepStartWord) ||
+                         (next.Kind == RequestKind.Crossband && next.What == CrossbandStartWord) ||
+                         (next.Kind == RequestKind.Decode && next.What == DecodeOnWord);
+            if ((movesRadio || startsScan) && !Decoding && (sending != null || sendQueue.Count > 0 || DmrWaiting > 0))
             {
                 // A packet of ours would go out on the new channel or in the
                 // new mode, or be refused by a radio that is scanning: it
@@ -1971,6 +2068,31 @@ namespace OpenGD77Companion.Core
                 Say((result == "ok") ? "The radio did as asked: " + r.Text + "." : "The radio refused " + r.Text + ": " + result + ".");
                 SweepFinished?.Invoke(r.What, result);
             }
+            else if (r.Kind == RequestKind.Crossband && text.StartsWith("XBAND ", StringComparison.Ordinal))
+            {
+                string result = text.Substring(6);
+                if (result.StartsWith("no ", StringComparison.Ordinal))
+                {
+                    result = result.Substring(3);
+                }
+                asking = null;
+                Say((result == "ok") ? "The radio did as asked: " + r.Text + "." : "The radio refused " + r.Text + ": " + result + ".");
+                CrossbandFinished?.Invoke(r.What, result);
+            }
+            else if (r.Kind == RequestKind.Decode && text.StartsWith("DECODE ", StringComparison.Ordinal))
+            {
+                string result = text.Substring(7);
+                if (result.StartsWith("no ", StringComparison.Ordinal))
+                {
+                    result = result.Substring(3);
+                }
+                asking = null;
+                if (result != "ok")
+                {
+                    Say("The radio refused " + r.Text + ": " + result + ".");
+                }
+                DecodeFinished?.Invoke(r.What, result);
+            }
             else if (r.Kind == RequestKind.Sound && text.StartsWith("AUDIO ", StringComparison.Ordinal))
             {
                 string result = text.Substring(6);
@@ -2041,6 +2163,12 @@ namespace OpenGD77Companion.Core
                     }
                     SweepFinished?.Invoke(r.What, why);
                     break;
+                case RequestKind.Crossband:
+                    CrossbandFinished?.Invoke(r.What, why);
+                    break;
+                case RequestKind.Decode:
+                    DecodeFinished?.Invoke(r.What, why);
+                    break;
                 case RequestKind.Sound:
                     // Nobody waits for it: asked again while the radio's INFO
                     // says other than what is wanted. Not for ever: a radio
@@ -2090,11 +2218,20 @@ namespace OpenGD77Companion.Core
             ClosePort();
             step = Step.Idle;
             nextRoundAt = now;
+            PortName = "";
+            lastPortList = null;
+            LetGo();
+            NamesOver(namesEnding ?? "the link to the radio was lost");
+            SetStatus(LookingText);
+        }
+
+        // The end of a session with the radio: everything still waiting for
+        // it is answered "link lost".
+        private void LetGo()
+        {
             Radio = null;
             Meter = null;
             SetCall(null);
-            PortName = "";
-            lastPortList = null;
             PttReset();
 
             var dropped = new List<Ax25Frame>();
@@ -2123,8 +2260,6 @@ namespace OpenGD77Companion.Core
             {
                 Fail(r, "link lost");
             }
-
-            SetStatus(LookingText);
         }
 
         // ------------------------------------------------------------------
@@ -2189,7 +2324,7 @@ namespace OpenGD77Companion.Core
         private void PortFailed(Exception e)
         {
             long now = clock.NowMs;
-            if (step == Step.Connected)
+            if (step == Step.Connected || step == Step.Names)
             {
                 Lose(now, PortName + " stopped working (" + e.Message + ")");
             }
@@ -2233,6 +2368,10 @@ namespace OpenGD77Companion.Core
                 {
                     // The radio has gone already.
                 }
+            }
+            if (step == Step.Names)
+            {
+                NamesEnd(NamesStopped); // not left on the CPS's screen
             }
             ClosePort();
             step = Step.Idle;

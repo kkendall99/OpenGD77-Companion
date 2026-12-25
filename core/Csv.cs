@@ -187,6 +187,21 @@ namespace OpenGD77Companion.Core
             return sb.ToString();
         }
 
+        // A channel's DTMF log or Morse log. A DTMF code is written as Excel's
+        // ="0123": as a bare number it would lose its zeros in front, and a
+        // long one its last digits.
+        public static string HeardCodes(IEnumerable<HeardCode> codes)
+        {
+            var sb = new StringBuilder();
+            Line(sb, "Time", "Channel", "Frequency (MHz)", "Kind", "Text", "Signal (dBm)");
+            foreach (HeardCode c in codes)
+            {
+                Line(sb, Time(c.StartUtc), Text(c.Channel), (c.FrequencyHz / 1e6).ToString("0.00000", CultureInfo.InvariantCulture), HeardCode.KindName(c.Kind),
+                     (c.Kind == HeardCodeKind.Dtmf) ? "\"=\"\"" + c.Text.Replace("\"", "") + "\"\"\"" : Text(c.Text), c.Dbm.ToString(CultureInfo.InvariantCulture));
+            }
+            return sb.ToString();
+        }
+
         public static void Write(string path, string csv)
         {
             File.WriteAllText(path, csv, new UTF8Encoding(true));

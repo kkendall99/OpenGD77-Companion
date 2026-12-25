@@ -15,9 +15,9 @@ namespace OpenGD77Companion
     {
         None,
         // The pages.
-        Tower, Chat, Stack, Radio, Sliders, Pulse, Speaker, Map, Picture, Bars, Satellite,
+        Tower, Chat, Stack, Radio, Sliders, Pulse, Speaker, Map, Picture, Bars, Satellite, Crossband,
         // Things to press.
-        Search, Download, Plus, Minus, Send, Refresh, Check, Warning, Folder, Copy, ChevronDown, ChevronUp, Close, Trash, Play, Pause, Loop, Pencil, Filter, Back,
+        Search, Download, Plus, Minus, Send, Refresh, Check, Warning, Folder, Copy, ChevronDown, ChevronUp, Close, Trash, Play, Pause, Loop, Pencil, Filter, Back, Question,
         // What a station is.
         Car, Home, Cloud, Person, Plane, Pin, Wave, Envelope, Boat,
     }
@@ -204,6 +204,15 @@ namespace OpenGD77Companion
                     Lines(g, pen, 2.5f, 12.5f, 7, 12.5f, 9.8f, 5.5f, 14, 19, 16.8f, 12.5f, 21.5f, 12.5f);
                     break;
 
+                case Glyph.Crossband:
+                    // One way over the other: in on one band, out on the other.
+                    Lines(g, pen, 3, 8, 21, 8);
+                    Lines(g, pen, 16.5f, 3.5f, 21, 8);
+                    Lines(g, pen, 16.5f, 12.5f, 21, 8);
+                    Lines(g, pen, 21, 17, 3, 17);
+                    Lines(g, pen, 7.5f, 12.5f, 3, 17);
+                    Lines(g, pen, 7.5f, 21.5f, 3, 17);
+                    break;
                 case Glyph.Bars:
                     // A band at a glance: signals of different strengths on a base line.
                     Lines(g, pen, 3, 20, 21, 20);
@@ -303,6 +312,13 @@ namespace OpenGD77Companion
 
                 case Glyph.Check:
                     Lines(g, pen, 4.5f, 12.6f, 9.6f, 17.6f, 19.5f, 6.6f);
+                    break;
+
+                case Glyph.Question:
+                    Circle(g, pen, 12, 12, 9);
+                    Arc(g, pen, 12, 9.8f, 2.9f, 180, 225);
+                    Lines(g, pen, 14.05f, 11.85f, 12, 13.6f);
+                    Dot(g, brush, 12, 16.9f, 1.15f);
                     break;
 
                 case Glyph.Filter:

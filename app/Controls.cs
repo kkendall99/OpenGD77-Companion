@@ -1977,6 +1977,20 @@ namespace OpenGD77Companion
             bar.Value -= move;
         }
 
+        // Brings a part of Content into sight whole, or from its top when it is
+        // taller than the window.
+        public void Bring(Rectangle part)
+        {
+            if (part.Bottom > bar.Value + ClientSize.Height)
+            {
+                bar.Value = part.Bottom - ClientSize.Height;
+            }
+            if (part.Top < bar.Value)
+            {
+                bar.Value = part.Top;
+            }
+        }
+
         // After Content is filled: whatever the keyboard goes to is brought into sight.
         public void FollowFocus()
         {

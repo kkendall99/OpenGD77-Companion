@@ -72,6 +72,7 @@ namespace OpenGD77Companion
         private bool hoverDisplay;
         private bool hoverHeat;                            // the pointer is on the glass's temperature
         private readonly RadioKey[] keys = new RadioKey[RadioDisplay.Keys];   // Scan, Skip, Input, channel up and down, Listen, PTT, SQL: on the panel, beside its glass
+        private readonly RadioKey decodeKey = new RadioKey { Text = "DECODE", Under = "CHANNEL", AccessibleName = "Decode Channel", TabIndex = 10 };
         private bool keysShown;
         private string keysState;                          // what the keys were last drawn for; null before the first time
         private readonly long[] keyActedAt = { Clock.LongAgo, Clock.LongAgo, Clock.LongAgo }; // when each scan key's press last went to the radio
@@ -115,6 +116,10 @@ namespace OpenGD77Companion
         // then says why it does nothing. The answer is true when the press went
         // to the radio, false when it only raised a sentence.
         public event Func<string, bool> ScanAsked;
+
+        // Decode Channel, the key at the right of the radio's panel, was
+        // pressed (also while it is dim: the window says why not).
+        public event Action DecodeAsked;
 
         // The channel-up key (true) or the channel-down key was pressed:
         // while the radio scans, the way its scan is to go.
@@ -219,6 +224,10 @@ namespace OpenGD77Companion
                 HasTip(keys[i]);
                 Controls.Add(keys[i]);
             }
+            decodeKey.Click += (s, e) => DecodeAsked?.Invoke();
+            decodeKey.PointerPressed += () => KeyboardLeaving?.Invoke();
+            HasTip(decodeKey);
+            Controls.Add(decodeKey);
             knob.TabIndex = 6; // after Listen, before SQL
             knob.Turned += v =>
             {
@@ -709,6 +718,15 @@ namespace OpenGD77Companion
         // True while PTT is held down.
         public bool PttHeld { get { return keys[RadioDisplay.KeyPtt] != null && keys[RadioDisplay.KeyPtt].Holding; } }
 
+        // Whether the radio can be asked for Decode Channel, and what the key's tip says.
+        public void SetDecode(bool can, string tip)
+        {
+            decodeKey.Ready = can;
+            SetKeyTip(decodeKey, tip);
+        }
+
+        private int DecodeKeyWidth { get { return Math.Max(Theme.Measure(decodeKey.Text, RadioDisplay.KeyFont(compact)).Width, Theme.Measure(decodeKey.Under, RadioDisplay.KeyFont(compact)).Width) + Theme.S(24); } }
+
         // The keys where the panel has room for them, and out of the way when
         // the panel is not in the band.
         private void PlaceKeys()
@@ -746,6 +764,17 @@ namespace OpenGD77Companion
                     squelchKnob.Bounds = squelchBox;
                 }
                 squelchKnob.Plate = displayBox;
+                Rectangle ptt = boxes[RadioDisplay.KeyPtt];
+                var decodeBox = new Rectangle(displayBox.Right + DecodeGap, ptt.Y, DecodeKeyWidth, ptt.Height);
+                if (!ReferenceEquals(decodeKey.Font, font))
+                {
+                    decodeKey.Font = font;
+                }
+                if (decodeKey.Bounds != decodeBox)
+                {
+                    decodeKey.Bounds = decodeBox;
+                    decodeKey.Ground = Theme.Mix(Theme.Ink, Theme.InkFar, (decodeBox.X + decodeBox.Width / 2f) / Math.Max(1, Width));
+                }
             }
             if (show == keysShown)
             {
@@ -756,7 +785,7 @@ namespace OpenGD77Companion
             {
                 // A key that goes away with the keyboard would hand it to
                 // whatever comes first: the window says where it goes.
-                bool focused = knob.Focused || squelchKnob.Focused;
+                bool focused = knob.Focused || squelchKnob.Focused || decodeKey.Focused;
                 foreach (RadioKey key in keys)
                 {
                     focused |= key.Focused;
@@ -771,6 +800,7 @@ namespace OpenGD77Companion
                 key.Visible = show;
             }
             knob.Visible = show;
+            decodeKey.Visible = show;
             squelchKnob.Visible = show;
         }
 
@@ -929,7 +959,7 @@ namespace OpenGD77Companion
                     return OnDmr ? "NO APRS ON DMR" : "NEEDS ATTENTION";
                 default:
                     color = Theme.OnInkMuted;
-                    return "NOT CONNECTED";
+                    return (status == Connection.WritingNamesText) ? "WRITING NAMES" : "NOT CONNECTED";
             }
         }
 
@@ -939,6 +969,8 @@ namespace OpenGD77Companion
         }
 
         private int ActivityWidth { get { return Theme.S(300); } }
+
+        private static int DecodeGap { get { return Theme.S(12); } }   // between the radio's panel and the Decode Channel key
 
         // Set by PlaceRadio: with the radio's panel in the band, the strip of
         // bars is shown only when there is room for both.
@@ -1611,8 +1643,9 @@ namespace OpenGD77Companion
                 wordWidth = Math.Max(wordWidth, Theme.LegendWidth(word));
             }
             int left = x + Math.Max(callWidth, Theme.S(15) + wordWidth) + gap;
-            int withStrip = rightEdge - ActivityWidth - Theme.S(24) - left;
-            int alone = rightEdge - left;
+            int beside = DecodeGap + DecodeKeyWidth;
+            int withStrip = rightEdge - ActivityWidth - Theme.S(24) - left - beside;
+            int alone = rightEdge - left - beside;
 
             activityFits = withStrip >= natural.Width;
             int room = (Width >= Theme.S(900) && activityFits) ? withStrip : alone;

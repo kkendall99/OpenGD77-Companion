@@ -27,6 +27,7 @@
   <ItemGroup>
     <!-- The same picture again inside the program, for the corner of its windows. -->
     <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+    <EmbeddedResource Include="../core/counties.txt" LogicalName="counties.txt" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System.Windows.Forms" />

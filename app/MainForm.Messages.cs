@@ -27,6 +27,10 @@ namespace OpenGD77Companion
     public sealed partial class MainForm
     {
         private Panel messagesPage;
+        private Panel messagesOver;                  // the strip over the conversations: the keys and the search
+        private FlatButton commonServices;           // on APRS only (PlaceMessageKeys)
+        private Panel commonServicesGap;
+        private int messagesOverHeight;              // without Common Services
         private DataList conversations;
         private InputBox messageSearch;
         private string messageFind = "";             // what the search box looks for; "" for nothing
@@ -60,6 +64,8 @@ namespace OpenGD77Companion
             };
             var newMessage = new FlatButton { Text = "New message", Kind = ButtonKind.Primary, Icon = Glyph.Plus, Font = Theme.BodyBold, Dock = DockStyle.Top, Height = S(46) };
             newMessage.Click += (s, e) => StartMessageTo(null);
+            commonServices = new FlatButton { Text = "Common Services", Icon = Glyph.Question, Dock = DockStyle.Top, Height = S(40) };
+            commonServices.Click += (s, e) => OpenServices();
             messageSearch = new InputBox { Icon = Glyph.Search, Cue = "Search the messages", EscapeClears = true, Dock = DockStyle.Top, Height = S(40) };
             messageSearch.Box.TextChanged += (s, e) => OnMessageSearch();
             messageSearch.Box.KeyDown += (s, e) =>
@@ -103,8 +109,8 @@ namespace OpenGD77Companion
             conversations.RowDelete += row => AskDeleteConversation(SelectedPeer());
             var saveAll = new FlatButton { Text = "Save all as CSV...", Icon = Glyph.Download, Dock = DockStyle.Fill };
             saveAll.Click += (s, e) => SaveMessagesCsv();
-            // Over the list and under it, a strip each: the key that starts a
-            // message and the search; the key that saves.
+            // Over the list and under it, a strip each: the services, the key that
+            // starts a message and the search; the key that saves.
             int pad = S(10);
             Panel kindKeys = BuildMessageKindKeys();
             var over = new Panel { Dock = DockStyle.Top, Height = pad + kindKeys.Height + pad + newMessage.Height + pad + messageSearch.Height + pad, BackColor = Theme.Legend, Padding = new Padding(pad) };
@@ -113,8 +119,13 @@ namespace OpenGD77Companion
             over.Controls.Add(messageSearch);
             over.Controls.Add(new Panel { Dock = DockStyle.Top, Height = pad, BackColor = Theme.Legend });
             over.Controls.Add(newMessage);
+            commonServicesGap = new Panel { Dock = DockStyle.Top, Height = pad, BackColor = Theme.Legend };
+            over.Controls.Add(commonServicesGap);
+            over.Controls.Add(commonServices);
             over.Controls.Add(new Panel { Dock = DockStyle.Top, Height = pad, BackColor = Theme.Legend });
             over.Controls.Add(kindKeys);
+            messagesOver = over;
+            messagesOverHeight = over.Height;
             var under = new Panel { Dock = DockStyle.Bottom, Height = pad + S(40) + pad, BackColor = Theme.Legend, Padding = new Padding(pad) };
             under.Paint += (s, e) => Theme.Hairline(e.Graphics, Theme.LineStrong, 0, 0, under.Width);
             under.Resize += (s, e) => under.Invalidate();
@@ -122,7 +133,7 @@ namespace OpenGD77Companion
             left.Controls.Add(conversations);
             left.Controls.Add(over);
             left.Controls.Add(under);
-            TabOrder(aprsKey, dmrKey, newMessage, messageSearch);
+            TabOrder(aprsKey, dmrKey, commonServices, newMessage, messageSearch);
             TabOrder(over, conversations, under);
 
             // Right: the conversation, and the box to write in.
@@ -664,6 +675,35 @@ namespace OpenGD77Companion
             RefreshConversations();
             ShowConversation(peer);
             messageText.Box.Focus();
+        }
+
+        // The services answer on APRS: their key is not there on DMR.
+        private void PlaceMessageKeys()
+        {
+            commonServices.Visible = !dmrShown;
+            commonServicesGap.Visible = !dmrShown;
+            messagesOver.Height = messagesOverHeight + (dmrShown ? 0 : commonServices.Height + commonServicesGap.Height);
+        }
+
+        // Common Services: what answers a message on APRS, and examples. Use
+        // beside one fills in To and Message here; Send is left to the person.
+        private void OpenServices()
+        {
+            ServiceExample use;
+            using (var form = new ServicesForm(AprsServices.All(messenger.Me?.ToString()), scale))
+            {
+                form.ShowDialog(this);
+                use = form.Picked;
+            }
+            if (use == null)
+            {
+                return;
+            }
+            StartMessageTo(use.To);
+            messageTo.Text = use.To;
+            messageText.Text = use.Text;
+            int at = (use.Change != null) ? use.Text.IndexOf(use.Change, StringComparison.Ordinal) : -1;
+            messageText.Box.Select((at >= 0) ? at : use.Text.Length, (at >= 0) ? use.Change.Length : 0);
         }
 
         private void SendMessageNow()

@@ -247,6 +247,16 @@ namespace OpenGD77Companion.Core
             return t;
         }
 
+        // The same in words, for a key that says which is chosen: "None",
+        // "PL 100.0", "DCS 023", "DCS 023 inverted".
+        public static string ToneName(string tone)
+        {
+            string t = ToneText(tone);
+            return (t.Length == 0) ? "None"
+                 : !t.StartsWith("D", StringComparison.Ordinal) ? "PL " + t
+                 : "DCS " + t.Substring(1).Replace(" I", " inverted");
+        }
+
         // The usual repeater shift of a band: 600 kHz on 2 m, 5 MHz on 70 cm
         // and on the GMRS repeater channels.
         public static long StandardOffsetHz(long rxHz)

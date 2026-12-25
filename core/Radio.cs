@@ -214,6 +214,18 @@ namespace OpenGD77Companion.Core
         // (CALLSIGN, DMRID), and says that ID on FM as well (dmrid=).
         public bool KnowsOwnIds { get { return Version >= 26; } }
 
+        // Firmware that hands over the DTMF and Morse it decodes on FM (CODE):
+        // each channel's DTMF log and Morse log.
+        public bool KnowsCodes { get { return Version >= 27; } }
+
+        // Firmware with the crossband repeater (XBAND, xb= in STAT): the
+        // Crossband page.
+        public bool KnowsCrossband { get { return Version >= 28; } }
+
+        // Firmware that opens its receiver up to find out what is being sent
+        // (DECODE), and says how that stands (dec= in STAT): Decode Channel.
+        public bool KnowsDecode { get { return Version >= 29; } }
+
         // Firmware that adds a zone or a channel to its codeplug for the PC
         // (NEWZONE, NEWCH), and lists its TG lists (TGLISTS): the New key.
         public bool KnowsNew { get { return Version >= 10; } }
@@ -539,6 +551,14 @@ namespace OpenGD77Companion.Core
         }
     }
 
+    public enum DecodeRadio
+    {
+        Off = 0,
+        Fm = 1,
+        Dmr = 2,        // on DMR, and none heard in the last second
+        DmrHeard = 3,
+    }
+
     // STAT rx=1 tx=0 s=-97 pw=25000 scan=0
     // The radio's two lights, its signal meter and the power it is set to, sent
     // unasked several times a second by firmware with link version 3; from
@@ -560,6 +580,8 @@ namespace OpenGD77Companion.Core
         public bool ScanDown { get; private set; }       // the scan goes downwards (dir=-1, from link version 18); false while it goes up, and when the radio does not say
         public bool HasTemperature { get; private set; } // the radio said its temperature (t=, from link version 20)
         public int Tenths { get; private set; }          // in tenths of a degree Celsius, as its own Temperature page shows it
+        public DecodeRadio Decode { get; private set; }  // how its receiver stands while Decode Channel is on (dec=, from link version 29); Off when it is not
+        public CrossbandState Crossband { get; private set; } // what its crossband repeater is doing (xb=, from link version 28); Off when it is not on, or the radio does not say
         public string Text { get; private set; } = "";
 
         public bool Scanning { get { return Scan != 0; } }
@@ -591,6 +613,8 @@ namespace OpenGD77Companion.Core
                 ScanDown = RadioStatus.Field(f, "dir") == "-1",
                 HasTemperature = int.TryParse(RadioStatus.Field(f, "t"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out tenths) && tenths >= -500 && tenths <= 1500,
                 Tenths = tenths,
+                Decode = (DecodeRadio)Math.Max(0, Math.Min((int)DecodeRadio.DmrHeard, RadioStatus.Number(f, "dec"))),
+                Crossband = (CrossbandState)Math.Max(0, Math.Min((int)CrossbandState.TimedOut, RadioStatus.Number(f, "xb"))),
                 Text = text,
             };
         }

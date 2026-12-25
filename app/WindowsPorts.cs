@@ -256,6 +256,7 @@ namespace OpenGD77Companion
         private static extern bool WriteFile(SafeFileHandle handle, byte[] buffer, int count, out int written, IntPtr overlapped);
 
         private readonly SafeFileHandle handle;
+        private int waits;   // how long a read waits for the first byte, as the port is set now
 
         private Win32Port(string portName, SafeFileHandle handle)
         {
@@ -296,16 +297,7 @@ namespace OpenGD77Companion
             dcb.Flags = 0x0001;            // binary; no parity check, no CTS/DSR/XON flow, DTR and RTS off, no abort on error
             SetCommState(h, ref dcb);      // a refusal changes nothing that matters to the radio
 
-            // A read returns at once with what has arrived; a write gives up after a second.
-            var timeouts = new CommTimeouts
-            {
-                ReadIntervalTimeout = uint.MaxValue,
-                ReadTotalTimeoutMultiplier = 0,
-                ReadTotalTimeoutConstant = 0,
-                WriteTotalTimeoutMultiplier = 0,
-                WriteTotalTimeoutConstant = 1000,
-            };
-            if (!SetCommTimeouts(h, ref timeouts))
+            if (!SetWait(h, 0))
             {
                 var why = new Win32Exception(Marshal.GetLastWin32Error());
                 h.Dispose();
@@ -314,6 +306,22 @@ namespace OpenGD77Companion
 
             PurgeComm(h, PurgeRxClear | PurgeTxClear);
             return new Win32Port(portName, h);
+        }
+
+        // A read returns at once with what has arrived or, with a wait, as soon
+        // as anything does (Windows' own meaning of these three values); a
+        // write gives up after a second.
+        private static bool SetWait(SafeFileHandle h, int waitMs)
+        {
+            var timeouts = new CommTimeouts
+            {
+                ReadIntervalTimeout = uint.MaxValue,
+                ReadTotalTimeoutMultiplier = (waitMs > 0) ? uint.MaxValue : 0,
+                ReadTotalTimeoutConstant = (uint)waitMs,
+                WriteTotalTimeoutMultiplier = 0,
+                WriteTotalTimeoutConstant = 1000,
+            };
+            return SetCommTimeouts(h, ref timeouts);
         }
 
         public void Write(byte[] data)
@@ -331,6 +339,26 @@ namespace OpenGD77Companion
         }
 
         public int Read(byte[] buffer)
+        {
+            return Read(buffer, 0);
+        }
+
+        public int Read(byte[] buffer, int waitMs)
+        {
+            if (waitMs != waits && SetWait(handle, waitMs))
+            {
+                waits = waitMs;
+            }
+            int began = Environment.TickCount;
+            int n = ReadNow(buffer);
+            if (n == 0 && waitMs > 0 && Environment.TickCount - began < 2)
+            {
+                System.Threading.Thread.Sleep(1); // a driver that does not wait, or a port that refused to be set
+            }
+            return n;
+        }
+
+        private int ReadNow(byte[] buffer)
         {
             int read;
             if (!ReadFile(handle, buffer, buffer.Length, out read, IntPtr.Zero))

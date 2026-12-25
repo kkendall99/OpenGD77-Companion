@@ -146,6 +146,18 @@ namespace OpenGD77Companion.Tests
             }
         }
 
+        public int Read(byte[] buffer, int waitMs)
+        {
+            int n = Read(buffer);
+            var time = clock as ManualClock;
+            if (n == 0 && time != null)
+            {
+                time.NowMs += waitMs;
+                n = Read(buffer);
+            }
+            return n;
+        }
+
         public int Read(byte[] buffer)
         {
             Check();

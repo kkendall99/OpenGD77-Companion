@@ -140,6 +140,7 @@ namespace OpenGD77Companion
             messageTo.Cue = dmrShown ? "Callsign, DMR ID, TG" : "Callsign";
             messageTo.Box.MaxLength = dmrShown ? 12 : 9;
             messageText.Box.MaxLength = dmrShown ? DmrText.MaxLetters : Aprs.MaxMessageText;
+            PlaceMessageKeys();
             ShowCharactersLeft();
             UpdateKindKeys();
         }

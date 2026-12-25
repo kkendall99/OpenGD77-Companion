@@ -136,7 +136,7 @@ namespace OpenGD77Companion.Core
                 DmrFinish("no answer from the radio", 0, 0);
             }
 
-            if (dmrSending == null && dmrQueue.Count > 0 && Radio != null && Radio.KnowsDmrText)
+            if (dmrSending == null && dmrQueue.Count > 0 && Radio != null && Radio.KnowsDmrText && !Decoding)
             {
                 DmrJob job = dmrQueue.First.Value;
                 dmrQueue.RemoveFirst();

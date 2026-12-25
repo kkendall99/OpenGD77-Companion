@@ -2,6 +2,18 @@
 
 Every version needs the TYT MD-9600 to run the [KD7YCX Edition firmware](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX) with the USB link, version 1.2 or later. Where a version of the program uses something newer in the link, an older firmware still works with it, without that part, and the program says what is missing.
 
+## 1.19, 24 December 2026: Crossband, Decode Channel, Common Services, DTMF and Morse logs, names pushed to the radio
+
+Needs newer firmware for some of it: KD7YCX Edition v1.11 or later (link version 29) for the Crossband page, Decode Channel, and the DTMF and Morse logs. With v1.10 those say that newer firmware is needed, and everything else works as before.
+
+- **A Crossband page**, between Waterfall and Satellites: the radio as a crossband repeater, VHF to UHF or UHF to VHF, on FM. What it hears on the input goes out on the output, one way or both ways. Each side has its frequency (typed, or taken from a saved channel), width, power, the tone a station needs to get through and the tone the radio sends. Squelch, hang time and audio level are set there too, and **Record everybody** records each station that goes through. **Stop**, or any key on the radio, puts the radio back where it was. It does not send your callsign: identify as your licence requires. The [README](README.md#crossband) has the steps.
+- **DECODE CHANNEL**, a key at the top on every page: listens to the channel the radio is on, finds out what is being sent and decodes it. APRS and other packets, DTMF, Morse, SSTV pictures, weather alerts, DMR and FM voice. Text appears as it is decoded and can be copied or saved; voice plays, with **Mute**; **Keep** leaves the radio on what was found. It starts with the last minute of sound. Fusion, P25 and M17 are not decoded.
+- **Common Services** on the Messages page: ten services on APRS that answer a message (WXBOT, FIND, WHOIS, REPEAT, SMS, EMAIL-2, MAIL, ANSRVR, APRSPH, RGSTRY), each explained with examples. **Use** fills in the message for you; it never sends by itself.
+- **DTMF log** and **Morse log** in an FM channel's window: what the radio decoded on that channel, each with its time and signal.
+- **Push to radio** (Settings, DMR): writes the list of DMR names into the radio, for the radio's own display. It takes several minutes, and the radio restarts.
+- **Tones are picked from a list**, PL tones, DCS codes and DCS codes inverted, in the display's offset and tones panel, in the New, Edit and Channel Watch windows and on the Crossband page.
+- **The API** has the crossband repeater and Push to radio.
+
 ## 1.18, 20 December 2026: your callsign and DMR ID, Talk around, back to a DMR caller, channels and zones deleted, Track Live
 
 Needs newer firmware for some of it: KD7YCX Edition v1.10 or later (link version 26) for the callsign and DMR ID, Talk around, Tune radio and text, deleting channels, changing zones, Receive only, and scanning a repeater's input and output apart. With v1.9 those say that newer firmware is needed (the output's tone scan runs as before and sets both tones), and everything else works as before.

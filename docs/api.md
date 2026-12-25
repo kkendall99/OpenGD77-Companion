@@ -220,8 +220,10 @@ Needs firmware KD7YCX Edition v1.9 or later. A call is one press of a station's 
 | `GET /api/dmr/callers/{id}` | What RadioID.net's list says of a DMR ID (`known`, `callsign`, `firstName`, `lastName`, `city`, `state`, `country`, `from`), `talking` (they talk now), and `calls`: the keys of their calls kept. |
 | `POST /api/dmr/calls/delete` | Delete calls from the list: `{"keys": ["...", "..."]}`. Their recordings are kept. |
 | `POST /api/dmr/calls/tune` | Put the radio where a call was heard: `{"key": "..."}`. It goes to its own channel for the call, with the call's time slot, colour code and talk group (a private call's talk group is left alone); with no channel for it, its VFO is tuned. `{"already": true}` when it is there. Needs firmware v1.10 or later. |
-| `GET /api/dmr/names` | The names list: `names` (how many), `listDate`, `fetching`, `problem` (why the last fetch failed, or `null`), `lookUp` (the Settings tick). |
+| `GET /api/dmr/names` | The names list: `names` (how many), `listDate`, `fetching`, `problem` (why the last fetch failed, or `null`), `lookUp` (the Settings tick). While it is written into the radio: `pushing`, `pushPercent`, `pushSecondsLeft`; `pushText` says how it goes or how it ended. |
 | `POST /api/dmr/names/fetch` | Look for a newer list now, as **Fetch now** does. |
+| `POST /api/dmr/names/push` | Write the list into the radio, as **Push to radio** does, without asking first. Several minutes, in which the radio cannot be used and counts as not connected; then it restarts. |
+| `POST /api/dmr/names/push/stop` | Stop that. The radio then has no names list. |
 
 A call:
 
@@ -252,6 +254,9 @@ A call:
 | `GET /api/waterfall` | The band scan: its range, the newest reading and the strongest of each frequency. |
 | `POST /api/waterfall/start` | Start it: `{"fromHz": 144000000, "toHz": 148000000, "waitMs": 5, "listen": true}`. `waitMs` (how long each frequency is listened to) is 2, 3, 4, 5, 6, 8, 10, 15 or 25; `listen` is **Keep listening**. What is left out is as the Waterfall page has it. Needs firmware v1.7. |
 | `POST /api/waterfall/stop` | Stop it. |
+| `GET /api/crossband` | The crossband repeater: `running`, `state` (`off`, `listening`, `out`, `back`, `timed out`) and its settings, in the form `start` takes them. |
+| `POST /api/crossband/start` | Start it: `{"in": {"hz": 446000000, "tone": "100.0", "mode": "FMN"}, "out": {"hz": 146340000, "tone": "0", "mode": "FMW", "powerMw": 5000}, "both": true, "back": {"inHz": 146940000, "inTone": "0", "outHz": 446000000, "outTone": "0", "powerMw": 5000}, "squelch": 10, "hangMs": 500, "level": 50, "record": true}`. `in` and `out` are on different bands. Each side has one frequency: `in.hz` and `out.hz`, listened to and transmitted on. `back` is only for a side that is a repeater: `inHz` is where a repeater as the output is heard (`out.hz` is its input), `outHz` where the radio transmits on the input's side; its tones and power are for `both`. What is left out is as the Crossband page has it, and a side given a new frequency is simplex on it. Needs firmware v1.11. |
+| `POST /api/crossband/stop` | Stop it: the radio goes back to where it was. |
 
 ### Satellites
 

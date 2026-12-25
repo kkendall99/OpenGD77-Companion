@@ -119,7 +119,9 @@ namespace OpenGD77Companion
         // Tune radio and text, and the DMR page's menu. text: the Messages
         // page then opens to write to the caller. asker: the caller's window
         // the key is in.
-        private void PutRadioOnDmrCall(DmrCall c, bool text, CallerForm asker)
+        // standing: the radio as it was before Decode Channel, whose Keep this
+        // is; what the radio says of itself is then not yet of its channel.
+        private void PutRadioOnDmrCall(DmrCall c, bool text, CallerForm asker, RadioStatus standing = null, bool stoodScanning = false)
         {
             dmrGoAlready = false;
             if (c == null || dmrGoCall != null || dmrBackTo != null)
@@ -132,7 +134,7 @@ namespace OpenGD77Companion
                 DmrGoSay(asker, "The radio is not connected, so it cannot be put on " + ((c.Channel.Length > 0) ? c.Channel : "that frequency") + ".");
                 return;
             }
-            RadioStatus radio = now.Radio;
+            RadioStatus radio = standing ?? now.Radio;
             if (!radio.KnowsDmrPlace)
             {
                 DmrGoSay(asker, "Putting the radio where a station was heard needs " + Connection.FirmwareForDmrPlace + " on the radio. Send text writes to them from where the radio is.");
@@ -146,14 +148,14 @@ namespace OpenGD77Companion
             int zone;
             bool listed;
             RadioChannel saved = DmrChannelOf(c, radio, out zone, out listed);
-            if (!listed)
+            if (!listed && standing == null)
             {
                 EnsureChannels();
                 AskAllChannels();
                 DmrGoSay(asker, "The radio's channels are still being read. Try again in a moment.");
                 return;
             }
-            bool scanning = now.Meter != null && now.Meter.Scanning;
+            bool scanning = (standing != null) ? stoodScanning : now.Meter != null && now.Meter.Scanning;
             int talkGroup = DmrTalkGroupNumber(c);
             bool onIt = (saved != null) ? !radio.IsVfo && radio.Channel == saved.Number
                                         : radio.IsVfo && radio.FrequencyHz == c.FrequencyHz && (c.TxHz == 0 || ((radio.TxHz > 0) ? radio.TxHz : radio.FrequencyHz) == c.TxHz);

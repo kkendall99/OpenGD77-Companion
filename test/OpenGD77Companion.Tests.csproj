@@ -15,5 +15,6 @@
   <ItemGroup>
     <Compile Include="*.cs" />
     <Compile Include="../core/*.cs" />
+    <EmbeddedResource Include="../core/counties.txt" LogicalName="counties.txt" />
   </ItemGroup>
 </Project>

@@ -1310,6 +1310,8 @@ namespace OpenGD77Companion
                     return "A DMR channel has no squelch. The squelch is for FMW and FMN.";
                 case "bad request":
                     return "The radio did not understand that. Its firmware may be older than this program: see the Details page.";
+                case "crossband":
+                    return RadioSaidNo(result);
                 case "link lost":
                     return lost;
                 case "no answer from the radio":
@@ -3174,6 +3176,8 @@ namespace OpenGD77Companion
                 Knows = radio.KnowsZoneEdit,
                 AskZones = () => worker.RequestZonesOf(c.Number),
                 ZoneChannel = (zone, add) => { handed = true; worker.ZoneChannel(zone, c.Number, add); },
+                CodeCount = kind => CodesOf(kind, c).Count,
+                OpenCodes = kind => OpenCodeLog(kind, c),
                 Delete = names =>
                 {
                     if (!ConfirmDeleteChannel(c, names))

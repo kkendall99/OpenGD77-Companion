@@ -495,6 +495,19 @@ namespace OpenGD77Companion.Preview
             throw new InvalidOperationException("no Filters window is open");
         }
 
+        private static ServicesForm OpenServicesForm()
+        {
+            foreach (Form f in Application.OpenForms)
+            {
+                var s = f as ServicesForm;
+                if (s != null)
+                {
+                    return s;
+                }
+            }
+            throw new InvalidOperationException("no Common Services window is open");
+        }
+
         private static BeaconForm OpenBeaconForm()
         {
             foreach (Form f in Application.OpenForms)
@@ -564,6 +577,18 @@ namespace OpenGD77Companion.Preview
             if (only == "audio")
             {
                 PlayAudio();
+                Run();
+                return;
+            }
+            if (only == "decode")
+            {
+                PlayDecode();
+                Run();
+                return;
+            }
+            if (only == "crossband")
+            {
+                PlayCrossband();
                 Run();
                 return;
             }
@@ -826,6 +851,50 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "services")
+            {
+                // Common Services: the key, the window as it opens, services
+                // opened in it, and an example used. Every example is checked
+                // against what a message can hold.
+                After(300, () => radio.State = Pretend.Working);
+                After(5200, () => Page("messagesPage"));
+                After(500, () => Shot("services-key"));
+                After(100, () =>
+                {
+                    int examples = 0;
+                    foreach (ServiceTopic t in AprsServices.All("KD7YCX-7"))
+                    {
+                        foreach (ServiceExample x in t.Examples)
+                        {
+                            if (Messenger.CleanAddressee(x.To) != x.To || Aprs.CleanText(x.Text) != x.Text || (x.Change != null && !x.Text.Contains(x.Change)))
+                            {
+                                Console.Error.WriteLine("Cannot be sent as written: " + x.To + ": " + x.Text);
+                            }
+                            examples++;
+                        }
+                    }
+                    Console.Error.WriteLine(examples + " examples looked at.");
+                });
+                After(100, () => form.BeginInvoke((Action)(() => Do("OpenServices"))));
+                After(800, () => Shot("services-window"));
+                foreach (int n in new[] { 1, 4, 5, 11 })
+                {
+                    int one = n;
+                    After(100, () => typeof(ServicesForm).GetMethod("OpenTopic", Hidden).Invoke(OpenServicesForm(), new object[] { one }));
+                    After(400, () => Shot("services-topic-" + one));
+                }
+                After(100, () => typeof(ServicesForm).GetMethod("OpenTopic", Hidden).Invoke(OpenServicesForm(), new object[] { 5 }));
+                After(200, () =>
+                {
+                    var bodies = (List<ServiceBody>)typeof(ServicesForm).GetField("bodies", Hidden).GetValue(OpenServicesForm());
+                    ((List<FlatButton>)typeof(ServiceBody).GetField("uses", Hidden).GetValue(bodies[5]))[0].PerformClick();
+                });
+                After(500, () => Shot("services-used"));
+                After(100, () => Do("SetMessagesKind", true));
+                After(400, () => Shot("services-dmr"));
+                Run();
+                return;
+            }
             if (only == "beacon")
             {
                 // Send Beacon: the window, a comment typed, every 10 minutes
@@ -869,6 +938,13 @@ namespace OpenGD77Companion.Preview
                 }
                 After(1000, () => Page("settingsPage"));
                 After(600, () => Shot("settings-01"));
+                // The names list pushed to the radio, begun without its question.
+                After(100, () => { Get<ScrollArea>("settingsArea").FollowFocus(); Get<Segmented>("dmrTextForm").Focus(); });
+                After(500, () => Shot("settings-06-names"));
+                After(100, () => Do("PushNames"));
+                After(3500, () => Shot("settings-07-names-pushing"));
+                After(5000, () => Shot("settings-08-names-pushed"));
+                After(100, () => Page("settingsPage"));
                 After(100, () => Do("OpenDetails"));
                 After(600, () => Shot("settings-02-details"));
                 After(100, () => CloseWindows());
@@ -972,9 +1048,23 @@ namespace OpenGD77Companion.Preview
                     ((InputBox)typeof(NewForm).GetField("channelName", Hidden).GetValue(f)).Text = "T-Bird 70cm";
                     ((InputBox)typeof(NewForm).GetField("rxBox", Hidden).GetValue(f)).Text = "446.150";
                     ((Segmented)typeof(NewForm).GetField("offset", Hidden).GetValue(f)).SelectedIndex = 2;
-                    ((InputBox)typeof(NewForm).GetField("txTone", Hidden).GetValue(f)).Text = "100.0";
+                    ((ToneBox)typeof(NewForm).GetField("txTone", Hidden).GetValue(f)).Pick("1000");
+                    ((ToneBox)typeof(NewForm).GetField("rxTone", Hidden).GetValue(f)).Pick("D023I");
                 });
                 After(400, () => Shot("new-channel-fm"));
+                Form tones = null;
+                After(100, () =>
+                {
+                    // It opens as a drop-down, which the pictures do not take.
+                    var picker = new TonePicker("Receive tone", "D023I", '\0');
+                    tones = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, ShowInTaskbar = false, BackColor = Theme.LineStrong, Padding = new Padding(1), Location = new Point(Theme.S(40), Theme.S(200)) };
+                    tones.ClientSize = new Size(picker.Width + 2, picker.Height + 2);
+                    picker.Dock = DockStyle.Fill;
+                    tones.Controls.Add(picker);
+                    tones.Show(OpenNewForm());
+                });
+                After(500, () => Shot("new-tones-dcs"));
+                After(100, () => tones.Close());
                 After(100, () => ((Segmented)typeof(NewForm).GetField("mode", Hidden).GetValue(OpenNewForm())).SelectedIndex = 1);
                 After(1200, () => Shot("new-channel-dmr"));
                 After(100, () => ((Segmented)typeof(NewForm).GetField("kind", Hidden).GetValue(OpenNewForm())).SelectedIndex = 1);
@@ -1322,6 +1412,38 @@ namespace OpenGD77Companion.Preview
                 Run();
                 return;
             }
+            if (only == "codes")
+            {
+                // A channel's DTMF log and Morse log (link 27), from its Edit window.
+                radio.LinkVersion = 27;
+                After(300, () => radio.State = Pretend.Working);
+                After(4000, () => Page("channelPage"));
+                After(2000, () =>
+                {
+                    RadioChannel c = Get<List<RadioChannel>>("shownChannels")[2];
+                    radio.Code("dtmf", 93600000, -101, c, "0147*0#");
+                    radio.Code("dtmf", 5400000, -88, c, "4711");
+                    radio.Code("dtmf", 5380000, -88, c, "#");
+                    radio.Code("dtmf", 600000, -97, c, "9D25538A");
+                    radio.Code("morse", 90000000, -104, c, "DE KD7YCX/R");
+                    radio.Code("morse", 1800000, -79, c, "CQ CQ CQ DE W7ABC W7ABC NET TONIGHT AT 8 ON THIS REPEAT");
+                    radio.Code("morse", 60000, -80, c, "DE KD7YCX/R");
+                });
+                After(500, () => form.BeginInvoke((Action)(() => Do("OpenEdit", 2))));
+                After(1200, () => Shot("codes-channel"));
+                After(100, () => OpenNewForm().BeginInvoke((Action)(() => ((FlatButton)typeof(NewForm).GetField("dtmfLog", Hidden).GetValue(OpenNewForm())).PerformClick())));
+                After(1000, () => Shot("codes-dtmf"));
+                After(100, () => Get<CodeLogForm>("codeLogForm").Close());
+                After(300, () => OpenNewForm().BeginInvoke((Action)(() => ((FlatButton)typeof(NewForm).GetField("morseLog", Hidden).GetValue(OpenNewForm())).PerformClick())));
+                After(700, () => radio.Code("morse", 9000, -80, Get<List<RadioChannel>>("shownChannels")[2], "DE KD7YCX/R"));
+                After(700, () => typeof(CodeLogForm).GetMethod("TickRow", Hidden).Invoke(Get<CodeLogForm>("codeLogForm"), new object[] { 1, false }));
+                After(500, () => Shot("codes-morse"));
+                After(100, () => Get<CodeLogForm>("codeLogForm").Close());
+                After(300, () => CloseWindows());
+                After(300, () => form.Close());
+                Run();
+                return;
+            }
             if (only == "edit")
             {
                 // A double click on a channel of the Channel page: the window filled in from it
@@ -1450,11 +1572,11 @@ namespace OpenGD77Companion.Preview
                 After(800, () => Shot("shift-panel-talk-around"));
                 After(100, () =>
                 {
-                    var boxes = new System.Collections.Generic.List<InputBox>();
-                    foreach (Control c in inside.Controls) { if (c is InputBox) boxes.Add((InputBox)c); }
-                    boxes[1].Text = "103.2";
+                    // The input tone's key: every tone, in the panel's place.
+                    foreach (Control c in inside.Controls) { if (c is ToneBox) { ((ToneBox)c).Key.PerformClick(); break; } }
+                    panel.ClientSize = new Size(Theme.S(502), Theme.S(292));
                 });
-                After(500, () => Shot("shift-panel-typed-wrong"));
+                After(500, () => Shot("shift-panel-tones"));
                 After(100, () => open(new object[] { 442850000L, 5000000L, "0", "0", false, true, false, false, false }));
                 After(800, () => Shot("shift-panel-dmr"));
                 Run();
@@ -1492,8 +1614,7 @@ namespace OpenGD77Companion.Preview
                     // Typed wrong: what the panel says.
                     var boxes = new System.Collections.Generic.List<InputBox>();
                     foreach (Control c in inside.Controls) { if (c is InputBox) boxes.Add((InputBox)c); }
-                    boxes[0].Text = "+0.6";
-                    boxes[1].Text = "103.2";
+                    boxes[0].Text = "+0.6x";
                 });
                 After(500, () => Shot("channel-shift-tone-typed"));
                 After(100, () => panel.Close());
@@ -2326,6 +2447,181 @@ namespace OpenGD77Companion.Preview
                 }
                 return pixels;
             }
+        }
+
+        // Decode Channel: the key in the band, and its window as it waits,
+        // with packets, codes and an alert decoded, then a DMR station found.
+        private static void PlayDecode()
+        {
+            After(300, () =>
+            {
+                radio.LinkVersion = 29;
+                radio.State = Pretend.Working;
+            });
+            After(4900, () => form.ClientSize = new Size(Theme.S(1390), Theme.S(880)));
+            After(1500, () => Shot("decode-01-key"));
+            After(100, () => form.BeginInvoke((Action)(() => Do("OnDecodeAsked"))));
+            After(1500, () => Shot("decode-02-listening"));
+            After(100, () => radio.Hear(FrameOf(stations[0])));
+            After(1200, () => radio.Hear(FrameOf(stations[1])));
+            After(1200, () =>
+            {
+                Do("OnDecoded", new DecodeItem { Kind = DecodeKind.Dtmf, WhenUtc = DateTime.UtcNow, Dbm = -97, Code = new HeardCode { Kind = HeardCodeKind.Dtmf, Text = "147*0#", Dbm = -97 } });
+                Do("OnDecoded", new DecodeItem { Kind = DecodeKind.Morse, WhenUtc = DateTime.UtcNow, Dbm = -101, Code = new HeardCode { Kind = HeardCodeKind.Morse, Text = "DE W7ATV", Dbm = -101 } });
+                Do("OnDecoded", new DecodeItem { Kind = DecodeKind.Digital, WhenUtc = DateTime.UtcNow.AddSeconds(-40), Earlier = true });
+                Do("OnDecoded", new DecodeItem { Kind = DecodeKind.Alert, WhenUtc = DateTime.UtcNow, Alert = SameAlert.Parse("ZCZC-WXR-SVR-004013-004021-004007+0045-" +
+                    DateTime.UtcNow.DayOfYear.ToString("000") + DateTime.UtcNow.ToString("HHmm") + "-KPSR/NWS-", DateTime.UtcNow) });
+            });
+            After(700, () => Shot("decode-03-text"));
+            After(100, () =>
+            {
+                radio.DmrOnAir = true;
+                radio.Signal(-84, false);
+            });
+            After(2500, () => radio.Talker(3104123, 3100, false, 2, "W7ABC Kevin", -84));
+            After(1800, () => Shot("decode-04-dmr"));
+            After(100, () => radio.TalkerGone());
+            After(2500, () => Do("OnDecoded", new DecodeItem { Kind = DecodeKind.Sstv, WhenUtc = DateTime.UtcNow, Picture = new SstvPicture
+            {
+                Mode = SstvMode.All[0], Rows = SstvMode.All[0].Height, Complete = true, When = DateTime.UtcNow,
+                Pixels = PreviewPicture(SstvMode.All[0].Width, SstvMode.All[0].Height),
+            } }));
+            After(700, () => Shot("decode-05-picture"));
+            After(100, () =>
+            {
+                foreach (Form f in Application.OpenForms)
+                {
+                    if (f is DecodeForm)
+                    {
+                        f.Close();
+                        break;
+                    }
+                }
+            });
+            After(1200, () => Shot("decode-06-closed"));
+        }
+
+        // The Crossband page: as it is first opened, filled from two channels,
+        // listening, relaying both ways with recordings, and ended by a key.
+        private static void PlayCrossband()
+        {
+            After(300, () =>
+            {
+                radio.LinkVersion = 28;
+                radio.State = Pretend.Working;
+            });
+            After(4900, () => form.ClientSize = new Size(Theme.S(1380), Theme.S(880)));
+            After(100, () => Page("crossPage"));
+            After(2500, () => Shot("crossband-01-empty"));
+            After(100, () =>
+            {
+                Get<InputBox>("crossIn").Text = "446";
+                Get<ToneBox>("crossInTone").Pick("1000");
+                Get<InputBox>("crossOut").Text = "146.52";
+                Do("TakeCross", false);
+                CrossSay("two frequencies typed, one way");
+                Get<FlatButton>("crossKey").PerformClick();
+            });
+            After(600, () => Get<FlatButton>("crossKey").PerformClick());
+            After(600, () =>
+            {
+                Get<Segmented>("crossWays").SelectedIndex = 1;
+                CrossSay("the same, both ways");
+                Get<FlatButton>("crossKey").PerformClick();
+            });
+            After(1500, () => Shot("crossband-02-listening"));
+            After(100, () =>
+            {
+                radio.Talking = true;
+                radio.CrossbandNow(2);
+            });
+            After(2600, () => Shot("crossband-03-relaying"));
+            After(100, () =>
+            {
+                radio.Talking = false;
+                radio.CrossbandNow(1);
+            });
+            After(2500, () =>
+            {
+                radio.Talking = true;
+                radio.CrossbandNow(3);
+            });
+            After(2600, () =>
+            {
+                radio.Talking = false;
+                radio.CrossbandNow(1);
+            });
+            After(2500, () => Shot("crossband-04-recordings"));
+            After(100, () => radio.EndCrossband("radio"));
+            After(700, () => Shot("crossband-05-key-on-radio"));
+            After(100, () =>
+            {
+                // A repeater's channel as the output.
+                var pick = Get<ChoiceButton>("crossOutPick");
+                for (int i = 0; i < pick.Count; i++)
+                {
+                    if (pick.TextAt(i) == "White Tanks 2M")
+                    {
+                        pick.Choose(i);
+                    }
+                }
+                Do("OnCrossPicked", false);
+                Do("TakeCross", false);
+                CrossSay("a repeater's saved channel as the output");
+                Get<FlatButton>("crossKey").PerformClick();
+            });
+            After(1500, () => radio.CrossbandNow(2));
+            After(700, () => Shot("crossband-05b-repeater"));
+            After(100, () => Get<FlatButton>("crossKey").PerformClick());
+            After(600, () =>
+            {
+                // The same frequency typed over the repeater's channel.
+                Get<InputBox>("crossOut").Text = "146.94";
+                Do("TakeCross", false);
+                CrossSay("146.94 typed over it");
+                Get<FlatButton>("crossKey").PerformClick();
+            });
+            After(600, () => Get<FlatButton>("crossKey").PerformClick());
+            After(600, () =>
+            {
+                // What the build with offset boxes may have left in the settings.
+                Get<Settings>("settings").Crossband.BackOutHz = 441000000;
+                Do("FillCross");
+                CrossSay("an input left transmitting elsewhere by old settings");
+            });
+            After(600, () => Shot("crossband-05c-old-settings"));
+            After(100, () =>
+            {
+                Get<InputBox>("crossIn").Text = "446.0";
+                Do("TakeCross", false);
+                CrossSay("its frequency typed again");
+                Get<FlatButton>("crossKey").PerformClick();
+            });
+            After(600, () => Get<FlatButton>("crossKey").PerformClick());
+            After(700, () => form.ClientSize = new Size(Theme.S(780), Theme.S(540)));
+            After(700, () => Shot("crossband-06-narrow"));
+            After(100, () => Get<Segmented>("crossWays").SelectedIndex = 0);
+            After(700, () => Shot("crossband-07-narrow-one-way"));
+            After(300, () =>
+            {
+                if (!stay)
+                {
+                    form.Close();
+                }
+            });
+        }
+
+        // The Crossband page in a line: each side's channel, frequency and where
+        // it transmits when the panel says so.
+        private static void CrossSay(string what)
+        {
+            Func<string, string, string, string> side = (pick, box, sends) =>
+            {
+                var p = Get<ChoiceButton>(pick);
+                var fact = Get<TextLabel>(sends);
+                return "[" + p.TextAt(p.SelectedIndex) + "] " + Get<InputBox>(box).Text + (fact.Visible ? ", TRANSMITS ON " + fact.Text : "");
+            };
+            Console.WriteLine("PAGE SHOWS (" + what + ") input " + side("crossInPick", "crossIn", "crossInSends") + "; output " + side("crossOutPick", "crossOut", "crossOutSends"));
         }
 
         // The Waterfall page: empty, its first lines, a full picture with the

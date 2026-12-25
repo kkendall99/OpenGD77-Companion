@@ -70,7 +70,7 @@ namespace OpenGD77Companion
         private readonly ChoiceButton inZone;
         private readonly Segmented offset;
         private readonly TextLabel txToneLegend, rxToneLegend, toneNote;
-        private readonly InputBox txTone, rxTone;
+        private readonly ToneBox txTone, rxTone;
         private readonly FlatButton scanKey;  // the radio finds the tone (editing an FM channel the radio is on); null otherwise
         private readonly ToneScanner scanner;
         private readonly TickLabel inputTick; // Scan listens on the repeater's input, the transmit frequency; null when the radio cannot
@@ -109,6 +109,8 @@ namespace OpenGD77Companion
         private readonly ZoneKeeper zoneKeeper; // a zone edited: its name and Delete; null otherwise
         private readonly TickChoice inZones;  // Edit: the zones the channel is in
         private readonly FlatButton deleteKey; // Delete channel, or Delete zone
+        private readonly TextLabel logsLegend; // Edit: the channel's DTMF log and Morse log
+        private readonly FlatButton dtmfLog, morseLog;
         private bool[] zonesAtRadio;          // whether each of zones (less All Channels, the last) holds the channel, as the radio has it; null until read
         private int zoneStep = -1;            // the zone whose ZONEADD or ZONEDROP is with the radio, an index of zones; -1 for none
         private bool zoneStepAdds;
@@ -158,6 +160,8 @@ namespace OpenGD77Companion
             public bool Knows;
             public Action AskZones;                    // asks the radio which zones hold the channel; SetZonesOf brings them
             public Action<int, bool> ZoneChannel;      // a zone (RadioZone.Number), and put in or taken out: handed to the radio
+            public Func<HeardCodeKind, int> CodeCount; // how many the channel's log of that kind holds
+            public Action<HeardCodeKind> OpenCodes;    // shows that log
             public Func<IList<string>, bool> Delete;   // asks the person, told the names of the channel's zones (null when not known), then hands it to the radio; false when they said no
         }
 
@@ -334,13 +338,9 @@ namespace OpenGD77Companion
 
             // FM and FMN: the tones.
             txToneLegend = Words.Legend("Transmit tone");
-            txTone = new InputBox { Cue = "None" };
-            txTone.Box.MaxLength = 12;
-            txTone.Box.AccessibleName = "Tone sent when transmitting";
+            txTone = new ToneBox { Heading = "Transmit tone" };
             rxToneLegend = Words.Legend("Receive tone");
-            rxTone = new InputBox { Cue = "None" };
-            rxTone.Box.MaxLength = 12;
-            rxTone.Box.AccessibleName = "Tone the speaker opens on";
+            rxTone = new ToneBox { Heading = "Receive tone" };
             toneNote = Words.Line(ToneHint, Theme.Small, Theme.TextSoft);
             if (this.scanner != null)
             {
@@ -467,6 +467,16 @@ namespace OpenGD77Companion
             {
                 card.Controls.Add(inZones);
             }
+            if (this.keeper != null)
+            {
+                logsLegend = Words.Legend("Heard on this channel");
+                dtmfLog = new FlatButton { AccessibleName = "DTMF log: the DTMF the radio decoded on this channel" };
+                dtmfLog.Click += (s, e) => this.keeper.OpenCodes(HeardCodeKind.Dtmf);
+                morseLog = new FlatButton { AccessibleName = "Morse log: the Morse the radio decoded on this channel" };
+                morseLog.Click += (s, e) => this.keeper.OpenCodes(HeardCodeKind.Morse);
+                ShowCodeCounts();
+                card.Controls.AddRange(new Control[] { logsLegend, dtmfLog, morseLog });
+            }
             if (scanKey != null)
             {
                 card.Controls.Add(scanKey);
@@ -485,7 +495,7 @@ namespace OpenGD77Companion
             Controls.Add(saveKey);
 
             int tab = 0;
-            foreach (Control c in new Control[] { watchChoice, activeTick, kind, mode, zoneName, channelName, inZone, inZones, rxBox, offset, offsetBox, power, rxOnlyTick, txTone, rxTone, scanKey, inTick, outTick, colourCode, slot, copyList, talkGroup, tgName, addTg, share, tgList, saveKey, cancel, deleteKey })
+            foreach (Control c in new Control[] { watchChoice, activeTick, kind, mode, dtmfLog, morseLog, zoneName, channelName, inZone, inZones, rxBox, offset, offsetBox, power, rxOnlyTick, txTone, rxTone, scanKey, inTick, outTick, colourCode, slot, copyList, talkGroup, tgName, addTg, share, tgList, saveKey, cancel, deleteKey })
             {
                 if (c != null)
                 {
@@ -495,6 +505,8 @@ namespace OpenGD77Companion
 
             kind.SelectedIndexChanged += (s, e) => Changed();
             mode.SelectedIndexChanged += (s, e) => Changed();
+            txTone.ToneChanged += (s, e) => Changed();
+            rxTone.ToneChanged += (s, e) => Changed();
             power.SelectedIndexChanged += (s, e) => Changed();
             offset.SelectedIndexChanged += (s, e) =>
             {
@@ -513,7 +525,7 @@ namespace OpenGD77Companion
                     offsetBox.Box.Focus(); // no standard offset for this frequency: it is to be typed
                 }
             };
-            foreach (InputBox box in new[] { zoneName, channelName, rxBox, offsetBox, txTone, rxTone, talkGroup })
+            foreach (InputBox box in new[] { zoneName, channelName, rxBox, offsetBox, talkGroup })
             {
                 box.Box.TextChanged += (s, e) => Changed();
                 bool adds = writesLists && box == talkGroup; // Enter adds the talk group typed
@@ -603,8 +615,8 @@ namespace OpenGD77Companion
             long tx = (c.TxHz > 0) ? c.TxHz : c.RxHz;
             offset.SelectedIndex = (tx == c.RxHz) ? OffsetSimplex : (tx > c.RxHz) ? OffsetUp : OffsetDown;
             offsetBox.Text = (tx == c.RxHz) ? "" : RadioSettings.FrequencyText(Math.Abs(tx - c.RxHz));
-            txTone.Text = NewChannel.ToneText(c.TxTone);
-            rxTone.Text = NewChannel.ToneText(c.RxTone);
+            txTone.Tone = c.TxTone;
+            rxTone.Tone = c.RxTone;
             colourCode.SetChoices(Codes(), Math.Max(0, Math.Min(15, c.ColourCode)));
             slot.SelectedIndex = (c.Slot == 2) ? 1 : 0;
             power.SetChoices(PowerNames(), Math.Max(0, Array.IndexOf(PowerValues, c.Power)));
@@ -631,8 +643,8 @@ namespace OpenGD77Companion
             }
             if (r.IsFm && !r.ToneScanning)
             {
-                txTone.Text = NewChannel.ToneText(r.TxTone);
-                rxTone.Text = NewChannel.ToneText(r.RxTone);
+                txTone.Tone = r.TxTone;
+                rxTone.Tone = r.RxTone;
             }
             if (!r.IsFm && r.ColourCode >= 0)
             {
@@ -691,6 +703,17 @@ namespace OpenGD77Companion
             if (keeper != null && keeper.Knows && zones.Count > 1)
             {
                 keeper.AskZones();
+            }
+        }
+
+        // The figures on the two log keys: also when a code comes while the
+        // window is open, or some are deleted.
+        public void ShowCodeCounts()
+        {
+            if (dtmfLog != null)
+            {
+                dtmfLog.Text = "DTMF log (" + keeper.CodeCount(HeardCodeKind.Dtmf).ToString(CultureInfo.InvariantCulture) + ")";
+                morseLog.Text = "Morse log (" + keeper.CodeCount(HeardCodeKind.Morse).ToString(CultureInfo.InvariantCulture) + ")";
             }
         }
 
@@ -1350,9 +1373,9 @@ namespace OpenGD77Companion
                         return "The radio could not start the scan last time: " + watch.Why + ". It keeps trying.";
                     }
                     return (openedOut || openedIn) ? "Ticked: the radio is still looking. It saves each tone and unticks it."
-                                                   : "Like 100.0 or D023. Leave empty for none. A ticked scan finds it on the air.";
+                                                   : "A ticked scan finds the tone on the air.";
                 }
-                return "Like 100.0 or D023. Leave empty for none." + ((scanner != null) ? " Scan finds a repeater's tone and saves it." : "");
+                return (scanner != null) ? "Scan finds a repeater's tone and saves it." : "";
             }
         }
 
@@ -1769,19 +1792,8 @@ namespace OpenGD77Companion
             }
             else
             {
-                string tone;
-                if (!NewChannel.TryParseTone(txTone.Text, out tone))
-                {
-                    problem = "The radio has no transmit tone " + txTone.Text.Trim() + ". Type one like 100.0 or D023, or leave it empty.";
-                    return null;
-                }
-                c.TxTone = tone;
-                if (!NewChannel.TryParseTone(rxTone.Text, out tone))
-                {
-                    problem = "The radio has no receive tone " + rxTone.Text.Trim() + ". Type one like 100.0 or D023, or leave it empty.";
-                    return null;
-                }
-                c.RxTone = tone;
+                c.TxTone = txTone.Tone;
+                c.RxTone = rxTone.Tone;
             }
             return c;
         }
@@ -1981,9 +1993,28 @@ namespace OpenGD77Companion
             else
             {
                 modeLegend.SetBounds(pad, y, width, modeLegend.Height);
+                if (logsLegend != null)
+                {
+                    // The two logs at the right, and the mode's note beside its
+                    // legend to make room: the window grows no taller. FM only,
+                    // as the radio's decoders are.
+                    logsLegend.Visible = dtmfLog.Visible = morseLog.Visible = fm;
+                    int top = y + modeLegend.Height + S(4), key = (half - S(8)) / 2;
+                    modeLegend.Width = Theme.Measure(modeLegend.Text, modeLegend.Font).Width + S(24);
+                    logsLegend.SetBounds(right, y, half, logsLegend.Height);
+                    dtmfLog.SetBounds(right, top, key, mode.Height);
+                    morseLog.SetBounds(right + half - key, top, key, mode.Height);
+                }
                 y += modeLegend.Height + S(4);
                 mode.Location = new Point(pad, y);
-                modeNote.SetBounds(mode.Right + S(14), y, Math.Max(S(40), pad + width - mode.Right - S(14)), mode.Height);
+                if (logsLegend != null)
+                {
+                    modeNote.SetBounds(modeLegend.Right, modeLegend.Top, right - S(8) - modeLegend.Right, modeLegend.Height);
+                }
+                else
+                {
+                    modeNote.SetBounds(mode.Right + S(14), y, Math.Max(S(40), pad + width - mode.Right - S(14)), mode.Height);
+                }
                 y += mode.Height + S(18);
 
                 int nameWidth = (edit && !inMany) ? width : half;

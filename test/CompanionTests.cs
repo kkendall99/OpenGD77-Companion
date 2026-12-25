@@ -22,6 +22,7 @@ namespace OpenGD77Companion.Tests
         {
             RadioLineChecks();
             SweepChecks();
+            CrossbandChecks();
             RadioSettingsChecks();
             MeterLineChecks();
             MeterMotionChecks();

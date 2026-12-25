@@ -752,6 +752,7 @@ namespace OpenGD77Companion.Core
             switch (why)
             {
                 case "FM only": return "The radio is on a DMR channel, and its firmware sends this PC's sound on FM channels only. Newer firmware sends it on DMR too.";
+                case "decoding": return "Decode Channel is open. Close it, then press PTT again.";
                 case "scanning": return "The radio is scanning. Stop the scan, then press PTT again.";
                 case "RX only": return "This channel is for receiving only.";
                 case "out of band": return "This channel is outside the bands the radio may transmit on.";

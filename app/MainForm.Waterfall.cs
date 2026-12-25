@@ -602,7 +602,7 @@ namespace OpenGD77Companion
                     SayWater("The radio did not answer. Check the cable, then press Start.", Tone.Amber, false);
                     break;
                 default:
-                    SayWater("The radio said no: " + result + ".", Tone.Amber, false);
+                    SayWater(RadioSaidNo(result), Tone.Amber, false);
                     break;
             }
         }
@@ -641,6 +641,9 @@ namespace OpenGD77Companion
                     break;
                 case "scanning":
                     SayWater("The radio began a scan of its own, so this one stopped.", Tone.Amber, false);
+                    break;
+                case "decoding":
+                    SayWater("Decode Channel took the receiver, so it stopped scanning. Press Start to scan again.", Tone.Amber, false);
                     break;
                 default:
                     SayWater("The radio stopped scanning: " + why + ".", Tone.Amber, false);

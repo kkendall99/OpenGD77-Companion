@@ -957,7 +957,7 @@ namespace OpenGD77Companion
             // The satellite's name where the display and a recording would
             // say VFO A; a waiting packet in the first free slot while the
             // radio is on a satellite's digipeater.
-            worker?.NameVfo(there ? satOn.Satellite.Name : null);
+            worker?.NameVfo(crossRunning ? CrossbandPlan.RecordingName : there ? satOn.Satellite.Name : null);
             if (beacon != satAtOnce && worker != null)
             {
                 satAtOnce = beacon;
@@ -988,6 +988,10 @@ namespace OpenGD77Companion
         // the radio's VFO is kept on it.
         private RadioStatus SatNamed(RadioStatus r)
         {
+            if (crossRunning && r != null && r.IsVfo)
+            {
+                return r.Named(CrossbandPlan.RecordingName);
+            }
             return (r != null && satOn != null && satSetRx != 0 && r.IsVfo) ? r.Named(satOn.Satellite.Name) : r;
         }
 
@@ -1033,9 +1037,9 @@ namespace OpenGD77Companion
                        (settings.SatLive ? " Track Live puts it back on once the radio is connected." : " Click the pass again once it is connected."), Tone.Amber, false);
                 return;
             }
-            if (satAskedRx != 0 || satGoingBack || satSetRx == 0)
+            if (satAskedRx != 0 || satGoingBack || satSetRx == 0 || Decoding)
             {
-                return;   // waiting for the radio's answer
+                return;   // waiting for the radio's answer, or for Decode Channel to be closed
             }
             if (now.Radio.IsVfo && now.Radio.FrequencyHz == satSetRx)
             {

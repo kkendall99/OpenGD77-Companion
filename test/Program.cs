@@ -50,6 +50,80 @@ namespace OpenGD77Companion.Tests
                 return (failures == 0) ? 0 : 1;
             }
 
+            // dotnet run -c Release -- decode: Decode Channel alone, and the firmware doing it.
+            if (args.Length > 0 && args[0] == "decode")
+            {
+                Section("Decode Channel");
+                DecodeTests.Run();
+                string firmware = FindRoot();
+                string simulator = (firmware != null) ? BuildRadioSim(firmware) : null;
+                Check(simulator != null, "the firmware's simulator is there");
+                if (simulator != null)
+                {
+                    using (var r = new SimRig(simulator))
+                    {
+                        r.Plug("COM7");
+                        Check(r.RunUntil(() => r.Link.State == LinkPhase.Connected, 5000), "connects to the radio");
+                        DecodeConversation(r);
+                        Check(r.Sim.Errors.Count == 0, "no errors inside the simulated radio: " + string.Join("; ", r.Sim.Errors) + "\n" + r.Sim.Stderr);
+                    }
+                }
+                Console.WriteLine();
+                Console.WriteLine(checks + " checks.");
+                Console.WriteLine((failures == 0) ? "ALL PASSED (0 failures)" : (failures + " FAILED"));
+                return (failures == 0) ? 0 : 1;
+            }
+
+            // dotnet run -c Release -- sniff [raw files]: what Decode Channel makes of sounds, as figures.
+            if (args.Length > 0 && args[0] == "sniff")
+            {
+                var files = new string[args.Length - 1];
+                Array.Copy(args, 1, files, 0, files.Length);
+                DecodeTests.Show(files);
+                return 0;
+            }
+
+            // dotnet run -c Release -- names: the names list written into the radio, alone.
+            if (args.Length > 0 && args[0] == "names")
+            {
+                Section("The names list written into the radio");
+                NamesChecks();
+                if (args.Length > 2)
+                {
+                    WholeListCheck(args[1], args[2]);
+                }
+                Console.WriteLine();
+                Console.WriteLine(checks + " checks.");
+                Console.WriteLine((failures == 0) ? "ALL PASSED (0 failures)" : (failures + " FAILED"));
+                return (failures == 0) ? 0 : 1;
+            }
+
+            // dotnet run -c Release -- crossband: what the crossband can be asked for, and the firmware doing it.
+            if (args.Length > 0 && args[0] == "crossband")
+            {
+                Section("The crossband");
+                CrossbandChecks();
+                string firmware = FindRoot();
+                string simulator = (firmware != null) ? BuildRadioSim(firmware) : null;
+                Check(simulator != null, "the firmware's simulator is there");
+                if (simulator != null)
+                {
+                    using (var r = new SimRig(simulator))
+                    {
+                        r.Plug("COM7");
+                        Check(r.RunUntil(() => r.Link.State == LinkPhase.Connected, 5000), "connects to the radio");
+                        CrossbandConversation(r);
+                        Check(r.Sim.Errors.Count == 0, "no errors inside the simulated radio: " + string.Join("; ", r.Sim.Errors) + "\n" + r.Sim.Stderr);
+                    }
+                }
+                Console.WriteLine();
+                Console.WriteLine(checks + " checks.");
+                Console.WriteLine((failures == 0) ? "ALL PASSED (0 failures)" : (failures + " FAILED"));
+                return (failures == 0) ? 0 : 1;
+            }
+
+            Section("Decode Channel");
+            DecodeTests.Run();
             Section("1. KISS");
             KissChecks();
             Section("2. AX.25");
@@ -78,6 +152,8 @@ namespace OpenGD77Companion.Tests
             SstvTests.Run();
             Section("10c. Who is talking on DMR: the radio's CALL, the calls, the names list, a recording's caller");
             DmrChecks();
+            CodeChecks();
+            NamesChecks();
             Section("10d. DMR text messages: the captures, the three forms, putting a message together, the tries and receipts, the file");
             DmrTextChecks();
             Section("12. The API: its web server, networks and JSON");
@@ -692,9 +768,21 @@ namespace OpenGD77Companion.Tests
                 // A PC with a handheld, a port of another name and the radio.
                 r.World.Add("COM1", "Communications Port (COM1)", (w, n) => new ScriptPort(w, n, Radios.Silent()));
                 r.World.Add("COM3", "OpenGD77 (COM3)", (w, n) => new ScriptPort(w, n, Radios.WithoutLink(Radios.Uv390)));
+
+                // DTMF the radio decodes before this program is there waits for it.
+                var waited = new List<HeardCode>();
+                Action<HeardCode> takeWaited = waited.Add;
+                r.Link.CodeHeard += takeWaited;
+                r.Sim.Set("rssi=-88");
+                r.Sim.Code("dtmf:4711");
+                r.Sim.Run(5000);
                 r.Plug("COM7");
 
                 Check(r.RunUntil(() => r.Link.State == LinkPhase.Connected, 5000), "connects to the radio");
+                r.RunUntil(() => waited.Count > 0, 1000);
+                Check(waited.Count == 1 && waited[0].Text == "4711" && waited[0].Dbm == -88 && waited[0].Channel == "APRS" && DateTime.UtcNow - waited[0].StartUtc > TimeSpan.FromSeconds(7),
+                      "DTMF decoded before the program was there comes with the connection, dated when it was heard (" + waited.Count + ")");
+                r.Link.CodeHeard -= takeWaited;
                 Equal("COM7", r.Link.PortName, "on its port");
                 Check(r.Link.Identity != null && r.Link.Identity.IsMd9600, "which said it is an MD-9600");
                 string me = r.Link.Radio?.CallWithSsid;
@@ -845,7 +933,10 @@ namespace OpenGD77Companion.Tests
                 SoundConversation(r);
                 TalkConversation(r);
                 SweepConversation(r);
+                CrossbandConversation(r);
+                DecodeConversation(r);
                 SatConversation(r);
+                CodeConversation(r);
                 DmrConversation(r);
                 DmrTextConversation(r);
                 MeterConversation(r); // the last: it ends by closing the program's end of the link

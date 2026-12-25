@@ -105,6 +105,17 @@ namespace OpenGD77Companion.Core
             }
         }
 
+        // The same, shorter, for a line with keys at its end: "320,549 names, 23 Dec 2026".
+        public string ShortText
+        {
+            get
+            {
+                DateTime? when = ListUtc;
+                return (Count == 0 || when == null) ? StateText
+                     : Count.ToString("#,0", CultureInfo.InvariantCulture) + " names, " + when.Value.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+            }
+        }
+
         // The index of user.csv as it is now. Null, or why it could not be read.
         public string Load()
         {
@@ -308,6 +319,41 @@ namespace OpenGD77Companion.Core
                 }
             }
             return (int)h;
+        }
+
+        // The whole list as the radio keeps one (Push to radio), read from the
+        // file: a second or two, so not on the window's thread. Null, and why,
+        // when there is none.
+        public RadioNames ForRadio(out string problem)
+        {
+            problem = null;
+            try
+            {
+                byte[] bytes;
+                lock (fileGate)
+                {
+                    bytes = File.ReadAllBytes(ListPath);
+                }
+                return RadioNames.From(Records(bytes));
+            }
+            catch (Exception e)
+            {
+                problem = e.Message;
+                return null;
+            }
+        }
+
+        private static IEnumerable<DmrIdRecord> Records(byte[] bytes)
+        {
+            foreach (int at in Build(bytes).At)
+            {
+                int end = at;
+                while (end < bytes.Length && bytes[end] != (byte)'\n' && bytes[end] != (byte)'\r')
+                {
+                    end++;
+                }
+                yield return Parse(Encoding.UTF8.GetString(bytes, at, end - at));
+            }
         }
 
         // The IDs registered to a callsign, lowest first; none when it is not in

@@ -1,6 +1,6 @@
 # OpenGD77 Companion
 
-A Windows program for APRS with your radio, over the radio's USB cable. The radio does the radio work: it hears and decodes the packets, and transmits. The program gives it a big screen and a keyboard, and shows the stations on a map. It can also play what the radio hears on the PC's speakers, record it, and work the radio's channels and scan from the PC. On DMR it shows who is talking and sends and receives text messages, and it puts the radio on the amateur satellites as they pass. It also sets up the radio: your callsign and DMR ID, zones, channels and talk groups.
+A Windows program for APRS with your radio, over the radio's USB cable. The radio does the radio work: it hears and decodes the packets, and transmits. The program gives it a big screen and a keyboard, and shows the stations on a map. It can also play what the radio hears on the PC's speakers, record it, and work the radio's channels and scan from the PC. On DMR it shows who is talking and sends and receives text messages, and it puts the radio on the amateur satellites as they pass. It makes the radio a crossband repeater, and finds out what is being sent on a channel. It also sets up the radio: your callsign and DMR ID, zones, channels and talk groups.
 
 > [!IMPORTANT]
 > **It works with one radio so far: the TYT MD-9600.** Support for more radios is on the way.
@@ -27,7 +27,7 @@ Across the top of the window is a copy of the radio's display. It shows what the
 ![The radio's display while receiving](docs/screenshots/display-receiving.png)
 
 - **The channel**, with its number as the radio shows it (CH 14), **the frequency**, the mode (FMW, FMN or DMR: FM 25 kHz wide, FM narrow, digital) and the power setting. On DMR also the **colour code** (CC1) and the **time slot** (TS1 or TS2): click either to change it (with Shift held, the colour code counts down). While the radio transmits, the frequency is the one it transmits on.
-- **The offset and the PL tone**, between the frequency and the signal reading: OFFSET -0.600 over PL 100.0, or SIMPLEX and NO TONE. **Click either** to set them, on the VFO or on a channel: type the offset (in MHz or kHz, any value, + or -; empty for simplex), the **input tone** (the one the radio sends) and the **output tone** (the one it waits for), each a PL tone or a DCS code, or empty for none, and press **Set**. On a stored channel, Set saves them in the radio.
+- **The offset and the PL tone**, between the frequency and the signal reading: OFFSET -0.600 over PL 100.0, or SIMPLEX and NO TONE. **Click either** to set them, on the VFO or on a channel: type the offset (in MHz or kHz, any value, + or -; empty for simplex), pick the **input tone** (the one the radio sends) and the **output tone** (the one it waits for), and press **Set**. A click on a tone opens the whole list, PL tones, DCS codes and DCS codes inverted, each a click away, with **None** for no tone. On a stored channel, Set saves them in the radio.
 - **Talk around**, a tick in the same panel: when a repeater is down, the radio transmits on the repeater's output, where the others are listening, so you can go on talking directly. The display reads TALK AROUND while it is on. Untick it to go back; it also goes off when the radio goes to another channel. Needs KD7YCX Edition v1.10 or later.
 - **Scan for the tone** (a tick beside each tone in the same panel): the radio tries each PL tone in turn while a signal breaks the squelch, then each DCS code, and stops on the one it hears. **Scan** beside the output tone finds the tone the repeater sends; beside the input tone, the one its users send it. Tick both and the output goes first (each on its own needs KD7YCX Edition v1.10 or later; the DCS codes need KD7YCX Edition 1.7 or later; 1.6 tries the PL tones only). A DCS code takes about two seconds of signal to be sure of, and all of them about half a minute. A code sent inverted is found by its other name, the two being one on the air (023 inverted is 047): the Channel page says both. On a stored channel the tone found is saved into the channel at once. It needs a station on the air: the display reads WAIT while there is none, and the scan goes on when one comes up.
 - **RX and TX lights**: green while the radio receives, red while it transmits.
@@ -42,10 +42,24 @@ Across the top of the window is a copy of the radio's display. It shows what the
 - **The loudspeaker key** (Listen) plays what the radio hears on the PC. The **knob** over it is the volume: drag it up or down, or turn the mouse wheel over it.
 - **The SQL key and its knob** are the radio's squelch: turn the knob to set it, press SQL to open the squelch and again to close it where it was.
 - **PTT**, at the far right: hold it down to talk on the radio from this PC, on FM or DMR. The radio transmits as if its own PTT were held, with its talk timer and time-out, and the key turns red. With the radio's **PTT latch** on (Settings page, Transmitting), press it once to talk and once more to stop. What it sends, a microphone or a sound file (MP3 or WAV), is set on the Settings page. A key pressed on the radio ends it at once. PTT is dim while the radio cannot transmit: during a scan, or on a receive-only channel.
+- **DECODE CHANNEL**, right of the display, finds out what is being sent on the channel: see [Decode Channel](#decode-channel).
 
 | Talking from the PC (PTT) | Scanning, stopped on a channel | Listening on the PC |
 |---|---|---|
 | ![Transmitting from the PTT key: the red TX light, the power, and PTT lit red](docs/screenshots/display-transmitting.png) | ![Scanning: SCAN on the display and the SCAN key lit](docs/screenshots/display-scanning.png) | ![Listening: the loudspeaker key and the knob lit](docs/screenshots/display-listening.png) |
+
+### Decode Channel
+
+What is that signal? Press **DECODE CHANNEL**, at the top on every page, and the program listens to the channel the radio is on, finds out what is being sent, and decodes it. Needs KD7YCX Edition v1.11 or later.
+
+- **It finds by itself**: APRS and other packets, DTMF, Morse, SSTV pictures, weather alerts (the data before a NOAA alert, with the kind of alert, the counties and until when), DMR, and FM voice.
+- **Text** appears at the right as it is decoded, each line with its time. Select and copy what you like, or press **Save text**. An SSTV picture is drawn under it as it comes in.
+- **Voice**, FM or DMR, plays on the PC. **Mute** stops the sound; the decoding goes on. The buzz of data is not played.
+- **The left side** names the signal and shows its strength and what is known of it: on DMR the caller, the talk group, the time slot and the colour code.
+- **It starts with the last minute**: what was sent just before you pressed the key is worked through first. (Not DMR: that has to be on the air while you listen.)
+- **Close** puts the radio back as it was. **Keep** closes the window and leaves the radio on what was found, for example on the DMR talk group.
+- Fusion, P25 and M17 are not decoded. The window says that the signal is digital and may be one of them.
+- Nothing is transmitted while the window is open. A key pressed on the radio ends the listening; **Listen again** starts it again.
 
 ### Maps
 
@@ -133,6 +147,7 @@ APRS messages to and from other stations, set out like a phone's text messages.
 - When a message for you comes in, the program plays a sound and its button on the taskbar flashes. Both can be switched off on the Settings page.
 - **Search**: each word typed is looked for in the callsigns and the messages, in any order, and marked in yellow.
 - **Delete conversation** takes a conversation away (it asks first).
+- **Common Services**, the key over New message, explains the services on APRS that answer a message: the weather forecast (WXBOT), where a station is (FIND), who a callsign belongs to (WHOIS), repeaters near you (REPEAT), a text to a cell phone (SMS), e-mail, APRS Thursday and more. Click one to open it. **Use**, beside an example, fills in the message for you; change what you like, then press Send. Volunteers run these services, and any of them can be off for a while.
 - **DMR text messages** (KD7YCX Edition v1.9 or later): the **APRS** and **DMR** keys over New message choose which kind. To a DMR station, type its callsign or DMR ID, or **TG** and a number for a talk group. A text you sent says **Delivered** when the other radio sends a receipt. A text written while the radio is on FM waits until it is on DMR. The Settings page's DMR group sets the form of text (Motorola and TYT, DMR Standard or short data), whether to ask for a receipt, and whether to show texts between other stations, which are kept quietly in a conversation of their own.
 
 ### Packets
@@ -155,7 +170,8 @@ The radio's zones and channels, and the radio set by hand.
 - **New** adds a zone, or a channel: FMW, FMN or DMR, its name and zone, the frequency and offset, then the tones (FM) or the colour code, time slot and talk groups (DMR).
 - **Double-click a channel** to change it in the same window. What you do not change stays as it is. **Zones** beside the name ticks the zones the channel is in, as many as you like. **Receive only** keeps the radio from transmitting on it, for a weather channel for example. **Delete channel** takes it out of the radio for good; it asks first. A right-click on a channel offers both, too.
 - **Double-click a zone** to rename or delete it. The channels of a deleted zone stay in the radio, under All Channels. (Zones, Receive only and deleting need KD7YCX Edition v1.10 or later.)
-- The list has a **Tone** column and a **Transmit power** column, and the window sets the power too (KD7YCX Edition 1.7 or later). **New** starts from what the radio is on, offset, tones, colour code and time slot included, so a repeater set on the VFO is saved without typing it again; **Scan** in the window finds the channel's PL tone or DCS code (as on the display), or, with **Scan on the input** ticked, listens on the repeater's input and finds the tone to send it; and the offset key knows GMRS repeaters (+5 MHz).
+- The list has a **Tone** column and a **Transmit power** column, and the window sets the power too (KD7YCX Edition 1.7 or later). **New** starts from what the radio is on, offset, tones, colour code and time slot included, so a repeater set on the VFO is saved without typing it again; **Scan** in the window finds the channel's PL tone or DCS code (as on the display), or, with **Scan on the input** ticked, listens on the repeater's input and finds the tone to send it; and the offset key knows GMRS repeaters (+5 MHz). The tones are picked from a list, PL, DCS or DCS inverted.
+- **DTMF log** and **Morse log**, at the top right of an FM channel's window: the DTMF codes and the Morse the radio decoded on that channel, newest first, each with its time and signal. **Save List** saves a log for Excel. The radio keeps the newest 64 while the program is not running, until it is switched off. Needs KD7YCX Edition v1.11 or later.
 - **Channel Watch**, the key left of the search, sets the one channel the radio goes to whenever a signal comes up on it, and comes back from when it has been quiet for 10 seconds. Its window shows that channel's offset, tones and power, with **Watched channel** to choose it and **Active** to turn the watch off and on. Tick **Scan the output** or **Scan the input** and the radio finds the repeater's tones by itself: it tries tones whenever a station is heard on the channel, carries on where it left off, and saves each tone when it is found (KD7YCX Edition 1.8 or later).
 
 **Talk groups on a DMR channel:**
@@ -178,6 +194,7 @@ Who is talking on DMR (KD7YCX Edition v1.9 or later).
 
 - **Each call** the radio hears is a row: when, the caller's callsign, name and town, the talk group (or a private call), the channel and time slot, how long they talked and how strong they came in. **TALKING** while the call goes on.
 - **Names and towns** come from RadioID.net's list of DMR IDs, which the program fetches by itself and looks at again once a week (Settings, DMR; **Fetch now** fetches it now).
+- **Push to radio**, beside Fetch now, writes that list into the radio, so that the radio's own display shows the names too, without the PC. It takes several minutes; the radio cannot be used meanwhile, and restarts when it is done. The list takes the place of the DMR names in the radio now. If it is stopped part-way, the radio has no names until you push it again.
 - **Double-click a call** for the caller's window: everything known of them and all their calls. **Play** plays the call's recording (when REC is on), **Text** starts a DMR text message to the caller, and **QRZ** opens their page on qrz.com.
 - **To answer them** (KD7YCX Edition v1.10 or later): **Tune radio and text**, in the caller's window, puts the radio on the channel, time slot, colour code and talk group they were last heard on, then opens a text to them. **Send text** beside it leaves the radio where it is. To answer by voice, right-click a call and pick **Tune the radio to this call**. **Back** puts the radio where it was.
 - **Save List** saves the list for Excel; tick calls and **Delete selected** to clear them.
@@ -221,9 +238,45 @@ The radio reads a band one frequency after another, as fast as its receiver allo
 
 It needs the KD7YCX Edition 1.7 firmware or later.
 
+### Crossband
+
+Makes the radio a crossband repeater: what it hears on one band goes out on the other at the same moment. With the radio at home or in the car, a small handheld on UHF can work a VHF repeater it could never reach by itself.
+
+![The Crossband page: Start, and One way or Both ways, in the bar at the top; the Input and Output panels side by side with arrows between them, each with its saved channel, frequency, width, power and tones; the Settings panel with squelch, hang time, audio level and Record everybody; and the list of recordings below](docs/screenshots/crossband.png)
+
+**To set it up:**
+
+1. **Choose One way or Both ways.** One way: what is heard on the input goes out on the output. Both ways: what is heard on the output goes out on the input too, so the two sides can talk to each other.
+2. **Input**: type the frequency in MHz, or pick one of the radio's FM channels under **Saved channel** and the rest is filled in.
+3. **Output**: the same, on the other band. One side has to be on VHF and the other on UHF.
+4. **Tones**, if you want them. **Tone needed**: only a station that sends this tone goes through. **Tone sent**: the tone the radio sends when it transmits on that side. **None** is no tone.
+5. **Width** (FMW or FMN) and **Power** for each side. The radio transmits for as long as anybody talks, so start with a low power.
+6. Press **Start**. The line beside it says what the radio is doing: listening, or relaying and from which frequency to which. The arrow between the panels turns red the way the sound is going.
+7. Press **Stop** to end it. The radio goes back to the channel it was on. Any key on the radio stops it too, and so does closing the program or pulling the cable.
+
+**Example: a handheld on UHF, working your local VHF repeater.** Choose **Both ways**. Input: type a free UHF simplex frequency, for example 446.000, and set **Tone needed** to a tone your handheld sends, for example PL 100.0, so that a station without it does not get through. Output: pick the repeater under **Saved channel**; its offset and its tone come with it, and **Transmits on** shows the frequency the radio sends on. Press **Start**, put the handheld on 446.000 with that tone, and talk.
+
+**The settings:**
+
+- **Squelch**: how strong a signal has to be to go through. Turn it up if noise is being sent out.
+- **Hang time**: how long the radio goes on transmitting after a station stops, so that a short fade does not cut it off.
+- **Audio level**: how loud the stations are sent out.
+- **Record everybody**: each station that goes through is recorded and listed below, to play, download or delete. The recordings are on the Audio page too.
+
+**Good to know:**
+
+- It is for FM, not DMR.
+- You can change a setting while it runs. It is taken as soon as nobody is talking.
+- You can go to another page: the crossband runs on, and the Crossband tab shows ON.
+- The radio's **time-out** (Settings, Transmitting) counts here too. When a station talks longer, the radio stops transmitting and waits for that station to stop.
+- While it runs the radio does nothing else: no scan, no change of channel, no beacons or messages.
+- **It does not send your callsign.** You are responsible for what the radio transmits: identify as your licence requires, stay where you can stop it, and use a frequency that is free.
+
+It needs the KD7YCX Edition v1.11 firmware or later.
+
 ### Settings and Details
 
-**Settings**, all on one page: **Station**, with your **callsign**, **SSID** (the -7 after the callsign) and **DMR ID**, saved in the radio itself (**Look up** finds the DMR ID registered to your callsign; the callsign and the DMR ID need KD7YCX Edition v1.10 or later), **Distance and temp** (miles or kilometres, also for the map's scale, and Fahrenheit or Celsius, apart for weather reports and for the radio's temperature), the sound when a message arrives, the radio's sound on the PC (the same Listen switch and volume, and **Soften FM sound**), talking on the radio from this PC (the microphone or sound file, and the level; **Start** under the microphone tests it, nothing going on the air), where this station is for distances (a place typed here wins over the radio's), **DMR** (callers' names from RadioID.net, and how texts are sent), and, on the bar at the top, where the program keeps what it saves.
+**Settings**, all on one page: **Station**, with your **callsign**, **SSID** (the -7 after the callsign) and **DMR ID**, saved in the radio itself (**Look up** finds the DMR ID registered to your callsign; the callsign and the DMR ID need KD7YCX Edition v1.10 or later), **Distance and temp** (miles or kilometres, also for the map's scale, and Fahrenheit or Celsius, apart for weather reports and for the radio's temperature), the sound when a message arrives, the radio's sound on the PC (the same Listen switch and volume, and **Soften FM sound**), talking on the radio from this PC (the microphone or sound file, and the level; **Start** under the microphone tests it, nothing going on the air), where this station is for distances (a place typed here wins over the radio's), **DMR** (callers' names from RadioID.net, **Push to radio** to write them into the radio, and how texts are sent), and, on the bar at the top, where the program keeps what it saves.
 
 Three settings are the radio's own, kept in the radio and set from here (KD7YCX Edition v1.9 or later):
 
@@ -242,13 +295,13 @@ You need all of these. Without the KD7YCX Edition firmware on the radio, the pro
 
 - A PC with **Windows 10** (version 1903 or later) or **Windows 11**. Nothing else to install.
 - A **TYT MD-9600**. No other radio works with the program yet; more are on the way.
-- **Our firmware on it: the KD7YCX Edition, version 1.10 or later.** Get it from the [firmware's releases](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX/releases). TYT's own firmware and the standard OpenGD77 firmware will not work. Older versions of the KD7YCX Edition work too, with less: 1.9 without the callsign and DMR ID, Talk around, Tune radio and text, deleting channels, changing zones, Receive only, and scanning a repeater's input and output apart; 1.8 also without the DMR page, DMR texts, INPUT and the scan's direction, the temperature, the PTT latch, the time-out and Radio power, and with satellites followed in coarser steps; 1.7 also without Channel Watch; 1.6 also without the Waterfall page, DCS codes in the tone scan, the scan on the input and the transmit power; 1.5 also without talk groups, the offset and tone on the display, the tone scan and the signal strength; 1.4 also without New, editing channels, Tune radio's shift and tone, the colour code and the SSID (and with your own place on the map wrong if the radio has a location set); 1.3 also without PTT, Scan-skip and the time slot; 1.2 also without the sound (Listen and the Audio page).
-- **The internet**, for the pictures on the Maps page only. Everything else works without it.
+- **Our firmware on it: the KD7YCX Edition, version 1.11 or later.** Get it from the [firmware's releases](https://github.com/kkendall99/OpenGD77-MD9600-KD7YCX/releases). TYT's own firmware and the standard OpenGD77 firmware will not work. Older versions of the KD7YCX Edition work too, with less: 1.10 without the Crossband page, Decode Channel and the DTMF and Morse logs; 1.9 also without the callsign and DMR ID, Talk around, Tune radio and text, deleting channels, changing zones, Receive only, and scanning a repeater's input and output apart; 1.8 also without the DMR page, DMR texts, INPUT and the scan's direction, the temperature, the PTT latch, the time-out and Radio power, and with satellites followed in coarser steps; 1.7 also without Channel Watch; 1.6 also without the Waterfall page, DCS codes in the tone scan, the scan on the input and the transmit power; 1.5 also without talk groups, the offset and tone on the display, the tone scan and the signal strength; 1.4 also without New, editing channels, Tune radio's shift and tone, the colour code and the SSID (and with your own place on the map wrong if the radio has a location set); 1.3 also without PTT, Scan-skip and the time slot; 1.2 also without the sound (Listen and the Audio page).
+- **The internet**, for the pictures on the Maps page, the names of DMR callers and the satellites' orbit data. Everything else works without it.
 - The radio's **USB cable**, and the **OpenGD77 driver** that the OpenGD77 CPS installs. If you have flashed the firmware from this PC, you already have it.
 
 ## Installing
 
-1. Open the [latest release](https://github.com/kkendall99/OpenGD77-Companion/releases/latest) and click **OpenGD77-Companion-v1.18.zip** (the number may be higher) to download it.
+1. Open the [latest release](https://github.com/kkendall99/OpenGD77-Companion/releases/latest) and click **OpenGD77-Companion-v1.19.zip** (the number may be higher) to download it.
 2. Open the downloaded zip. Inside is one file, **OpenGD77-Companion.exe**. Drag it onto your Desktop.
 3. Double-click it on the Desktop.
 4. The first time, Windows may show a blue box, **"Windows protected your PC"**. That is because the program is new and not from a big company. Click **More info**, then **Run anyway**. Windows asks only once.
